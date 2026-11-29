@@ -9,6 +9,7 @@
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { resolveWorld } from './spec.js';
+import { buildMeshes, material } from './build.js';
 import { createControls } from './controls.js';
 
 const STEP = 1 / 60;
@@ -115,27 +116,8 @@ function respawn() {
 
 // ---- world building -------------------------------------------------------
 
-const materials = new Map();
-function material(color) {
-  if (!materials.has(color)) {
-    materials.set(color, new THREE.MeshStandardMaterial({ color, flatShading: true, roughness: 0.85, metalness: 0 }));
-  }
-  return materials.get(color);
-}
-
-// Few segments on purpose: this is the low-poly look, and it keeps hulls cheap.
-function geometryFor(part) {
-  switch (part.shape) {
-    case 'box':
-      return new THREE.BoxGeometry(...part.size);
-    case 'sphere':
-      return new THREE.SphereGeometry(part.radius, 10, 7);
-    case 'cylinder':
-      return new THREE.CylinderGeometry(part.radius, part.radius, part.height, 10);
-    case 'cone':
-      return new THREE.ConeGeometry(part.radius, part.height, 10);
-  }
-}
+// Meshes come from build.js (shared with the preview page); this file adds
+// the physics on top.
 
 const near = (a, b) => Math.abs(a - b) < 1e-6;
 
@@ -173,27 +155,16 @@ const tmpQ = new THREE.Quaternion();
 const tmpE = new THREE.Euler();
 
 function buildAsset(a) {
-  const group = new THREE.Group();
-  group.name = a.name;
-  group.position.set(...a.origin);
-  group.rotation.y = a.rotateY;
+  const group = buildMeshes(a);
 
   const desc = a.physics.body === 'dynamic' ? RAPIER.RigidBodyDesc.dynamic().setCcdEnabled(true) : RAPIER.RigidBodyDesc.fixed();
   tmpQ.setFromEuler(tmpE.set(0, a.rotateY, 0));
   desc.setTranslation(...a.origin).setRotation({ x: tmpQ.x, y: tmpQ.y, z: tmpQ.z, w: tmpQ.w });
   const body = world.createRigidBody(desc);
 
-  for (const part of a.parts) {
-    const geometry = geometryFor(part);
-    const mesh = new THREE.Mesh(geometry, material(part.color || '#cccccc'));
-    mesh.position.set(...part.position);
-    if (part.scale) mesh.scale.set(...part.scale);
-    if (part.rotation) mesh.rotation.set(deg(part.rotation[0]), deg(part.rotation[1]), deg(part.rotation[2]));
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    group.add(mesh);
-
-    const cd = colliderFor(part, geometry)
+  a.parts.forEach((part, i) => {
+    const mesh = group.children[i]; // buildMeshes keeps parts order
+    const cd = colliderFor(part, mesh.geometry)
       .setTranslation(...part.position)
       .setDensity(a.physics.density)
       .setFriction(a.physics.friction)
@@ -203,7 +174,7 @@ function buildAsset(a) {
       cd.setRotation({ x: tmpQ.x, y: tmpQ.y, z: tmpQ.z, w: tmpQ.w });
     }
     world.createCollider(cd, body);
-  }
+  });
   scene.add(group);
   return { name: a.name, group, body, dynamic: a.physics.body === 'dynamic' };
 }

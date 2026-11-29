@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>World preview</title>
+  <link rel="icon" href="icon.svg" type="image/svg+xml" />
+  <!-- One asset on a neutral backdrop, framed 3/4 from the front-right.
+       Driven by the headless renderer (preview/render.mjs) via
+       window.renderPreview(spec), or opened by hand: preview.html?name=<asset>.
+       No Rapier here: a thumbnail needs meshes, not physics. -->
+  <script type="importmap">
+    { "imports": { "three": "/vendor/three/build/three.module.js" } }
+  </script>
+  <style>
+    html, body { margin: 0; background: #e9edf1; font: 13px system-ui, sans-serif; color: #333; }
+    canvas { display: block; }
+    #msg { padding: 8px; white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+  <canvas id="view"></canvas>
+  <div id="msg"></div>
+  <script type="module" src="preview.js"></script>
+</body>
+</html>

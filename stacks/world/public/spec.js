@@ -278,3 +278,45 @@ export function resolveWorld(world) {
   }
   return { assets, errors };
 }
+
+// Axis-aligned bounds of a RESOLVED asset (resolveSpec / resolveWorld output).
+//   local: around the asset origin, before placement -> what a preview frames
+//   world: after rotate_y + origin                    -> what describe reports
+// Rough on purpose: a part with its own `rotation` counts as a cube of its
+// half-diagonal, so the box is never too small, only sometimes a bit loose.
+export function assetBounds(resolved) {
+  const min = [Infinity, Infinity, Infinity];
+  const max = [-Infinity, -Infinity, -Infinity];
+  for (const part of resolved.parts) {
+    let h = part.half;
+    if (part.rotation && part.rotation.some((v) => v % 360 !== 0)) {
+      const r = Math.hypot(...h);
+      h = [r, r, r];
+    }
+    for (let k = 0; k < 3; k++) {
+      min[k] = Math.min(min[k], part.position[k] - h[k]);
+      max[k] = Math.max(max[k], part.position[k] + h[k]);
+    }
+  }
+  // Rotate the footprint's four corners about +Y (three.js convention:
+  // x' = x cos + z sin, z' = -x sin + z cos), then translate.
+  const c = Math.cos(resolved.rotateY || 0);
+  const s = Math.sin(resolved.rotateY || 0);
+  const o = resolved.origin || [0, 0, 0];
+  const wmin = [Infinity, min[1] + o[1], Infinity];
+  const wmax = [-Infinity, max[1] + o[1], -Infinity];
+  for (const x of [min[0], max[0]])
+    for (const z of [min[2], max[2]]) {
+      const wx = o[0] + x * c + z * s;
+      const wz = o[2] - x * s + z * c;
+      wmin[0] = Math.min(wmin[0], wx);
+      wmax[0] = Math.max(wmax[0], wx);
+      wmin[2] = Math.min(wmin[2], wz);
+      wmax[2] = Math.max(wmax[2], wz);
+    }
+  return {
+    local: { min, max },
+    world: { min: wmin, max: wmax },
+    size: [max[0] - min[0], max[1] - min[1], max[2] - min[2]],
+  };
+}
