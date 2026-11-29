@@ -59,6 +59,14 @@ gateway:
 #   ("none" is NOT a valid backend — it logs errors.)
 terminal:
   backend: docker
+  # The sandbox image. Default (unset) = nousresearch/hermes-sandbox:desktop
+  # (hermes-agent hermes_cli/config_defaults.py DEFAULT_SANDBOX_IMAGE). The
+  # world-builder's code mode wants numpy + scikit-image in it: build
+  # stacks/hermes/sandbox (docker build -t hermes-sandbox-world:latest sandbox/)
+  # FIRST, then uncomment -- an unbuilt local name makes Hermes try a registry
+  # pull. Changing it recreates the persistent sandbox container (/root and
+  # /workspace are host dirs and carry over). docs/hermes.md "World builder".
+  # docker_image: hermes-sandbox-world:latest
   docker_volumes:
     - "/opt/stacks/hermes/reports:/reports"
     # The agent's shell/file reads run INSIDE the sandbox, which only sees what

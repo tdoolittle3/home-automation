@@ -183,7 +183,9 @@ check it out in the `~/src/hermes-agent` clone, rebuild the image, `up -d`, then
   [docs/world.md "Hermes: worldsmith"](world.md#hermes-worldsmith)) exposes
   `mcp_worldsmith_*` — describe_world, list_assets, get_asset, spec_reference,
   validate_spec, render_preview, compare_previews, place_asset, update_asset,
-  remove_asset, restore_asset — and the `world-builder` skill walks the agent
+  remove_asset, restore_asset, and for code mode validate_file,
+  preview_from_file, place_from_file, update_from_file — and the
+  `world-builder` skill walks the agent
   through placement → design brief → geometry → physics → validate →
   multi-view preview with a scored critique (iterate below 7, at most 2 fix
   rounds) → confirm → place. Builds are listed with their contact sheets and
@@ -191,6 +193,12 @@ check it out in the `~/src/hermes-agent` clone, rebuild the image, `up -d`, then
   **Why this is an Operator tool:** it writes only to a toy world, through a
   validated API, with no shell, no code execution and no path to anything
   else on the box; the world token stays inside the worldsmith container.
+  **Code mode** (docs/world.md "Code mode") adds no new capability to the
+  agent: it already has the sandboxed shell; the generator scripts run
+  there like any other code and only write a spec file into the reports
+  dir. worldsmith reads that file by asset name with strict checks (no
+  paths, no symlinks, inside `reports/world/gen/`, ≤ 4 MB) and sends it
+  through the same validation, budget and ownership rules.
   Every write is undoable (removes are soft deletes that land in the
   graveyard, updates can be updated back), creates are capped per hour, and
   update/remove refuse assets the agent didn't build unless it passes
@@ -218,6 +226,30 @@ check it out in the `~/src/hermes-agent` clone, rebuild the image, `up -d`, then
      does not install — `cp scripts/hermes_eval.py scripts/hermes_eval_questions.json data/scripts/`
      (then `docker exec -u 1000 -e EVAL_ONLY=world_landmarks,world_build,world_design_loop hermes python3 /opt/data/scripts/hermes_eval.py`
      once with `REPORT_DIR=/tmp/evaltest` to see all three pass).
+
+  **Code mode apply** (after its PR merges; converge syncs the skill with
+  the worldgen library, SOUL.md, `sandbox/`, and creates
+  `reports/world/gen` owned by the admin user):
+  1. world stack: `cd /opt/stacks/world && docker compose up -d --build`
+     (worldsmith's new tools, the `visible`/`collider` flags and collider
+     fixes in the client).
+  2. sandbox image: `cd /opt/stacks/hermes && docker build -t hermes-sandbox-world:latest sandbox/`
+     (the build prints `numpy 2.5.5` from its smoke test). Optional — without
+     it the library runs pure Python, coarser.
+  3. back up `data/config.yaml`, then set `terminal.docker_image: hermes-sandbox-world:latest`
+     (the key, its default and the container-recreate behaviour are cited in
+     docs/world.md "The sandbox image"; config.yaml.example has the commented
+     line), then `docker compose restart gateway`. The next command recreates
+     the persistent sandbox container from the new image (`/root` and
+     `/workspace` carry over). Check: ask the agent to run
+     `python3 -c "import numpy, skimage; print(numpy.__version__)"` — the
+     approval guard will ask, which is fine interactively — or
+     `docker ps --filter label=hermes-agent --format '{{.Image}}'`.
+  4. `docker exec hermes hermes tools list`: worldsmith shows the four
+     `*_from_file` tools.
+  5. eval: copy the scripts again (step 5 above) and run
+     `EVAL_ONLY=world_code_maze,world_creature` once. Test in a fresh
+     Telegram topic: "build a 12x12 maze near the lookout using code".
 - **Service restart**: a narrow tool/skill with a fixed allowlist of unit names,
   not raw shell. Services on ladybird restart locally; snibbly services
   (llama-swap, vision) restart over SSH — the tool must know which host owns each.
@@ -349,7 +381,17 @@ every night and grades the answers against ground truth fetched at eval time.
   API at `WORLD_URL`, and worldsmith's gallery record shows a fresh scored
   preview), plus "build an impressive lighthouse … eval_lighthouse" for build
   quality: a design brief reached worldsmith, a scored preview happened, and
-  the asset has at least 8 parts. The gallery record is
+  the asset has at least 8 parts; and code mode: "build a 12x12 maze near
+  the lookout using code … eval_maze" (must run code in the sandbox —
+  `terminal` or `execute_code` — and call `place_from_file`; the placed
+  asset has an `extrude` or `instances` part) and "build a low-poly cat …
+  eval_cat" (`place_from_file`, a fresh scored preview, a `mesh` part). The
+  two code-mode questions carry `"timeout": 720` (per-question timeout, the
+  larger of it and `EVAL_TIMEOUT` applies): writing and running a script
+  plus preview and critique takes minutes, and the three-question world run
+  already took 9.5 min. The whole nightly run is now ~14 questions; if it
+  ever nears the cron's 1 h script limit (`HERMES_CRON_SCRIPT_TIMEOUT`),
+  raise that rather than the per-question timeouts. The gallery record is
   `/opt/data/reports/world/gallery.json` (same reports dir); "critique round"
   is skipped, not failed, when the vision model was down. That build really lands in the live world around 03:15 and
   shows up for everyone for up to an hour: worldsmith deletes `eval_*`
@@ -372,7 +414,7 @@ docker exec hermes hermes cron create "15 3 * * *" --script hermes_eval.py \
 # one-off / subset:  docker exec -u 1000 -e EVAL_ONLY=garage_state hermes python3 /opt/data/scripts/hermes_eval.py
 ```
 
-Live since 2026-11-12 as job `84b75d43c47d`. 03:15 is quiet: ~9 questions × 1–5 min each fits well inside the 1 h cron script timeout
+Live since 2026-11-12 as job `84b75d43c47d`. 03:15 is quiet: ~14 questions × 1–5 min each (the code-mode builds up to 12) fits inside the 1 h cron script timeout
 (`HERMES_CRON_SCRIPT_TIMEOUT`).
 
 ## Tool routing — the homelab map

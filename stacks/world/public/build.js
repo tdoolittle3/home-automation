@@ -126,6 +126,9 @@ export function buildPart(part) {
   if (part.rotation) mesh.rotation.set(deg(part.rotation[0]), deg(part.rotation[1]), deg(part.rotation[2]));
   mesh.castShadow = true;
   mesh.receiveShadow = true;
+  // visible: false = a collider-only part (main.js still gives it a body);
+  // kept in the group so children stay in parts order
+  if (part.visible === false) mesh.visible = false;
   return mesh;
 }
 

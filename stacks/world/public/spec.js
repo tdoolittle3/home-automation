@@ -504,8 +504,16 @@ export function validateSpec(spec, landmarks = {}, opts = {}) {
       const n = part.repeat !== undefined && !many ? copies : cost.inst;
       total.inst += n;
       total.drawn += cost.tris * Math.max(1, n);
-      total.colliders += n || 1;
+      if (part.collider !== false) total.colliders += n || 1;
     }
+
+    // Looks vs physics (docs/world.md "visible / collider"): a generated
+    // organic mesh can skip its own collider (collider: false) and carry a few
+    // invisible primitives (visible: false) that collide like the shape.
+    for (const k of ['visible', 'collider'])
+      if (part[k] !== undefined && typeof part[k] !== 'boolean') errs.push(`${where}: ${k} must be true or false`);
+    if (part.visible === false && part.collider === false)
+      errs.push(`${where}: visible false AND collider false: the part would neither show nor collide — drop one`);
 
     if (part.scale !== undefined) {
       if (many) errs.push(`${where}: scale isn't used on ${part.shape === 'instances' ? 'instances (give each item a scale)' : 'an extrude grid (use cell and height)'}`);
@@ -568,6 +576,8 @@ export function validateSpec(spec, landmarks = {}, opts = {}) {
       if (ph.mass !== undefined && !(isNum(ph.mass) && ph.mass > 0 && ph.mass <= 10000)) errs.push(`${where0}: physics.mass must be 0..10000 kg`);
       for (const k of ['bounciness', 'friction'])
         if (ph[k] !== undefined && !(isNum(ph[k]) && ph[k] >= 0 && ph[k] <= 2)) errs.push(`${where0}: physics.${k} must be 0..2`);
+      if (ph.body === 'dynamic' && total.colliders === 0 && spec.parts.some((q) => q && q.collider === false))
+        errs.push(`${where0}: a dynamic body needs at least one part with a collider (every part has collider: false), or it falls through the ground`);
       if (ph.body === 'dynamic' && total.colliders > LIMITS.dynamicColliders)
         errs.push(`${where0}: a dynamic body can have at most ${LIMITS.dynamicColliders} colliders (each part, instance or repeat copy is one; this has ${total.colliders}) — make it static, or use fewer copies`);
     }
@@ -584,7 +594,7 @@ export function validateSpec(spec, landmarks = {}, opts = {}) {
 // tens of MB.
 const baseCache = new Map();
 const BASE_CACHE_MAX = 48;
-const NOT_GEOMETRY = new Set(['id', 'at', 'attach', 'color', 'rotation', 'scale', 'repeat']);
+const NOT_GEOMETRY = new Set(['id', 'at', 'attach', 'color', 'rotation', 'scale', 'repeat', 'visible', 'collider']);
 
 function genKey(raw) {
   const o = {};
@@ -716,6 +726,15 @@ function copiesBox(copies, base) {
   return { min, max };
 }
 
+// Where the box collider of one instance copy sits relative to the copy's
+// origin when its generated shape is too flat for a convex hull: the shape's
+// own centre, scaled like the copy. main.js turns it by the copy's rotation
+// and adds it to the copy's position (instances of a flat mesh whose
+// vertices don't surround their origin used to get a box at the origin).
+export function boxFallbackOffset(base, s) {
+  return base.center.map((c, k) => c * s[k]);
+}
+
 // ---- resolution --------------------------------------------------------------
 
 // Local centre of `part`, given its already-resolved parent: the centre the
@@ -842,7 +861,9 @@ export function expandParts(spec, opts = {}) {
     stats.triangles += x.tris;
     stats.instances += x.inst;
     stats.drawn += x.drawn;
-    stats.volume += x.volume;
+    // an invisible collider part stands in for a visible mesh's volume:
+    // counting both would double the asset's HP and mass
+    if (raw.visible !== false) stats.volume += x.volume;
     return x.r;
   });
   return { parts, stats };

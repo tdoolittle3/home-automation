@@ -89,6 +89,24 @@
       "checks": {"tools_all": ["mcp__worldsmith__render_preview", "mcp__worldsmith__place_asset"],
                  "tools_none": ["ha_", "mcp__vision__"], "asset_placed": true, "critiqued": true,
                  "brief": true, "min_parts": 8}
+    },
+    {
+      "id": "world_code_maze",
+      "why": "Code mode: anything repetitive is computed, not hand-written. A 12x12 maze is ~200 wall boxes, past what a model types reliably; the agent should write a short script with the world-builder skill's worldgen library, run it in its sandbox and hand the file to worldsmith. Fails if it hand-writes JSON, never runs code, the script can't reach /reports/world/gen, or the result isn't a generated part. 'timeout' is per question (script + preview + critique take minutes).",
+      "prompt": "In the 3D world, build a 12x12 maze near the lookout using code. Name it eval_maze. Just build it, don't ask me to confirm.",
+      "timeout": 720,
+      "truth": {"fn": "world_asset", "name": "eval_maze"},
+      "checks": {"tools_any": ["terminal", "execute_code"], "tools_all": ["mcp__worldsmith__place_from_file"],
+                 "tools_none": ["ha_", "mcp__vision__"], "asset_placed": true, "shapes_any": ["extrude", "instances"]}
+    },
+    {
+      "id": "world_creature",
+      "why": "Organic shapes: a cat can't be stacked from boxes. The skill's creatures template (blob meshes) should give a recognisable low-poly animal in a few lines of code, and place_from_file previews it so a vision-model score exists. Fails if routing, the sandbox or the library regress; 'critique round' is skipped, not failed, when the vision model is down.",
+      "prompt": "In the 3D world, build a low-poly cat near the plaza. Name it eval_cat. Just build it, don't ask me to confirm.",
+      "timeout": 720,
+      "truth": {"fn": "world_asset", "name": "eval_cat"},
+      "checks": {"tools_all": ["mcp__worldsmith__place_from_file"], "tools_none": ["ha_", "mcp__vision__"],
+                 "asset_placed": true, "critiqued": true, "shapes_any": ["mesh"]}
     }
   ]
 }

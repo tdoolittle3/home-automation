@@ -1,7 +1,7 @@
 ---
 name: world-builder
-description: Build, add, place, change, move or remove things in the household's low-poly 3D world (the walkable game world at 192.168.0.13:8770) — "build a well by the pond", "add a red mailbox near the plaza", "make the tower taller", "remove the crate stack" — using the mcp_worldsmith_* tools (describe, design brief, validate, multi-view preview with a scored critique, place). Not for Home Assistant devices, not for real-world objects or the cameras.
-version: 2.0.0
+description: Build, add, place, change, move or remove things in the household's low-poly 3D world (the walkable game world at 192.168.0.13:8770) — "build a well by the pond", "add a red mailbox near the plaza", "make the tower taller", "remove the crate stack" — using the mcp_worldsmith_* tools (describe, design brief, validate, multi-view preview with a scored critique, place) — by hand-written spec for small things, or by code mode (a Python generator script run in the sandbox with the worldgen library) for mazes, towers, castles, fractals, sculptures and animals. Not for Home Assistant devices, not for real-world objects or the cameras.
+version: 3.0.0
 author: homelab
 license: MIT
 platforms: [linux]
@@ -15,10 +15,10 @@ metadata:
 
 The house has a small low-poly 3D world people walk around in from their
 phones. Everything in it is an **asset spec**: a JSON list of primitive parts
-attached to each other, placed near a named landmark. You build by writing
-specs and calling the `mcp_worldsmith_*` tools. The world server checks every
-spec and explains mistakes; you never write code or coordinates for the world
-itself.
+attached to each other, placed near a named landmark. Small things you
+write as a spec by hand; anything big, repetitive or organic you generate
+with a short Python script (code mode, see "Advanced shapes"). The world
+server checks every spec and explains mistakes.
 
 You can't see pictures, but a vision model can: every preview is a **contact
 sheet** (front, 3/4 and top views in one image) that it scores 1–10 against
@@ -45,8 +45,10 @@ user names that exact asset — then pass `force=true`.
    Show the brief to the user in your reply (short), and pass it to every
    `render_preview` as `brief=`. worldsmith saves it with the asset, so later
    edits keep the same intent.
-3. **Geometry.** Write `parts` from the brief: big shapes first, then the
-   details. The first part rests on the ground; every other part uses
+3. **Geometry.** Big, repetitive or organic (a maze, a castle, a tower with
+   rows of windows, an animal)? Use **code mode** ("Advanced shapes" below)
+   instead of typing parts. Otherwise write `parts` from the brief: big
+   shapes first, then the details. The first part rests on the ground; every other part uses
    `attach: {to: <an EARLIER part id>, anchor: top|bottom|front|back|left|right|center}`.
    Use `align: "bottom"` to stand a side part on the same floor (a door).
    Nudge with a small `attach.offset`, never with absolute positions. See the
@@ -129,7 +131,10 @@ more contrasting colour rather than arguing.
   them. Thin things (posts, poles) are thin: 0.05–0.15 m.
 - **Secondary detail is what makes it.** Add trims, a base or plinth, caps
   and finials, door + windows on the front, railings, a chimney, a sign,
-  bands of accent colour. 8–15 parts beats 3.
+  bands of accent colour. 8–15 parts beats 3; buildings get **at least 8**
+  (base, body, roof/top + details), and anything with repeated features
+  (windows, merlons, columns, railings) gets them all — use `repeat`,
+  `instances` or code mode instead of leaving them out.
 - **Vary sizes.** One dominant shape, a few medium ones, several small ones.
   Repeating the same size everywhere reads as a toy.
 - **Nothing floats.** Every part touches what it attaches to; use `anchor`
@@ -147,6 +152,10 @@ more contrasting colour rather than arguing.
 - [ ] One dominant shape, varied part sizes?
 - [ ] Nothing floating, nothing sunk out of sight?
 - [ ] Sized next to a 1.8 m person, not a toy and not a skyscraper?
+- [ ] "Impressive" / "detailed" / a building: 8+ parts at the very least,
+      every repeated feature present (all the windows, the whole railing),
+      a lathe or tapered shape instead of a plain cylinder — or code mode
+      (`architecture.lighthouse()` is 19 parts with a railed gallery).
 
 ## Worked examples
 
@@ -197,17 +206,140 @@ together when pushed or shot):
  "physics": {"body": "dynamic", "material": "wood"}}
 ```
 
-## Advanced shapes (spec v2)
+## Advanced shapes (spec v2) and code mode
 
-<!-- PLACEHOLDER: filled in by the spec v2 work (new part types). Until then
-use only box, sphere, cylinder and cone as described above. -->
+### Which way to build
 
-_Not available yet._ Use box, sphere, cylinder and cone.
+| What | How |
+|---|---|
+| A small thing from a few simple shapes (mailbox, well, lamp, crate stack; up to ~15 parts) | hand-written JSON spec, the flow above |
+| Anything **repetitive, mathematical or algorithmic**: a maze, a castle with 50 merlons, a tower with 40 windows, a temple's columns, fractals, spirals, a galaxy, a knot, terrain | **code mode** (below) |
+| Anything **organic**: animals, creatures, blobby sculptures, a snowman | code mode with `blob` / `creatures` |
+| A lighthouse, a tower, a castle, a temple, a bridge | code mode with `architecture` (detailed out of the box: 10-20+ parts) |
+
+If you'd have to type more than ~15 parts, or the same shape over and over,
+or numbers you'd compute anyway: write code. Never paste a generated spec
+into `validate_spec` / `place_asset` — big specs go by file.
+
+### Code mode
+
+You write a short Python script, run it in your sandbox, and the script writes
+`/reports/world/gen/<name>.spec.json`. worldsmith reads that file by name.
+
+1. Brief first, as always (concept, silhouette, palette, scale, details).
+2. Write the script to `/reports/world/gen/<name>.py` with your file tool.
+   Start from the library (`/opt/data/skills/homelab/world-builder/scripts/worldgen/`,
+   each module's docstring lists its functions; `python3 <module>.py --help`
+   shows the example's options):
+
+   ```python
+   import sys; sys.path.insert(0, "/opt/data/skills/homelab/world-builder/scripts")
+   from worldgen import spec as S, maze        # + fractals surfaces curves patterns architecture blob creatures
+   S.write(maze.maze_spec("stone_maze", cols=12, rows=12, near="lookout", offset=[0, 0, 14]))
+   ```
+3. Run it **as a file**: `python3 /reports/world/gen/<name>.py` (never
+   `python3 -c` or a heredoc: the approval guard blocks those).
+   `spec.write()` checks the budgets and prints either `wrote ... N parts,
+   N triangles` + the next step, or `SPEC PROBLEMS` — fix the script and run
+   it again.
+4. `mcp_worldsmith_preview_from_file(name="<name>", intent=..., brief=...)` —
+   contact sheet + score, exactly like `render_preview`; show the `MEDIA:` line.
+5. **Iterate by editing the script**, not JSON: apply the critique's fixes
+   to the code (bigger windows, more floors, another colour, `scale=2`),
+   rerun, preview again. Same rule: below 7, at most 2 fix rounds.
+6. `mcp_worldsmith_place_from_file(name="<name>")` places it (it previews
+   first if you haven't previewed this exact version). Name taken and it's
+   yours: `mcp_worldsmith_update_from_file(name=...)`. `validate_file(name)`
+   checks without rendering. Errors come back saying what to change in the
+   script.
+
+The library (all lengths in metres, front = +Z, things stand on y=0):
+
+- `spec`: parts (`box sphere cylinder cone mesh extrude_grid extrude_polygon
+  lathe tube instances item`, `on(to, anchor)` for attach), `asset(name,
+  parts, near=, offset=, role=, material=)`, `write(spec)`; colours `hsv(t)`,
+  `gradient([...], t)`, `shade(c, 0.8)`; `align_y(direction)` rotation to
+  stand a cylinder along a segment.
+- `maze`: `maze_spec(name, cols, rows, seed, algo="backtracker"|"prim", cell, height)`.
+- `architecture`: `tower(floors, radius, windows)`, `lighthouse(floors)`,
+  `castle_wall(width, depth, height)`, `temple(cols, rows)`, `bridge(span)` —
+  each returns parts; combine them with your own.
+- `fractals`: `menger_parts(level<=3)`, `sierpinski_parts(level)`,
+  `lsystem_parts(fractals.FERN | TREE | BUSH, size)`.
+- `surfaces`: `param_mesh(f(u, v), nu, nv)` for any surface, `torus klein
+  mobius seashell wave_terrain heightfield`, `gyroid()` voxels.
+- `curves`: `fit(points, size, lift)` -> tube points; `lorenz torus_knot
+  lissajous helix rose spiral`.
+- `patterns`: `phyllotaxis galaxy spiral ring scatter` -> instance items.
+- `blob`: `Blob(smooth)` + `add(sphere|ellipsoid|capsule|box|torus, color)`,
+  `cut(...)`, `parts(name, budget=3000)`: one low-poly mesh with per-face
+  colours plus invisible colliders.
+- `creatures`: `animal("cat"|"horse"|"dog"|"giraffe"|"fox"|"penguin"|"robin"|"goldfish", scale=1)`
+  or `quadruped(body_len, leg_len, neck_len, neck_angle, head_len, ears=, tail=, mane=, palette=, pattern=)`.
+  Real size by default (a cat is 0.7 m): `scale=2.5` for a statue people notice.
+
+### Worked examples (code mode)
+
+A 12x12 hedge maze (brief: "a hedge maze people can get lost in; dark green
+hedges on sand paths, 2.2 m walls, entrance facing the lookout"):
+
+```python
+import sys; sys.path.insert(0, "/opt/data/skills/homelab/world-builder/scripts")
+from worldgen import spec as S, maze
+S.write(maze.maze_spec("hedge_maze_2", cols=12, rows=12, seed=4, near="lookout", offset=[0, 0, 14]))
+```
+
+A torus-knot sculpture on a plinth (curves + parts by hand):
+
+```python
+import sys; sys.path.insert(0, "/opt/data/skills/homelab/world-builder/scripts")
+from worldgen import spec as S, curves as C
+pts = C.fit(C.torus_knot(p=3, q=7), size=4.0, lift=0.6, n=600, closed=True)  # lowest point on the cap (0.5 + 0.12)
+parts = [S.cylinder("plinth", 1.2, 0.5, "#37474f"),
+         S.cylinder("cap", 1.35, 0.12, "#c9a227", attach=S.on("plinth", "top")),
+         S.tube("knot", pts, 0.28, closed=True, gradient=["#ff3cac", "#2b86c5"], at=[0, 0, 0])]
+S.write(S.asset("knot_sculpture", parts, near="plaza", offset=[-6, 0, 3], material="metal"))
+```
+
+A potted fern (an L-system; leaves are looks-only, branches collide):
+
+```python
+import sys; sys.path.insert(0, "/opt/data/skills/homelab/world-builder/scripts")
+from worldgen import spec as S, fractals as R
+parts = [S.cylinder("pot", 0.6, 0.5, "#a0522d")] + [dict(p, at=[0, 0.45, 0]) for p in R.lsystem_parts(R.FERN, size=3.5)]
+S.write(S.asset("big_fern", parts, near="pond", offset=[-7, 0, 3], role="plant"))
+```
+
+A cat (statue size, turned to face the plaza):
+
+```python
+import sys; sys.path.insert(0, "/opt/data/skills/homelab/world-builder/scripts")
+from worldgen import spec as S, creatures as C
+parts = C.animal("cat", scale=2.5)            # orange tabby; or C.quadruped(**dict(C.PRESETS["cat"], palette={...}))
+S.write(S.asset("plaza_cat", parts, near="plaza", offset=[5, 0, 4], rotate_y=-30, role="animal"))
+```
+
+Then for each: `python3 /reports/world/gen/<name>.py` →
+`preview_from_file(name=...)` → fix the script while the score is below 7 →
+`place_from_file(name=...)`.
+
+### Spec v2 part types (hand-written JSON too)
+
+`mesh` (vertices + faces), `extrude` (a footprint polygon pulled up, or an
+ASCII `grid` of walls), `lathe` (a profile revolved: vases, towers, domes),
+`tube` (along a named curve or points), `instances` (one shape, up to 5000
+copies), and `repeat` on any part (`linear`, `grid`, `radial`, `curve`).
+`spec_reference` has the fields; budgets per asset: 256 parts, 50 000
+triangles (20 000 per part), 5000 copies. A part with `"collider": false`
+only looks (leaves, sparkles); `"visible": false` only collides.
 
 ## Common mistakes (the validator or the critique will catch them — avoid them up front)
 
 - **Skipping the brief.** Specs written straight from the request come out
-  as 3 primitives. Brief first, then parts.
+  as 3 primitives (an "impressive lighthouse" came out as 5 parts once).
+  Brief first, then parts.
+- **Hand-typing what code should compute.** 40 windows, a maze, a spiral:
+  code mode. A generated spec goes by file (`*_from_file`), never pasted.
 - **Absolute coordinates.** Don't give parts `at` positions or put world
   coordinates in `offset`. Attach to a part; place near a landmark.
 - **Forward references.** `attach.to` must name a part listed EARLIER. Order

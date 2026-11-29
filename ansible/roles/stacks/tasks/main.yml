@@ -105,6 +105,19 @@
     mode: "0755"
   ignore_errors: "{{ ansible_check_mode }}"
 
+# Code mode (docs/world.md): the agent's generator scripts, running in its
+# docker sandbox (as root), write /reports/world/gen/<name>.spec.json there;
+# worldsmith (uid 1000) reads them and prunes old ones, which needs the dir
+# to be the admin user's. Created here before either side makes it.
+- name: world code-mode dir in the hermes reports dir
+  ansible.builtin.file:
+    path: "{{ stacks_root }}/hermes/reports/world/gen"
+    state: directory
+    owner: "{{ admin_user }}"
+    group: "{{ admin_user }}"
+    mode: "0755"
+  ignore_errors: "{{ ansible_check_mode }}"
+
 # n8n runs as UID 1000 inside the container. Ownership on the dir only —
 # never recursive, the SQLite db inside holds every credential.
 - name: n8n data dir owned by the container user
