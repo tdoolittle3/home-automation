@@ -55,7 +55,7 @@ in over Tailscale.
 | **Passwords** (Vaultwarden) | `https://ladybird.tail0e6756.ts.net:8443` | tailnet only, via `tailscale serve` — never log in over the plain-http `:8222` ([vaultwarden.md](docs/vaultwarden.md)) |
 | **Automations** (n8n) | `http://192.168.0.13:5678` | |
 | **Dev agents** (Collie) | `https://ladybird.tail0e6756.ts.net:8787` | tailnet only, via `tailscale serve` — the phone UI for the devbox coding agents ([devbox.md](docs/devbox.md)) |
-| **3D world** | `http://192.168.0.13:8770` | walk/fly, phone or desktop — edit `data/world.json` and it updates live ([world.md](docs/world.md)) |
+| **3D world** | `http://192.168.0.13:8770` | walk/fly, phone or desktop — change it through the validated write API (or edit `data/world.json`) and it updates live; `/api/preview/<asset>` renders thumbnails ([world.md](docs/world.md)) |
 | **TV alert bus** (ntfy) | `http://192.168.0.13:8090` | LAN only, token auth — TV banners, not phone alerts ([tv-fleet.md](docs/tv-fleet.md)) |
 | **Aircraft map** (tar1090) | `http://192.168.0.13:8080` | [setup notes](docs/sdr.md) |
 | **File share** (Samba) | `//192.168.0.13/files` | serves `/srv/storage/files` |

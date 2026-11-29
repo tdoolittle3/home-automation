@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { validateSpec, resolveSpec, resolveWorld, halfExtents } from '../public/spec.js';
+import { validateSpec, resolveSpec, resolveWorld, halfExtents, assetBounds } from '../public/spec.js';
 
 const landmarks = { pond: { at: [10, -5], radius: 4, kind: 'pond' } };
 const close = (a, b, eps = 1e-9) => a.every((v, i) => Math.abs(v - b[i]) < eps);
@@ -123,6 +123,16 @@ test('duplicate asset names are rejected', () => {
   const { assets, errors } = resolveWorld({ landmarks, assets: [house(), house()] });
   assert.equal(assets.length, 1);
   assert.ok(errors[0].includes('duplicate asset name'));
+});
+
+test('assetBounds: local box, rotate_y footprint, placement offset', () => {
+  const s = { name: 'b', placement: { at: [10, 0], rotate_y: 90 }, parts: [{ id: 'a', shape: 'box', size: [4, 2, 1] }] };
+  const b = assetBounds(resolveSpec(s));
+  assert.ok(close(b.size, [4, 2, 1]));
+  assert.ok(close(b.local.min, [-2, 0, -0.5]));
+  // turned 90°: the 4 m side now runs along Z
+  assert.ok(close(b.world.min, [9.5, 0, -2], 1e-9));
+  assert.ok(close(b.world.max, [10.5, 2, 2], 1e-9));
 });
 
 test('halfExtents for each shape', () => {
