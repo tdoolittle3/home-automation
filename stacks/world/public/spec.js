@@ -918,6 +918,8 @@ export function resolveSpec(spec, landmarks = {}, opts = {}) {
 // Destroyed assets are validated like any other (their names still count
 // for duplicates) but are listed in `destroyed` instead of being resolved,
 // so nothing builds them.
+const BLOB_MISSING = /blob "[0-9a-f]{64}" not found/;
+
 export function resolveWorld(world, opts = {}) {
   const errors = [];
   const landmarks = (world && world.landmarks) || {};
@@ -925,7 +927,12 @@ export function resolveWorld(world, opts = {}) {
   const destroyed = [];
   const names = new Set();
   for (const spec of (world && world.assets) || []) {
-    const errs = validateSpec(spec, landmarks, opts);
+    let errs = validateSpec(spec, landmarks, opts);
+    // The browser never downloads blobs for destroyed assets (nothing builds
+    // them), so their blob refs can't resolve there. With this option those
+    // "blob not found" errors are dropped for destroyed assets only; every
+    // other check (and the server, which reads blobs from disk) stays strict.
+    if (opts.destroyedBlobsOptional && spec && spec.destroyed) errs = errs.filter((e) => !BLOB_MISSING.test(e));
     if (spec && names.has(spec.name)) errs.push(`${spec.name}: duplicate asset name`);
     if (errs.length) {
       errors.push(...errs);

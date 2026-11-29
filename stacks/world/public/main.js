@@ -419,7 +419,7 @@ async function loadWorld() {
   await fetchBlobs(doc.world);
   // First pass without vertex arrays: enough for the diff keys. Only assets
   // that actually (re)build get their geometry generated (full() below).
-  const { assets, errors } = resolveWorld(doc.world, { blobs, geometry: false });
+  const { assets, errors } = resolveWorld(doc.world, { blobs, geometry: false, destroyedBlobsOptional: true });
   const specs = new Map((doc.world.assets || []).map((s) => [s && s.name, s]));
   const full = (a) => ({ name: a.name, role: a.role, ...resolveSpec(specs.get(a.name), doc.world.landmarks || {}, { blobs }) });
 
