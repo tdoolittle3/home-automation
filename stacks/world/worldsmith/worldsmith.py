@@ -16,6 +16,10 @@ what an agent needs on top:
     ({score, matches_intent, problems, fixes}), plus best-of-N picking;
   - the model's design brief kept beside each asset, and a gallery page of
     recent builds on the reports nginx;
+  - code mode: the agent's generator scripts (run in its sandbox) write a
+    spec file into the reports dir; *_from_file tools read it from there
+    (strict name + path checks), so big generated specs never pass through
+    the model's context;
   - guardrails: a create budget per hour, and update/remove only touch
     assets worldsmith built (created_by "hermes") unless force=true;
   - remove is a SOFT delete (the world's "destroyed" field), so everything
@@ -34,6 +38,7 @@ import json
 import logging
 import os
 import re
+import stat
 import threading
 import time
 from datetime import datetime, timezone
@@ -91,6 +96,17 @@ VLM_MODEL = env("VLM_MODEL", "vlm-8b")
 VLM_API_KEY = env("VLM_API_KEY")
 VLM_TIMEOUT = float(env("VLM_TIMEOUT", "90"))
 
+# Code mode (docs/world.md "Code mode"): the agent's sandbox sees the reports
+# dir at /reports, so its generator scripts write /reports/world/gen/<name>
+# .spec.json, which is GEN_SUBDIR under PREVIEW_DIR here. Capped at the world
+# server's own request limit (WORLD_MAX_BODY_BYTES, 4 MB): a bigger file could
+# never be placed anyway.
+GEN_SUBDIR = "gen"
+SANDBOX_GEN = env("WORLDSMITH_SANDBOX_GEN", "/reports/world/gen").rstrip("/")
+MAX_FILE_BYTES = int(env("WORLDSMITH_MAX_FILE_BYTES", str(4 * 1024 * 1024)))
+MAX_SOURCE_BYTES = 256 * 1024  # a generator script worth showing on the gallery
+GEN_KEEP = int(env("WORLDSMITH_GEN_KEEP", "100"))  # newest N spec files kept in gen/
+
 MAX_CREATES_PER_HOUR = int(env("WORLDSMITH_MAX_CREATES_PER_HOUR", "30"))
 # Nightly-eval junk: assets named eval_* that worldsmith built are hard-deleted
 # this long after it first saw them (docs/hermes.md "Nightly eval").
@@ -112,7 +128,7 @@ SPEC (JSON object; axes +Y up, +Z front, +X right, metres):
 {"name": "red_mailbox",            # a-z 0-9 _ - , max 40, unique
  "role": "prop",                   # free text: building/tree/prop/decoration...
  "placement": {"near": "plaza", "offset": [3, 0, 2], "rotate_y": 0},
- "parts": [                        # 3-15 parts; any size 0.02..60 m
+ "parts": [                        # up to 256; buildings 8-20+; any size 0.02..60 m
   {"id": "post", "shape": "cylinder", "radius": 0.05, "height": 1.0, "color": "#5d4037"},
   {"id": "box",  "shape": "box", "size": [0.3, 0.3, 0.5], "color": "#c0392b",
    "attach": {"to": "post", "anchor": "top"}}],
@@ -128,7 +144,12 @@ PLACEMENT: "near" = a landmark name from describe_world; "offset" [x,0,z] in
   metres from it (keep |x|,|z| <= 15); without offset it stands at the edge.
 PHYSICS: static (default: buildings, trees, furniture) or dynamic (props that
   fall and can be pushed). material: wood stone metal rubber ice default.
-SCALE: a person is 1.8 m, a door 2 m, a house 4-8 m, a crate 1 m."""
+SCALE: a person is 1.8 m, a door 2 m, a house 4-8 m, a crate 1 m.
+MORE SHAPES (spec v2): mesh, extrude (polygon or ASCII grid), lathe, tube,
+  instances (5000 copies), repeat. Anything repetitive, mathematical or
+  organic (mazes, fractals, towers with 40 windows, animals): CODE MODE --
+  write a Python script with the world-builder skill's worldgen library, run
+  it with python3 <file>, then preview_from_file / place_from_file(name)."""
 
 server = MCPServer("worldsmith", instructions=(
     "Builds things in the household's low-poly 3D world "
@@ -138,7 +159,10 @@ server = MCPServer("worldsmith", instructions=(
     "write a spec -> validate_spec (fix every error) -> render_preview with "
     "intent + brief (show the image line; the critique has a 1-10 score: fix "
     "and preview again while it is below 7, at most 2 fix rounds) -> "
-    "place_asset. Every write is restorable.\n"
+    "place_asset. Code mode for big/repetitive/organic things: your script "
+    "(worldgen library) writes /reports/world/gen/<name>.spec.json, then "
+    "validate_file / preview_from_file / place_from_file / update_from_file "
+    "take just the name. Every write is restorable.\n"
     + CHEATSHEET))
 
 
@@ -265,10 +289,13 @@ def sweep_eval_assets(now=None):
             gone.append(n)
             with _lock:
                 _eval_seen.pop(n, None)
-            try:  # its brief goes too; the gallery card stays, marked
-                os.remove(_brief_path(n))
-            except (OSError, TypeError):
-                pass
+            # its brief and generated files go too (the next night's run must
+            # generate again); the gallery card stays, marked
+            for f in (_brief_path(n), os.path.join(_gen_dir(), f"{n}.spec.json"), os.path.join(_gen_dir(), f"{n}.py")):
+                try:
+                    os.remove(f)
+                except (OSError, TypeError):
+                    pass
             _gallery_mark(n, "swept")
     if gone:
         log.info("eval sweep deleted %s", gone)
@@ -462,6 +489,8 @@ def render_gallery(items):
                if it.get("image") else '<div class="noimg">no preview</div>')
         probs = "".join(f"<li>{e(str(p))}</li>" for p in (it.get("problems") or [])[:3])
         links = [f'<a href="{e(WORLD_PUBLIC_URL)}/">world</a>']
+        if it.get("source"):  # code mode: the script that generated it
+            links.append(f'<a href="{e(it["source"])}">generator</a>')
         if status in ("placed", "updated"):
             links.append(f'<a href="{e(WORLD_PUBLIC_URL)}/preview.html?name={e(name)}'
                          '&amp;views=front,three_quarter,top">3D views</a>')
@@ -759,22 +788,28 @@ def _gallery_mark(name, status):
         gallery_record(name, status=status)
 
 
-def _next_step(media, score, rounds, critiqued=True):
+def _next_step(media, score, rounds, critiqued=True, code=None):
+    """What the agent should do next. code = the asset name when the spec came
+    from a generator script (code mode): fixes go into the script, not JSON."""
     show = ("copy the image value (MEDIA:...) onto its own line in your reply so the user sees the "
             "picture; " if media else "give the user the url; ")
+    place = f'place_from_file(name="{code}")' if code else "place_asset"
     if not critiqued:
-        return show + "no critique this time: ask the user to confirm, then place_asset (or place it if they said just build it)"
+        return show + f"no critique this time: ask the user to confirm, then {place} (or place it if they said just build it)"
     if score is not None and score < GOOD_SCORE and rounds < 3:
-        return (show + f"score {score}/10 is below {GOOD_SCORE}: apply the fixes to the spec (keep the "
-                f"brief), validate_spec, then render_preview again with the same brief. This was preview "
+        fix = (f"edit your script {SANDBOX_GEN}/{code}.py to apply the fixes (keep the brief), run it again "
+               f'with python3, then preview_from_file(name="{code}") with the same brief' if code else
+               "apply the fixes to the spec (keep the brief), validate_spec, then render_preview again with "
+               "the same brief")
+        return (show + f"score {score}/10 is below {GOOD_SCORE}: {fix}. This was preview "
                 f"{rounds}; stop after preview 3 (2 fix rounds) and show the best one")
     if score is not None and score < GOOD_SCORE:
         return show + ("that was the last fix round: show the picture, say in one line what is still off, "
                        "then ask the user to confirm (or place it if they said just build it)")
     return (show + "relay the critique in a line or two; "
-            + ("it scores well: " if score is not None else "if it names real problems, fix the spec "
-               "(at most 2 rounds), else ")
-            + "ask the user to confirm, then place_asset (or place it if they said just build it)")
+            + ("it scores well: " if score is not None else
+               f"if it names real problems, fix the {'script' if code else 'spec'} (at most 2 rounds), else ")
+            + f"ask the user to confirm, then {place} (or place it if they said just build it)")
 
 
 @server.tool()
@@ -844,7 +879,7 @@ def render_preview(spec: dict[str, Any] | str | None = None, name: str = "",
         gallery_record(label, image=fname, intent=want, brief=brief or None, rounds=rounds,
                        score=score, matches_intent=crit.get("matches_intent") if crit else None,
                        problems=crit.get("problems") if crit else None,
-                       status=old.get("status") if by_name else "preview",
+                       status=old.get("status") if by_name else "preview", spec_hash=_spec_hash(spec),
                        previewed_at=_now_iso(), replace=("score", "matches_intent", "problems", "brief"))
 
     out = {"ok": True, "size_m": info.get("size"), "parts": info.get("parts"),
@@ -1028,6 +1063,246 @@ def restore_asset(name: str) -> dict:
         return {"ok": True, "name": name, "restored": j.get("restored"),
                 **({"note": "it was standing already"} if j.get("restored") is False else {})}
     return _api_error(status, j)
+
+
+# ---------------------------------------------------------------- code mode
+#
+# The agent writes a generator script in its sandbox (worldgen library in the
+# world-builder skill), runs it with `python3 <file>`, and the script writes
+# /reports/world/gen/<name>.spec.json -- the same directory worldsmith sees as
+# PREVIEW_DIR/gen. These tools take only the NAME: the path is built here and
+# checked (asset-name regex, no symlinks, must resolve inside gen/, size cap),
+# because sandboxed model code can write that directory and worldsmith holds
+# the world token (a symlink to /proc/self/environ must not be followed). A
+# 20 000-triangle mesh never passes through the model's context, which it
+# would not survive.
+
+def _gen_dir():
+    return os.path.join(PREVIEW_DIR, GEN_SUBDIR)
+
+
+def _spec_hash(spec):
+    """Content hash of a spec as built (provenance stamp left out), so
+    place_from_file can tell whether this exact version was previewed."""
+    s = {k: v for k, v in (spec or {}).items() if k != "created_by"}
+    return hashlib.sha1(json.dumps(s, sort_keys=True, separators=(",", ":")).encode()).hexdigest()[:16]
+
+
+def _file_name(name):
+    """The asset name from what a model might pass: "eval_maze",
+    "eval_maze.spec.json", "/reports/world/gen/eval_maze.spec.json".
+    None unless it is a plain asset name (no paths, no "..")."""
+    n = str(name or "").strip()
+    if n.startswith(SANDBOX_GEN + "/"):
+        n = n[len(SANDBOX_GEN) + 1:]
+    for suf in (".spec.json", ".json", ".py"):
+        if n.endswith(suf):
+            n = n[: -len(suf)]
+            break
+    return n if _NAME_OK.match(n) else None
+
+
+def _safe_read(path, limit):
+    """Bytes of a regular file inside gen/, at most `limit`; None when it is
+    missing. Raises ValueError for anything that isn't a plain file there."""
+    gen = os.path.realpath(_gen_dir())
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISREG(st.st_mode):  # a symlink or a directory
+        raise ValueError("is not a regular file (symlinks are refused)")
+    if not os.path.realpath(path).startswith(gen + os.sep):
+        raise ValueError("is outside the gen directory")
+    if st.st_size > limit:
+        raise ValueError(f"is {st.st_size // 1024} KB, over the {limit // 1024} KB limit")
+    # O_NOFOLLOW closes the window between the lstat and the open
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0))
+    with os.fdopen(fd, "rb") as f:
+        data = f.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError(f"is over the {limit // 1024} KB limit")
+    return data
+
+
+def _list_gen():
+    try:
+        return os.listdir(_gen_dir())
+    except OSError:
+        return []
+
+
+def _load_file(name):
+    """(spec, None) or (None, fix-it error dict) for gen/<name>.spec.json."""
+    n = _file_name(name)
+    if not n:
+        return None, _err(f'name must be the asset name, e.g. "stone_maze" (lowercase a-z 0-9 _ -, max 40): '
+                          f"the file {SANDBOX_GEN}/<name>.spec.json your script wrote")
+    shown = f"{SANDBOX_GEN}/{n}.spec.json"
+    try:
+        data = _safe_read(os.path.join(_gen_dir(), f"{n}.spec.json"), MAX_FILE_BYTES)
+    except ValueError as e:
+        return None, _err(f"{shown} {e}", next="write the spec with worldgen's spec.write(), which keeps it small")
+    except OSError as e:
+        return None, _err(f"can't read {shown}: {e.strerror}")
+    if data is None:
+        have = sorted((f for f in _list_gen() if f.endswith(".spec.json")),
+                      key=lambda f: -os.path.getmtime(os.path.join(_gen_dir(), f)))[:5]
+        return None, _err(f"no {shown}", next=(
+            f"run your script first (python3 {SANDBOX_GEN}/{n}.py); it must end with spec.write(...) for an "
+            f'asset named "{n}"' + (f". Files there now: {', '.join(have)}" if have else "")))
+    try:
+        obj = json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as e:
+        where = f" ({e.msg} at line {e.lineno} col {e.colno})" if isinstance(e, json.JSONDecodeError) else ""
+        return None, _err(f"{shown} is not valid JSON{where}",
+                          next="did the script finish? write the file with worldgen's spec.write(spec), not by hand")
+    spec, e = _parse_spec(obj)
+    if e:
+        return None, _err(f"{shown}: {e}")
+    if not spec.get("name"):
+        spec["name"] = n
+    elif spec["name"] != n:
+        return None, _err(f'{shown} contains an asset named "{spec["name"]}", not "{n}"',
+                          next=f'make the script build the asset with name "{n}" (or call with name="{spec["name"]}")')
+    return spec, None
+
+
+def _keep_source(name):
+    """Copy gen/<name>.py (the generator) next to the previews as
+    <name>.gen.py.txt so the gallery can link it (nginx serves .txt as text;
+    a .py would download). Returns the file name or None. Fail-soft."""
+    try:
+        data = _safe_read(os.path.join(_gen_dir(), f"{name}.py"), MAX_SOURCE_BYTES)
+        if not data:
+            return None
+        fname = f"{name}.gen.py.txt"
+        tmp = os.path.join(PREVIEW_DIR, fname + ".tmp")
+        with open(tmp, "wb") as f:
+            f.write(data)
+        os.replace(tmp, os.path.join(PREVIEW_DIR, fname))
+        return fname
+    except (OSError, ValueError) as e:
+        log.info("no generator source for %s: %s", name, e)
+        return None
+
+
+def _prune_gen():
+    """Keep the newest GEN_KEEP spec files (and their scripts) in gen/."""
+    specs = [f for f in _list_gen() if f.endswith(".spec.json")]
+    if len(specs) <= GEN_KEEP:
+        return
+    specs.sort(key=lambda f: os.path.getmtime(os.path.join(_gen_dir(), f)))
+    for f in specs[:-GEN_KEEP]:
+        for x in (f, f[: -len(".spec.json")] + ".py"):
+            try:
+                os.remove(os.path.join(_gen_dir(), x))
+            except OSError:
+                pass
+
+
+def _code_errors(out, name):
+    """A world-server rejection, reworded for a script author."""
+    if out.get("errors"):
+        out["next"] = (f"fix your script {SANDBOX_GEN}/{name}.py so these errors go away, run it again "
+                       "(python3 <file>), then call the same tool again")
+    return out
+
+
+@server.tool()
+def validate_file(name: str) -> dict:
+    """Code mode: check the spec your script wrote to /reports/world/gen/<name>.spec.json
+    (pass just the name). Returns ok or the errors to fix IN THE SCRIPT, plus its size."""
+    spec, err = _load_file(name)
+    if err:
+        return err
+    out = validate_spec(spec)
+    if out.get("ok"):
+        out["next"] = f'preview_from_file(name="{spec["name"]}", intent=..., brief=...), then place_from_file'
+    return _code_errors(out, spec["name"])
+
+
+@server.tool()
+def preview_from_file(name: str, intent: str = "", brief: str = "",
+                      views: list[str] | str | None = None, critique: bool = True) -> dict:
+    """Code mode: contact sheet + scored critique of the spec your script wrote
+    to /reports/world/gen/<name>.spec.json (pass just the name). Like
+    render_preview: put the image line (MEDIA:...) in your reply; below 7,
+    edit the SCRIPT per the fixes, rerun it, preview again (max 2 fix rounds)."""
+    spec, err = _load_file(name)
+    if err:
+        return err
+    n = spec["name"]
+    out = render_preview(spec=spec, intent=intent, brief=brief, views=views, critique=critique)
+    if not out.get("ok"):
+        return _code_errors(out, n)
+    src = _keep_source(n)
+    if src:
+        gallery_record(n, source=src)
+        out["generator"] = f"{PREVIEW_PUBLIC_URL}/{src}"
+    _prune_gen()
+    out["next"] = _next_step(out.get("image"), out.get("score"), out.get("preview_round", 1),
+                             critiqued=out.get("critique") is not None, code=n)
+    return out
+
+
+@server.tool()
+def place_from_file(name: str, intent: str = "", brief: str = "", critique: bool = True) -> dict:
+    """Code mode: add the asset your script wrote to /reports/world/gen/<name>.spec.json
+    to the world (pass just the name). If this exact version was not
+    previewed yet it is previewed and critiqued first, and the picture and
+    score come back with the result. Name taken: update_from_file."""
+    spec, err = _load_file(name)
+    if err:
+        return err
+    n = spec["name"]
+    pre = None
+    if critique and _gallery_get(n).get("spec_hash") != _spec_hash(spec):
+        pre = render_preview(spec=spec, intent=intent, brief=brief)
+        if not pre.get("ok"):
+            return _code_errors(pre, n)
+    out = place_asset(spec)
+    if not out.get("ok"):
+        if str(out.get("error", "")).endswith("already exists"):
+            out["next"] = (f'pick a different name (in the script), or update_from_file(name="{n}") if you '
+                           "built that asset and want to replace it")
+        return _code_errors(out, n)
+    src = _keep_source(n)
+    if src:
+        gallery_record(n, source=src)
+        out["generator"] = f"{PREVIEW_PUBLIC_URL}/{src}"
+    _prune_gen()
+    if pre:
+        for k in ("image", "url", "critique", "score", "critique_note", "preview_round"):
+            if pre.get(k) is not None:
+                out[k] = pre[k]
+    score = out.get("score")
+    show = "put the image line (MEDIA:...) on its own line in your reply; " if out.get("image") else ""
+    if score is not None and score < GOOD_SCORE:
+        out["next"] = (show + f"it's placed, but the critique scored {score}/10: tell the user, then (if they "
+                       f"want it better, or you have fix rounds left) edit {SANDBOX_GEN}/{n}.py per the fixes, "
+                       f'rerun it, preview_from_file(name="{n}") and update_from_file(name="{n}")')
+    else:
+        out["next"] = show + "tell the user it's placed and where"
+    return out
+
+
+@server.tool()
+def update_from_file(name: str, force: bool = False) -> dict:
+    """Code mode: replace an asset you built with the spec your script (re)wrote
+    to /reports/world/gen/<name>.spec.json (pass just the name). force=true
+    only when the user asked to change that exact asset and you didn't build it."""
+    spec, err = _load_file(name)
+    if err:
+        return err
+    n = spec["name"]
+    out = update_asset(n, spec, force=force)
+    if out.get("ok"):
+        src = _keep_source(n)
+        if src:
+            gallery_record(n, source=src)
+        _prune_gen()
+    return _code_errors(out, n)
 
 
 # ---------------------------------------------------------------- main

@@ -80,6 +80,9 @@ function disposeScene() {
   if (!scene) return;
   scene.traverse((o) => {
     o.geometry?.dispose();
+    // InstancedMesh owns instance matrix / colour buffers on the GPU too;
+    // without this every contact sheet of an instances part leaked them
+    if (o.isInstancedMesh) o.dispose();
     // Part materials are build.js's shared per-colour cache; only the
     // backdrop's own materials are freed. The renderer page lives for many
     // renders, so this matters.

@@ -54,6 +54,10 @@ REPORT_DIR = os.path.join(os.environ.get("REPORT_DIR", "/opt/data/reports"), "he
 PUBLIC = "https://ladybird.tail0e6756.ts.net:9123/hermes-eval"
 TZ = ZoneInfo(os.environ.get("EVAL_TZ", "America/Denver"))
 Q_TIMEOUT = int(os.environ.get("EVAL_TIMEOUT", "420"))
+# A question may ask for more ("timeout" in the JSON): code-mode builds write
+# and run a script in the sandbox, then preview + critique, and the design-loop
+# case alone took several minutes. The larger of EVAL_TIMEOUT and the
+# question's own timeout applies.
 TIME_TOLERANCE_MIN = 3
 # Model A/B: run the agent on another llama-swap model for this eval only
 # (config.yaml untouched). The custom provider sends the bare name, which
@@ -202,6 +206,7 @@ def world_asset(name, opener=urllib.request.urlopen, gallery=None):
                       "destroyed": spec.get("destroyed")},
             "placed": placed and spec.get("created_by") == "hermes",
             "parts": len(spec.get("parts") or []),
+            "shapes": sorted({p.get("shape") for p in spec.get("parts") or [] if isinstance(p, dict) and p.get("shape")}),
             "gallery": world_gallery_entry(name, gallery)}
 
 
@@ -332,15 +337,16 @@ def call_transcript(events, cap=400):
     return calls
 
 
-def ask_hermes(prompt):
+def ask_hermes(prompt, timeout=None):
     t0 = time.time()
+    limit = max(Q_TIMEOUT, int(timeout or 0))
     try:
-        p = subprocess.run(hermes_cmd(prompt), capture_output=True, text=True, timeout=Q_TIMEOUT)
+        p = subprocess.run(hermes_cmd(prompt), capture_output=True, text=True, timeout=limit)
         out = parse_stream(p.stdout.splitlines())
         if not out["answer"] and p.returncode:
             out["error"] = (p.stderr or "")[-400:]
     except subprocess.TimeoutExpired:
-        out = {"answer": "", "tools": [], "session_id": None, "error": f"timeout {Q_TIMEOUT}s"}
+        out = {"answer": "", "tools": [], "session_id": None, "error": f"timeout {limit}s"}
     out["secs"] = round(time.time() - t0, 1)
     return out
 
@@ -496,6 +502,10 @@ def grade(q, run, truth, today, judge_call=None):
     if c.get("asset_placed"):
         out.append(("asset placed", bool(truth.get("placed")),
                     json.dumps(truth.get("facts"), ensure_ascii=False)[:160], "rule"))
+    if c.get("shapes_any"):
+        have = truth.get("shapes") or []
+        hit = [x for x in c["shapes_any"] if x in have]
+        out.append((f"uses {'/'.join(c['shapes_any'])}", bool(hit), f"part shapes: {have}", "rule"))
     if c.get("min_parts"):
         n = truth.get("parts") or 0
         out.append((f">= {c['min_parts']} parts", n >= c["min_parts"], f"{n} parts", "rule"))
@@ -601,7 +611,7 @@ def main():
     # prompt cache) each time — slow, and unfair to slow-prefill models.
     asked = []
     for q in questions:
-        run = ask_hermes(q["prompt"])
+        run = ask_hermes(q["prompt"], q.get("timeout"))
         delete_session(run.get("session_id"))
         # truth AFTER the answer: a run takes 1-5 min, and a live window ("last
         # hour") fetched before it drifted past what the agent saw. Windows

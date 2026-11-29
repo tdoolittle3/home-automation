@@ -505,6 +505,143 @@ def test_eval_sweep_deletes_old_eval_assets_only(world, monkeypatch):
     assert ws.render_preview(spec=mailbox("eval_3"))["preview_round"] == 1
 
 
+# ---------------------------------------------------------------- code mode
+
+def gen_write(name, spec=None, text=None, source="print('generator')\n"):
+    """What a generator script in the sandbox leaves in /reports/world/gen."""
+    d = os.path.join(ws.PREVIEW_DIR, "gen")
+    os.makedirs(d, exist_ok=True)
+    with open(os.path.join(d, f"{name}.spec.json"), "w", encoding="utf-8", newline="\n") as f:
+        f.write(text if text is not None else json.dumps(spec if spec is not None else mailbox(name)))
+    if source is not None:
+        with open(os.path.join(d, f"{name}.py"), "w", encoding="utf-8", newline="\n") as f:
+            f.write(source)
+    return d
+
+
+def test_validate_file_reads_gen_spec_by_name(world):
+    gen_write("gen_box")
+    r = ws.validate_file("gen_box")
+    assert r["ok"] and "preview_from_file" in r["next"]
+    assert world.calls[-1][2]["name"] == "gen_box" and world.calls[-1][2]["created_by"] == "hermes"
+    # what a model might pass instead of the bare name
+    assert ws.validate_file("gen_box.spec.json")["ok"]
+    assert ws.validate_file("/reports/world/gen/gen_box.spec.json")["ok"]
+    # a spec without a name takes the file's
+    gen_write("nameless", {k: v for k, v in mailbox().items() if k != "name"})
+    assert ws.validate_file("nameless")["ok"]
+
+
+def test_file_tools_refuse_paths_and_traversal(world, tmp_path):
+    secret = tmp_path / "secret.spec.json"
+    secret.write_text(json.dumps(mailbox("secret")))
+    gen_write("ok_one")
+    for bad in ["../secret", "..", "../../etc/passwd", "a/b", "gen/ok_one", "/etc/passwd", "OK_ONE", "",
+                "ok one", "x" * 41, "..\\secret", "/reports/world/gen/../secret"]:
+        for tool in (ws.validate_file, ws.preview_from_file, ws.place_from_file, ws.update_from_file):
+            r = tool(bad)
+            assert r["ok"] is False and "name must be the asset name" in r["error"], (tool.__name__, bad, r)
+    assert "secret" not in json.dumps(world.calls), "nothing outside gen/ was ever read or sent"
+
+
+def test_file_tools_refuse_symlinks(world, tmp_path):
+    d = gen_write("real_one")
+    target = tmp_path / "environ"
+    target.write_text("WORLD_TOKEN=t0k\n")
+    try:
+        os.symlink(target, os.path.join(d, "linked.spec.json"))
+    except (OSError, NotImplementedError):
+        pytest.skip("no symlink permission on this platform")
+    r = ws.validate_file("linked")
+    assert r["ok"] is False and "not a regular file" in r["error"] and "t0k" not in json.dumps(r)
+
+
+def test_file_tools_fix_it_errors(world, monkeypatch):
+    r = ws.validate_file("nothing_yet")
+    assert r["ok"] is False and r["error"] == "no /reports/world/gen/nothing_yet.spec.json"
+    assert "python3 /reports/world/gen/nothing_yet.py" in r["next"]
+    gen_write("other_thing")
+    assert "other_thing.spec.json" in ws.validate_file("nothing_yet")["next"], "lists what IS there"
+    gen_write("half", text='{"name": "half", "parts": [')
+    r = ws.validate_file("half")
+    assert "not valid JSON" in r["error"] and "spec.write" in r["next"]
+    gen_write("wrong_name", mailbox("someone_else"))
+    assert 'named "someone_else"' in ws.validate_file("wrong_name")["error"]
+    monkeypatch.setattr(ws, "MAX_FILE_BYTES", 50)
+    r = ws.validate_file("other_thing")
+    assert r["ok"] is False and "limit" in r["error"]
+    monkeypatch.setattr(ws, "MAX_FILE_BYTES", 4 * 1024 * 1024)
+    gen_write("broken", {**mailbox("broken"), "parts": []})
+    r = ws.validate_file("broken")
+    assert r["ok"] is False and r["errors"] and "fix your script /reports/world/gen/broken.py" in r["next"]
+
+
+def test_preview_from_file_renders_critiques_and_links_generator(world):
+    gen_write("gen_tower", source="# my generator\nprint('tower')\n")
+    r = ws.preview_from_file("gen_tower", intent="a tower", brief="Concept: tall")
+    assert r["ok"] and r["image"].startswith("MEDIA:/opt/data/reports/world/gen_tower-")
+    assert r["score"] == 5 and world.render[-1]["spec"]["name"] == "gen_tower"
+    # below 7: the next step is about the SCRIPT, not JSON
+    assert "edit your script /reports/world/gen/gen_tower.py" in r["next"] and "preview_from_file" in r["next"]
+    src = os.path.join(ws.PREVIEW_DIR, "gen_tower.gen.py.txt")
+    assert open(src, encoding="utf-8").read().startswith("# my generator")
+    assert r["generator"] == "https://reports/world/gen_tower.gen.py.txt"
+    g = ws._gallery_get("gen_tower")
+    assert g["source"] == "gen_tower.gen.py.txt" and g["spec_hash"]
+    page = open(os.path.join(ws.PREVIEW_DIR, "index.html"), encoding="utf-8").read()
+    assert 'href="gen_tower.gen.py.txt">generator</a>' in page
+
+
+def test_place_from_file_previews_unseen_versions_first(world):
+    gen_write("gen_maze")
+    r = ws.place_from_file("gen_maze", intent="a maze")
+    assert r["ok"] and world.assets["gen_maze"]["created_by"] == "hermes"
+    assert len(world.render) == 1 and r["score"] == 5 and r["image"].startswith("MEDIA:")
+    assert "it's placed, but the critique scored 5/10" in r["next"] and "update_from_file" in r["next"]
+    assert ws._gallery_get("gen_maze")["status"] == "placed"
+    # already previewed in exactly this form: no second render
+    gen_write("gen_two")
+    ws.preview_from_file("gen_two", intent="two")
+    n = len(world.render)
+    r = ws.place_from_file("gen_two")
+    assert r["ok"] and len(world.render) == n and "image" not in r
+    # taken name -> update_from_file
+    r = ws.place_from_file("gen_two")
+    assert r["ok"] is False and 'update_from_file(name="gen_two")' in r["next"]
+
+
+def test_update_from_file_replaces_own_asset_only(world):
+    gen_write("gen_upd")
+    ws.place_from_file("gen_upd", critique=False)
+    gen_write("gen_upd", {**mailbox("gen_upd"), "role": "bigger"})
+    r = ws.update_from_file("gen_upd")
+    assert r["ok"] and world.assets["gen_upd"]["role"] == "bigger"
+    assert world.assets["gen_upd"]["created_by"] == "hermes"
+    gen_write("lamp_post", mailbox("lamp_post"))
+    r = ws.update_from_file("lamp_post")
+    assert r["ok"] is False and "not built by you" in r["error"]
+
+
+def test_eval_sweep_removes_generated_files(world, monkeypatch):
+    monkeypatch.setattr(ws, "EVAL_TTL_S", 100)
+    d = gen_write("eval_maze")
+    ws.place_from_file("eval_maze", critique=False)
+    ws.sweep_eval_assets(now=ws._eval_seen["eval_maze"] + 101)
+    assert not os.path.exists(os.path.join(d, "eval_maze.spec.json"))
+    assert not os.path.exists(os.path.join(d, "eval_maze.py"))
+
+
+def test_gen_dir_is_pruned_to_newest(world, monkeypatch):
+    monkeypatch.setattr(ws, "GEN_KEEP", 2)
+    for i, n in enumerate(["old_a", "old_b", "new_c"]):
+        d = gen_write(n)
+        t = 1_000_000 + i * 100
+        os.utime(os.path.join(d, f"{n}.spec.json"), (t, t))
+    ws._prune_gen()
+    assert sorted(f for f in os.listdir(d) if f.endswith(".spec.json")) == ["new_c.spec.json", "old_b.spec.json"]
+    assert not os.path.exists(os.path.join(d, "old_a.py"))
+
+
 def test_transport_security_lists_lan_host(monkeypatch):
     monkeypatch.setenv("WORLDSMITH_ALLOWED_HOSTS", "192.168.0.13:8772, ladybird:8772")
     s = ws.transport_security()

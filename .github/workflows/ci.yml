@@ -82,11 +82,16 @@ jobs:
           python-version: "3.12"
 
       - name: Install test deps
-        # pure-logic tests only — no torch/ultralytics/GPU, see test_vision.py
-        run: pip install pytest numpy fastapi jinja2 python-multipart httpx pillow "mcp>=2"
+        # pure-logic tests only — no torch/ultralytics/GPU, see test_vision.py.
+        # scikit-image: the world-builder's worldgen library meshes blobs with
+        # its marching cubes (test_worldgen.py also forces the pure-Python path)
+        run: pip install pytest numpy scikit-image fastapi jinja2 python-multipart httpx pillow "mcp>=2"
 
       - name: Run pytest
         # stacks/net: tv-fleet.py against a fake adb (stdlib + pytest only)
         # stacks/world/worldsmith: the agent's world-building MCP tools against
         # a fake world API + vision model
+        # stacks/hermes/scripts/test_worldgen.py: the code-mode generator
+        # library (skills/homelab/world-builder/scripts/worldgen), numpy and
+        # pure paths, outputs checked by the real spec.js (node is on the runner)
         run: python -m pytest snibbly/vision/ stacks/hermes/scripts/ stacks/net/ stacks/world/worldsmith/ -v

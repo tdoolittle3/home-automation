@@ -16,7 +16,9 @@ built: the world, the spec, live reload, a validated write API and preview
 thumbnails, [shooting](#shooting) (blow up assets you don't like; they're
 kept on the server and restorable), and [worldsmith](#hermes-worldsmith),
 the MCP server + skill through which the Hermes agent builds from a Telegram
-chat.** See [Roadmap](#roadmap).
+chat, including [code mode](#code-mode): generator scripts run in the agent's
+sandbox for mazes, buildings, fractals and blob-meshed animals.** See
+[Roadmap](#roadmap).
 
 ```
 phone / browser ──http──▶ world container (:8770)
@@ -43,7 +45,9 @@ nothing to catch it. The spec avoids those problems:
 
 - **The model writes a small validated document, not code.** Every error
   comes back in words the model can fix ("attach.to "roof" must name a part
-  listed EARLIER in parts"). Nothing gets executed, so nothing needs a sandbox.
+  listed EARLIER in parts"). Nothing gets executed by the world. (Code mode
+  adds generator scripts, but they only *compute* a spec, run in the agent's
+  existing sandbox, and the output goes through the same validator.)
 - **Relative placement.** `attach: {to, anchor}` and `placement: {near:
   landmark}` mean the model never deals in raw coordinates. Raw coordinates
   are where local models fail most.
@@ -344,6 +348,7 @@ the write API above; the world server still does all validation.
 | `update_asset(name, spec, force=false)` | full replace (PUT) |
 | `remove_asset(name, force=false)` | **soft** delete: writes `destroyed: {at, by: "hermes"}` through PUT, so it's restorable and GC'd to the graveyard like a shot asset (the API's DELETE is permanent) |
 | `restore_asset(name)` | `/restore` |
+| `validate_file` / `preview_from_file` / `place_from_file` / `update_from_file` `(name)` | [code mode](#code-mode): the same, for the spec a generator script wrote to `/reports/world/gen/<name>.spec.json` |
 
 Design decisions:
 
@@ -457,6 +462,9 @@ Design decisions:
 | `WORLDSMITH_PREVIEW_VIEWS` | `front,three_quarter,top` | default sheet (`side`, `back` also exist) |
 | `WORLDSMITH_PREVIEW_SIZE` | `384` | px per tile (mind the vision token budget above) |
 | `WORLDSMITH_GALLERY_KEEP` | `60` | builds listed on the gallery page |
+| `WORLDSMITH_MAX_FILE_BYTES` | `4194304` | code mode: largest spec file read from `gen/` |
+| `WORLDSMITH_GEN_KEEP` | `100` | code mode: newest spec files kept in `gen/` |
+| `WORLDSMITH_SANDBOX_GEN` | `/reports/world/gen` | code mode: how the agent's sandbox names that dir (in messages) |
 
 ## Asset spec
 
@@ -501,6 +509,7 @@ centre of its footprint at ground level.
 | `physics.material` | `wood` `stone` `metal` `rubber` `ice` `default`: density, friction, bounciness |
 | `physics.mass` / `friction` / `bounciness` | overrides. `mass` (kg) sets density from total volume |
 | `destroyed` | `{at: ISO time, by?}`, set by the server when the asset is shot to pieces (or by worldsmith's `remove_asset`). The asset stays in the file but isn't built. Remove it (or `/restore`) to bring the asset back |
+| `parts[].visible` / `parts[].collider` | `false` = collider only / looks only ([Blob meshes](#blob-meshes)) |
 | `created_by` | optional short id (`[a-z0-9_-]`, max 40) of whoever made it. worldsmith stamps `"hermes"`; `/api/describe` shows it. Absent = seed or hand-made |
 
 **Colliders:** the part's own primitive (cuboid, ball, cylinder, cone). When a
@@ -757,13 +766,133 @@ python gen/maze.py maze.json        # regenerate (deterministic)
 curl -s -XPOST -H "$T" $B/api/assets --data-binary @maze.json
 ```
 
-The generators are deliberately short, dependency-free Python that prints
-one spec: they are the prototypes for the next step, where the Hermes agent
-writes this kind of script in its sandbox and posts the result. What such
-code should target: `mesh` for any f(u, v) surface, `instances` for voxels,
-swarms and scatter, an `extrude` grid for anything maze- or floor-plan-like,
-`tube` with explicit `points` for any space curve; keep within the budgets
-above and let the server do the blob storage.
+The generators are thin wrappers over the [code mode](#code-mode) library
+the Hermes agent uses (they import it from the skill directory, so run them
+from a repo checkout). What such code targets: `mesh` for any f(u, v)
+surface, `instances` for voxels, swarms and scatter, an `extrude` grid for
+anything maze- or floor-plan-like, `tube` with explicit `points` for any
+space curve; keep within the budgets above and let the server do the blob
+storage.
+
+## Code mode
+
+Hand-writing coordinates is where a local model fails most: the live eval's
+"impressive lighthouse" came out with 5 parts, and a maze is 200+ walls no
+model types reliably. Code mode lets the agent write an **algorithm** instead:
+a short Python script that computes the geometry and emits one spec.
+
+```
+Hermes (coder-30b)                     sandbox container (terminal.backend: docker)
+  write_file /reports/world/gen/x.py ─▶  python3 /reports/world/gen/x.py
+                                           imports worldgen from /opt/data/skills/... (ro)
+                                           spec.write() -> /reports/world/gen/x.spec.json (+ x.py kept)
+  mcp_worldsmith_preview_from_file("x") ─▶ worldsmith reads /previews/gen/x.spec.json
+                                           (same host dir: /opt/stacks/hermes/reports/world/gen)
+                                           validate -> contact sheet -> vlm-8b score
+  mcp_worldsmith_place_from_file("x")  ─▶  POST /api/assets (blob storage for the bulk data)
+```
+
+**The library** lives in the skill:
+`stacks/hermes/skills/homelab/world-builder/scripts/worldgen/` (converge
+installs it into `data/skills/homelab/`, which the sandbox mounts read-only
+at `/opt/data/skills`). Small, documented modules, each with a `__main__`
+example that writes a spec (`python3 maze.py my_maze --cols 12 --near lookout`):
+
+| Module | What |
+|---|---|
+| `spec` | part constructors, `asset()`, `write()` (rounds to 3 decimals, checks the budgets below **before** worldsmith sees it, exits with fix-it text, keeps the script beside the spec), colours, rotations (`align_y`, `frame`) in three.js XYZ order, `split_mesh` for meshes over the per-part cap |
+| `maze` | recursive backtracker or Prim's, any size up to 63×63 cells -> extrude ASCII grid |
+| `fractals` | Menger sponge (level 3 = one 36 k-triangle mesh of the visible faces, split in two parts), Sierpinski tetrahedron, L-system rewriter + 3D turtle (fern, tree, bush) -> instances |
+| `surfaces` | `param_mesh(f(u, v))` for any surface; torus, figure-8 Klein bottle, Möbius strip, conch seashell, heightfield / wave terrain; gyroid voxels |
+| `curves` | Lorenz attractor, torus knot, Lissajous, helix, rose, spiral; `fit()` resamples by arc length (≤ 2000 points) and scales into a box -> tube points |
+| `patterns` | phyllotaxis (sunflower), galaxy swarm, spiral, ring, scatter -> instance items |
+| `architecture` | `tower`, `lighthouse` (19 parts with a railed gallery), `castle_wall`, `temple`, `bridge` (walkable, with ramps) |
+| `blob` | SDF primitives (sphere, ellipsoid, capsule/tapered/cone, rounded box, torus), smooth union / subtraction / intersection -> one low-poly mesh ([below](#blob-meshes)) |
+| `creatures` | `quadruped`, `biped`, `bird`, `fish` templates with intuitive parameters; presets cat, horse, dog, giraffe, fox, penguin, robin, goldfish |
+
+`stacks/world/examples/gen/*.py` are now thin wrappers over the same library
+and regenerate the shipped `maze.json`, `klein.json` and `gyroid.json`
+byte for byte (a test checks it).
+
+**worldsmith's file tools** take only the asset **name**; the path is built
+by worldsmith (`PREVIEW_DIR/gen/<name>.spec.json`) and checked: the asset-name
+regex (no `/`, no `..`), the file must be a regular file (symlinks refused,
+opened with `O_NOFOLLOW`) that resolves inside `gen/`, at most
+`WORLDSMITH_MAX_FILE_BYTES` (4 MB = the world server's request limit; a
+bigger file could never be placed). Why so strict: model-run code can write
+that directory, and worldsmith holds the world token — a symlink to
+`/proc/self/environ` must never be read back into an error message. Errors
+come back as fix-it text aimed at the script ("no /reports/world/gen/x.spec.json:
+run your script first (python3 /reports/world/gen/x.py) ...", "fix your
+script ... so these errors go away").
+
+| Tool | What |
+|---|---|
+| `validate_file(name)` | the world's validation of the file, plus its summary |
+| `preview_from_file(name, intent, brief, views)` | `render_preview` of the file; `next` says to edit the **script**, rerun it and preview again while the score is below 7 |
+| `place_from_file(name, intent, brief)` | places it (`created_by: "hermes"`); if this exact version (content hash) wasn't previewed yet, previews + critiques it first and returns the picture and score with the result |
+| `update_from_file(name, force)` | full replace of an asset you built from the re-generated file |
+
+The script itself is copied next to the previews as `<name>.gen.py.txt`
+(`.txt` so nginx shows it instead of downloading it) and the gallery card
+links it as **generator**. worldsmith keeps the newest
+`WORLDSMITH_GEN_KEEP` (100) spec files in `gen/`; the eval sweep deletes a
+swept `eval_*` asset's generated files so the next night must generate
+again. The hand-written JSON path is unchanged for small things.
+
+### Blob meshes
+
+`blob.Blob` sums signed-distance primitives with polynomial smooth-min
+(`k` = how far a blend reaches, in metres), samples the field on a grid and
+meshes the zero surface: scikit-image's marching cubes when the sandbox has
+numpy + scikit-image, else a pure-Python **surface nets** mesher (one vertex
+per sign-changing cell, one quad per sign-changing edge; closed surfaces, a
+coarser default grid). Vertex clustering then brings it under a triangle
+budget (default 3000-3500 for an animal, ~100 KB of JSON): the facets it
+leaves are the low-poly look. Each face takes the colour of the primitive
+nearest its centroid; a colour may be a function of position (a pale belly,
+tabby stripes, giraffe patches from cell noise, socks).
+
+**Colliders from the source primitives.** A marching-cubes mesh as a trimesh
+collider would work for a static asset but is thousands of triangles of
+physics for a cat, and a dynamic one would get one convex hull of the whole
+animal. So `blob.parts()` emits the mesh with `"collider": false` and one
+invisible primitive part (`"visible": false`) per blob primitive: spheres,
+ellipsoids (a scaled sphere, which main.js already turns into a hull),
+capsules as cylinders, boxes. Details (ears, eyes, whiskers) opt out with
+`collider=False`; a torus has no primitive and relies on the rest. That
+needed two small spec fields, which any part can use (`spec.js`):
+
+| Field | Meaning |
+|---|---|
+| `visible: false` | collider only: built (and colliding) but not drawn, no debris when shot. Its volume doesn't count toward HP / mass (it stands in for a visible part's volume) |
+| `collider: false` | looks only: drawn, no collider (also for leaves, star dust; doesn't count toward a dynamic body's collider cap) |
+
+Both false is an error; a dynamic body needs at least one collider.
+
+**Timings** (Windows desktop, Python 3.12, whole `__main__` run including
+interpreter start; numpy 2.5.5 + scikit-image 0.26.0 vs pure Python):
+maze/castle/fern/Lorenz/seashell/Menger 0.1-0.4 s either way; cat 1.3 s vs
+1.9 s, horse 1.4 s vs 2.4 s, giraffe 0.9 s vs 1.5 s. The pure path is
+coarser (34-40 cells along the longest side instead of 72-96: ~2.7-3.1 k
+instead of ~3.7 k triangles after clustering; the cat's nose and the thin
+tail tip get lost) but still reads as the animal. The Hermes sandbox
+container is a different machine; expect the same order of magnitude.
+
+### The sandbox image
+
+The default sandbox image (`nousresearch/hermes-sandbox:desktop`) has Python
+3.13 but no numpy / scikit-image. `stacks/hermes/sandbox/Dockerfile` is that
+image (pinned by release tag + index digest) plus pinned numpy, scipy and
+scikit-image, nothing else. Hermes's config key is **`terminal.docker_image`**
+(hermes-agent at the pinned ref c4ad213: `hermes_cli/config_defaults.py`
+line 337 `"docker_image": DEFAULT_SANDBOX_IMAGE`, line 13
+`DEFAULT_SANDBOX_IMAGE = "nousresearch/hermes-sandbox:desktop"`; the docker
+backend recreates its persistent sandbox container when an explicitly set
+image differs from the running one, `tools/environments/docker.py` lines
+938-971, keeping `/root` and `/workspace`, which are host directories; the env var `TERMINAL_DOCKER_IMAGE` is the same setting). It is
+built locally like hermes-agent and set by hand; steps in docs/hermes.md
+"World builder". Without it everything works on the pure-Python path.
 
 ## Deploy
 
@@ -892,6 +1021,28 @@ root of a port, not under a sub-path.
   returned by `get_asset`; unknown view and invalid spec errors; every
   `json` example in the skill validated and rendered; the gallery page
   screenshotted at desktop and phone widths in Playwright.
+- `python -m pytest stacks/hermes/scripts/test_worldgen.py`: the code-mode
+  library, every blob / creature test twice (numpy + scikit-image, and
+  forced pure Python), maze perfection, the examples regenerating
+  byte-identical, budgets, rotations against three.js's convention, and —
+  when node is on PATH (CI runners have it) — every builder's output run
+  through the real `spec.js` validator with its triangle / instance counts
+  compared to the library's estimate. worldsmith's tests cover the file
+  tools: name variants, traversal and symlink refusal, size cap, fix-it
+  errors, preview-before-place by content hash, the generator link, gen/
+  pruning and the eval sweep removing generated files.
+- **Code mode end to end (manual, done for the code-mode PR):** local world
+  server + Edge renderer + worldsmith with a temp dir as `/reports/world`,
+  `VLM_URL` at a logging stub (the real vision model needs the LiteLLM key
+  on the box), the library `__main__`s and two agent-style scripts writing
+  into `gen/`, an MCP client running validate_file / preview_from_file /
+  place_from_file for a maze, Menger sponge, fern, Lorenz trail, conch,
+  castle, cat and horse (all placed; refusals for `../secret`, `/etc/passwd`,
+  `a/b`); contact sheets read back by eye. In headless Edge: the creatures'
+  meshes drawn and their invisible colliders not; walking square into the
+  horse and the cat statue stops the player at body half-width + capsule
+  radius, an oblique walk slides along the body; the horse shot to pieces
+  (6 slabs, faded to 0), zero console errors.
 - **Preview renderer (manual):** with the server running, start
   `CHROMIUM=<chrome or msedge path> WORLD_URL=http://127.0.0.1:8770 PORT=8771
   node preview/render.mjs`, run the server with
@@ -929,8 +1080,11 @@ root of a port, not under a sub-path.
    - **Spec v2** (done): `mesh`, `extrude` (polygon + ASCII grid),
      `lathe`, `tube` along named curves, `instances`, `repeat`; cost budgets
      instead of a part cap; content-addressed blob storage.
-   - **Next: code mode.** Hermes writes a short generator script (like
-     `examples/gen/`) in its docker sandbox and posts the spec it prints.
+   - **Code mode** (built): a generator library in the skill (mazes,
+     fractals, surfaces, curves, patterns, architecture, SDF blobs,
+     creatures), scripts run in the docker sandbox, `*_from_file` tools,
+     `visible` / `collider` part flags, a sandbox image with numpy +
+     scikit-image.
 4. **Later:** a Blender bake renderer, simple behaviours (`spin`, `bob`,
    `door`), low-poly recreations of the cars Frigate sees (VLM caption →
    parametric car), neural mesh parts on snibbly as overnight batch jobs (they

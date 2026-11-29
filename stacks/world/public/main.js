@@ -14,7 +14,7 @@
 
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
-import { resolveWorld, resolveSpec, resolvedKey, blobRefs, halfExtents } from './spec.js';
+import { resolveWorld, resolveSpec, resolvedKey, blobRefs, halfExtents, boxFallbackOffset } from './spec.js';
 import { buildMeshes, material } from './build.js';
 import { createControls } from './controls.js';
 
@@ -192,7 +192,7 @@ function colliderFor(part, geometry) {
     pts[i + 1] = src[i + 1] * s[1];
     pts[i + 2] = src[i + 2] * s[2];
   }
-  return RAPIER.ColliderDesc.convexHull(pts) || RAPIER.ColliderDesc.cuboid(hx, hy, hz);
+  return hullDesc(pts) || RAPIER.ColliderDesc.cuboid(hx, hy, hz);
 }
 
 // Spec v2 colliders. A generated mesh is a trimesh when static (exact: you
@@ -215,20 +215,50 @@ function boxDesc(half) {
   return RAPIER.ColliderDesc.cuboid(Math.max(half[0], 0.01), Math.max(half[1], 0.01), Math.max(half[2], 0.01));
 }
 
-function meshCollider(geom, s, solid) {
-  if (solid) return RAPIER.ColliderDesc.trimesh(scaledPoints(geom.positions, s), geom.indices);
-  return RAPIER.ColliderDesc.convexHull(scaledPoints(geom.positions, s, HULL_POINTS)) || null;
+// Rapier's convexHull doesn't return null for points that all lie on one
+// line: it returns a description whose createCollider then throws ("expected
+// instance of ..."), which aborted the whole asset build. So that case is
+// caught here and gets the caller's box fallback instead.
+function collinear(p) {
+  const n = p.length / 3;
+  if (n < 3) return true;
+  let bx = 0, by = 0, bz = 0, best = 0;
+  for (let i = 1; i < n; i++) {
+    const dx = p[i * 3] - p[0], dy = p[i * 3 + 1] - p[1], dz = p[i * 3 + 2] - p[2];
+    const d = dx * dx + dy * dy + dz * dz;
+    if (d > best) [best, bx, by, bz] = [d, dx, dy, dz];
+  }
+  if (best < 1e-12) return true;
+  for (let i = 1; i < n; i++) {
+    const dx = p[i * 3] - p[0], dy = p[i * 3 + 1] - p[1], dz = p[i * 3 + 2] - p[2];
+    const cx = dy * bz - dz * by, cy = dz * bx - dx * bz, cz = dx * by - dy * bx;
+    if (cx * cx + cy * cy + cz * cz > 1e-10 * best) return false;
+  }
+  return true;
 }
 
-// Collider of one copy of an instances base at scale s (no translation yet).
+function hullDesc(points) {
+  return collinear(points) ? null : RAPIER.ColliderDesc.convexHull(points) || null;
+}
+
+function meshCollider(geom, s, solid) {
+  if (solid) return RAPIER.ColliderDesc.trimesh(scaledPoints(geom.positions, s), geom.indices);
+  return hullDesc(scaledPoints(geom.positions, s, HULL_POINTS));
+}
+
+// Collider of one copy of an instances base at scale s (no translation yet),
+// and `off`: where it sits relative to the copy's origin. Only a flat
+// generated shape (no convex hull possible) needs one: its box fallback is
+// centred on the shape's centre, which a later setTranslation to the copy's
+// position would otherwise throw away.
 function baseCollider(base, s, geometry) {
   if (base.geom) {
     const hull = meshCollider(base.geom, s, false);
-    if (hull) return hull;
-    return boxDesc(base.half.map((h, k) => h * s[k])).setTranslation(...base.center.map((c, k) => c * s[k]));
+    if (hull) return { cd: hull, off: null };
+    return { cd: boxDesc(base.half.map((h, k) => h * s[k])), off: boxFallbackOffset(base, s) };
   }
   const prim = { ...base, scale: s, half: halfExtents({ ...base, scale: s }) };
-  return colliderFor(prim, geometry);
+  return { cd: colliderFor(prim, geometry), off: null };
 }
 
 const live = { assets: [], landmarks: [], landmarksKey: null }; // what's currently in the scene
@@ -247,6 +277,7 @@ const keyOf = resolvedKey;
 const tmpM = new THREE.Matrix4();
 const tmpP = new THREE.Vector3();
 const tmpS = new THREE.Vector3();
+const tmpV = new THREE.Vector3();
 const tmpQ2 = new THREE.Quaternion();
 const meshColor = (mesh) => (mesh.userData.mat || mesh.material).color.getStyle();
 
@@ -268,6 +299,9 @@ function buildAsset(a) {
 
   a.parts.forEach((part, i) => {
     const mesh = group.children[i]; // buildMeshes keeps parts order
+    // collider: false = looks only (an organic mesh whose invisible
+    // primitive parts do the colliding, leaves, star dust)
+    if (part.collider === false) return;
     if (part.copies) {
       // One collider per copy, in group space: object transform × copy.
       // Same-scale copies share one description (hull building is the cost).
@@ -277,9 +311,10 @@ function buildAsset(a) {
       part.copies.forEach((c, k) => {
         const sk = c.s.join(',');
         if (!descs.has(sk)) descs.set(sk, baseCollider(part.base, c.s, mesh.geometry));
-        const cd = descs.get(sk);
+        const { cd, off } = descs.get(sk);
         mesh.getMatrixAt(k, tmpM);
         tmpM.premultiply(mesh.matrix).decompose(tmpP, tmpQ2, tmpS);
+        if (off) tmpP.add(tmpV.set(off[0], off[1], off[2]).applyQuaternion(tmpQ2));
         cd.setTranslation(tmpP.x, tmpP.y, tmpP.z).setRotation({ x: tmpQ2.x, y: tmpQ2.y, z: tmpQ2.z, w: tmpQ2.w });
         add(cd, { mesh, color: c.c || baseColor });
       });
@@ -310,7 +345,10 @@ function removeAsset(entry) {
   forgetColliders(entry);
   flashing.delete(entry);
   world.removeRigidBody(entry.body);
-  entry.group.traverse((o) => o.geometry?.dispose());
+  entry.group.traverse((o) => {
+    o.geometry?.dispose();
+    if (o.isInstancedMesh) o.dispose(); // its instance matrix/colour buffers
+  });
   scene.remove(entry.group);
 }
 
@@ -660,6 +698,13 @@ function explode(entry) {
   [...entry.group.children].forEach((obj, i) => {
     const part = entry.a.parts[i];
     const mat = obj.userData.mat || obj.material;
+    if (part.visible === false) {
+      // a collider-only part: nothing to see fly
+      obj.geometry.dispose();
+      if (obj.isInstancedMesh) obj.dispose();
+      entry.group.remove(obj);
+      return;
+    }
     if (obj.isInstancedMesh) {
       // A sample of the copies, each a real mesh sharing the base geometry
       // (ref-counted, so the last piece to fade frees it).
@@ -675,7 +720,9 @@ function explode(entry) {
         tmpM.premultiply(obj.matrixWorld).decompose(piece.position, piece.quaternion, piece.scale);
         piece.castShadow = true;
         scene.add(piece);
-        fling(piece, baseCollider(part.base, c.s, obj.geometry), piece.position);
+        const { cd, off } = baseCollider(part.base, c.s, obj.geometry);
+        if (off) cd.setTranslation(off[0], off[1], off[2]); // body = the copy's pose
+        fling(piece, cd, piece.position);
       }
       obj.dispose(); // its instance buffers; the geometry lives on in the pieces
       return;
@@ -721,7 +768,7 @@ function explode(entry) {
       piece.scale.copy(obj.scale);
       piece.castShadow = true;
       scene.add(piece);
-      const hull = RAPIER.ColliderDesc.convexHull(scaledPoints(arr, [ws.x, ws.y, ws.z], HULL_POINTS));
+      const hull = hullDesc(scaledPoints(arr, [ws.x, ws.y, ws.z], HULL_POINTS));
       const from = g.boundingBox.getCenter(new THREE.Vector3()).applyMatrix4(obj.matrixWorld);
       fling(piece, hull, from);
     }

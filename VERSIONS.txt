@@ -26,6 +26,7 @@ home-dashboard        unknown                          # ~/src clone lost its .g
 radiolog              in-repo (stacks/radiolog)        # source is this repo
 mesh-cli              in-repo (stacks/mesh)            # keep the local image: no registry copy exists
 devbox                in-repo (stacks/devbox)          # merged, not yet deployed
+hermes-sandbox-world  in-repo (stacks/hermes/sandbox)  # FROM nousresearch/hermes-sandbox:v0.23.5-desktop + numpy/scikit-image; not yet built
 
 ## snibbly (192.168.0.19)
 os                    Ubuntu 26.04.1 LTS

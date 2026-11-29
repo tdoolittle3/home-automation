@@ -127,11 +127,12 @@ def test_question_file_is_valid():
     assert len(ids) == len(set(ids))
     known = {"tools_any", "tools_none", "time", "day", "regex_all", "regex_none",
              "truth_word", "truth_any", "no_stale", "judge", "tools_all", "asset_placed",
-             "critiqued", "brief", "min_parts"}
+             "critiqued", "brief", "min_parts", "shapes_any"}
     fns = {"none", "fixed", "tag_latest", "tag_in_window", "timeline", "ha_state",
            "adsb_recent", "world_landmarks", "world_asset"}
     for q in qs:
         assert q["prompt"] and q.get("why")
+        assert isinstance(q.get("timeout", 0), int), q["id"]
         assert set(q.get("checks", {})) <= known, q["id"]
         assert q.get("truth", {}).get("fn", "none") in fns, q["id"]
 
@@ -279,3 +280,29 @@ def test_world_design_loop_checks(tmp_path):
     thin = {**t, "parts": 3, "gallery": {}}
     bad = {c[0]: c[1] for c in he.grade(q, run, thin, datetime.date(2026, 11, 29))}
     assert bad == {"asset placed": True, ">= 8 parts": False, "design brief": False}
+
+
+def test_code_mode_checks_and_per_question_timeout(monkeypatch):
+    spec = {"name": "eval_maze", "created_by": "hermes",
+            "parts": [{"shape": "box"}, {"shape": "extrude", "blob": "ab" * 32}]}
+    t = he.world_asset("eval_maze", opener=lambda u, timeout: _Resp({"ok": True, "spec": spec}))
+    assert t["shapes"] == ["box", "extrude"]
+    q = {"prompt": "build", "checks": {"tools_any": ["terminal", "execute_code"],
+                                       "tools_all": ["mcp__worldsmith__place_from_file"],
+                                       "asset_placed": True, "shapes_any": ["extrude", "instances"]}}
+    run = {"answer": "Built eval_maze.", "tools": ["terminal", "mcp__worldsmith__place_from_file"]}
+    checks = he.grade(q, run, t, datetime.date(2026, 11, 29))
+    assert he.verdict(checks) and [c[0] for c in checks] == ["tools", "asset placed", "uses extrude/instances"]
+    hand = {**t, "shapes": ["box"]}
+    assert not he.verdict(he.grade(q, run, hand, datetime.date(2026, 11, 29)))
+    no_code = {**run, "tools": ["mcp__worldsmith__place_asset"]}
+    assert not he.verdict(he.grade(q, no_code, t, datetime.date(2026, 11, 29)))
+
+    seen = {}
+
+    def fake_run(cmd, capture_output, text, timeout):
+        seen["timeout"] = timeout
+        raise he.subprocess.TimeoutExpired(cmd, timeout)
+    monkeypatch.setattr(he.subprocess, "run", fake_run)
+    assert he.ask_hermes("x", 720)["error"] == "timeout 720s" and seen["timeout"] == 720
+    assert he.ask_hermes("x")["error"] == f"timeout {he.Q_TIMEOUT}s"

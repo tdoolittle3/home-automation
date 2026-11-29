@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {
   validateSpec, resolveSpec, resolveWorld, expandParts, assetBounds, maxHp, resolvedKey, inlineBlobs, blobRefs, LIMITS,
+  boxFallbackOffset,
 } from '../public/spec.js';
 import { triangulate, meshInfo, tubeMesh, latheMesh } from '../public/geom.js';
 
@@ -290,4 +291,34 @@ test('resolveWorld passes opts through; v1 world untouched', () => {
 test('meshInfo: an open sheet has its volume clamped to its box', () => {
   const sheet = { positions: Float32Array.from([0, 0, 0, 1, 0, 0, 0, 0, 1]), indices: Uint32Array.from([0, 1, 2]), colors: null };
   assert.equal(meshInfo(sheet).volume, 0);
+});
+
+test('visible / collider: looks-only meshes with invisible primitive colliders (code mode blobs)', () => {
+  const body = { ...cube(), collider: false };
+  const hit = { id: 'c', shape: 'sphere', radius: 0.5, at: [0.5, 0.5, 0.5], visible: false };
+  const spec = asset([body, hit]);
+  assert.deepEqual(validateSpec(spec), []);
+  // HP / mass count the visible solid once, not again for its stand-in collider
+  assert.equal(expandParts(spec).stats.volume, expandParts(asset([cube()])).stats.volume);
+  assert.equal(maxHp(spec), maxHp(asset([cube()])));
+  // a flag change rebuilds the asset (it is in the diff key)
+  assert.notEqual(resolvedKey(resolveSpec(spec)), resolvedKey(resolveSpec(asset([cube(), hit]))));
+  assert.match(errsOf(asset([{ ...cube(), visible: 'no' }])), /visible must be true or false/);
+  assert.match(errsOf(asset([{ ...cube(), visible: false, collider: false }])), /neither show nor collide/);
+  assert.match(errsOf(asset([body], { physics: { body: 'dynamic' } })), /needs at least one part with a collider/);
+  assert.deepEqual(validateSpec(asset([body, hit], { physics: { body: 'dynamic' } })), []);
+  // a dynamic body's collider budget doesn't count looks-only copies
+  const dust = { id: 'd', shape: 'instances', of: { shape: 'box', size: [0.1, 0.1, 0.1] }, collider: false,
+    items: Array.from({ length: 300 }, (_, i) => ({ at: [i * 0.1, 0, 0] })) };
+  assert.deepEqual(validateSpec(asset([{ id: 'b', shape: 'box', size: [1, 1, 1] }, dust], { physics: { body: 'dynamic' } })), []);
+});
+
+test('boxFallbackOffset: a flat generated shape keeps its centre offset per copy', () => {
+  // a flat square from x 2..3, z 0..1: no convex hull possible, so main.js
+  // gives each copy a box -- which must sit at the square, not the origin
+  const flat = { shape: 'mesh', vertices: [[2, 0, 0], [3, 0, 0], [3, 0, 1], [2, 0, 1]], faces: [[0, 1, 2, 3]] };
+  const r = resolveSpec(asset([{ id: 'i', shape: 'instances', of: flat, items: [{ at: [0, 0, 0], scale: 2 }] }]));
+  const base = r.parts[0].base;
+  assert.ok(close(boxFallbackOffset(base, [1, 1, 1]), [2.5, 0, 0.5]));
+  assert.ok(close(boxFallbackOffset(base, [2, 2, 2]), [5, 0, 1]));
 });
