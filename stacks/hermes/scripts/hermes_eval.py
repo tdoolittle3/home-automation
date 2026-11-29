@@ -21,7 +21,7 @@ Prints a 2-4 line summary, which cron delivers to Telegram. The eval's own
 sessions are deleted afterwards so they don't pollute session_search.
 
 Stdlib only. Env (already in the gateway's .env): OPENAI_BASE_URL/KEY,
-HASS_URL/TOKEN. Optional: VISION_MCP_URL, WORLD_URL, EVAL_ONLY=id1,id2 (subset),
+HASS_URL/TOKEN. Optional: VISION_MCP_URL, WORLD_URL, WORLD_GALLERY, EVAL_ONLY=id1,id2 (subset),
 EVAL_JUDGE_MODEL, EVAL_TIMEOUT (per question, s), REPORT_DIR.
 Model A/B: EVAL_MODEL=<llama-swap name> (+ EVAL_REASONING=low|high|...) runs
 the agent on that model for this eval only; point REPORT_DIR elsewhere so the
@@ -187,7 +187,7 @@ def truth_for(spec, mcp):
     raise ValueError(f"unknown truth fn {fn!r}")
 
 
-def world_asset(name, opener=urllib.request.urlopen):
+def world_asset(name, opener=urllib.request.urlopen, gallery=None):
     try:
         with opener(f"{WORLD_URL}/api/assets/{name}", timeout=20) as r:
             j = json.load(r)
@@ -200,7 +200,41 @@ def world_asset(name, opener=urllib.request.urlopen):
     return {"facts": {"name": name, "created_by": spec.get("created_by"),
                       "parts": len(spec.get("parts") or []), "summary": j.get("summary"),
                       "destroyed": spec.get("destroyed")},
-            "placed": placed and spec.get("created_by") == "hermes"}
+            "placed": placed and spec.get("created_by") == "hermes",
+            "parts": len(spec.get("parts") or []),
+            "gallery": world_gallery_entry(name, gallery)}
+
+
+# worldsmith's gallery record of each build (docs/world.md "Hermes:
+# worldsmith"): preview rounds, the vision model's last score, the design
+# brief. Its own setting, not under REPORT_DIR: a test run or model A/B with
+# REPORT_DIR elsewhere still reads the live gallery worldsmith writes.
+WORLD_GALLERY = os.environ.get("WORLD_GALLERY", "/opt/data/reports/world/gallery.json")
+
+
+def world_gallery_entry(name, path=None):
+    try:
+        with open(path or WORLD_GALLERY, encoding="utf-8") as f:
+            items = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return next((e for e in items if isinstance(e, dict) and e.get("name") == name), {})
+
+
+def check_critiqued(g, now=None, max_age_s=3 * 3600):
+    """Did tonight's build go through at least one scored preview? A card
+    from an earlier night (same eval_* name) doesn't count. No score with a
+    fresh preview = the vision model was off or down: not the agent's fault."""
+    now = now or datetime.datetime.now(TZ)
+    try:
+        at = datetime.datetime.fromisoformat(g.get("previewed_at") or "")
+    except ValueError:
+        at = None
+    if not at or (now - at).total_seconds() > max_age_s:
+        return False, "never previewed this run (no fresh worldsmith gallery entry)"
+    if g.get("score") is None:
+        return None, f"previewed {g.get('rounds')}x but no score (vision model off/down?)"
+    return True, f"score {g['score']}/10 after {g.get('rounds')} preview(s)"
 
 
 ADSB_DIR = os.environ.get("RADIOLOG_ADSB_DIR", "/opt/data/workspace/radiolog/adsb")
@@ -462,6 +496,15 @@ def grade(q, run, truth, today, judge_call=None):
     if c.get("asset_placed"):
         out.append(("asset placed", bool(truth.get("placed")),
                     json.dumps(truth.get("facts"), ensure_ascii=False)[:160], "rule"))
+    if c.get("min_parts"):
+        n = truth.get("parts") or 0
+        out.append((f">= {c['min_parts']} parts", n >= c["min_parts"], f"{n} parts", "rule"))
+    if c.get("critiqued"):
+        out.append(("critique round", *check_critiqued(truth.get("gallery") or {}), "rule"))
+    if c.get("brief"):
+        b = ((truth.get("gallery") or {}).get("brief") or "").strip()
+        out.append(("design brief", len(b) >= 40,
+                    f"{len(b)} chars: {b[:80]!r}" if b else "no brief passed to render_preview", "rule"))
     if c.get("judge"):
         rubric = c["judge"]
         if truth.get("answer"):

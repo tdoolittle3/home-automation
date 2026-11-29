@@ -1,13 +1,17 @@
 // world-preview — headless thumbnail renderer for the world stack.
 // docs/world.md "Preview thumbnails".
 //
-//   POST /render  {spec, size}  ->  image/png   (422 {error} on a bad spec)
-//   GET  /healthz                ->  {ok, browser, renders, gl, lastError}
+//   POST /render  {spec, size}         ->  image/png   (422 {error} on a bad spec)
+//   POST /render  {spec, size, views}  ->  image/png   labelled contact sheet,
+//                                          one `size` px tile per view
+//   GET  /healthz                       ->  {ok, browser, renders, gl, lastError}
 //
 // It drives a headless Chromium over the DevTools protocol, opens the world
-// server's /preview.html and calls window.renderPreview(spec) there, so the
-// PNG is drawn by the same three.js code as the world itself. Only the world
-// server talks to it (no published port).
+// server's /preview.html and calls window.renderPreview(spec) (or
+// window.renderSheet(spec, {views}) for several views) there, so the PNG is
+// drawn by the same three.js code as the world itself. Only containers on the
+// stack's network talk to it (no published port): the world server for its
+// single-view thumbnails, worldsmith for multi-view sheets.
 //
 // Zero npm dependencies, like server.mjs: Node 22's built-in WebSocket is
 // enough for the four CDP calls this needs, and it means there is no
@@ -183,14 +187,18 @@ async function close() {
   console.log('chromium closed (idle)');
 }
 
-async function render(spec, size) {
+async function render(spec, size, views) {
   clearTimeout(idleTimer);
   try {
     for (let attempt = 0; ; attempt++) {
       try {
         if (!browser) browser = await launch();
-        // The spec goes in as a JSON literal: data, not code.
-        const out = await evaluate(browser, `window.renderPreview(${JSON.stringify(spec)}, ${JSON.stringify({ size })})`);
+        // The spec and options go in as JSON literals: data, not code. The
+        // page checks view names (unknown -> a page error -> 422).
+        const call = views
+          ? `window.renderSheet(${JSON.stringify(spec)}, ${JSON.stringify({ size, views })})`
+          : `window.renderPreview(${JSON.stringify(spec)}, ${JSON.stringify({ size })})`;
+        const out = await evaluate(browser, call);
         lastGl = out.info.gl;
         renders++;
         return out;
@@ -240,13 +248,17 @@ const server = http.createServer(async (req, res) => {
     if (pathname !== '/render') return send(res, 404, { error: 'not found' });
     if (req.method !== 'POST') return send(res, 405, { error: 'POST only' });
 
-    const { spec, size } = await readJson(req);
+    const { spec, size, views } = await readJson(req);
+    if (views !== undefined && (!Array.isArray(views) || views.length > 6 || !views.every((v) => typeof v === 'string')))
+      return send(res, 400, { error: 'views must be a list of up to 6 view names' });
     if (waiting >= MAX_QUEUE) return send(res, 429, { error: `renderer busy (${waiting} queued); retry in a few seconds` });
 
     // One render at a time: SwiftShader is CPU-bound, parallel renders only
     // make each one slower and push memory toward the container limit.
+    // A sheet's tiles are capped at 1024 px (6 x 1024 is plenty of pixels).
     waiting++;
-    const job = chain.then(() => render(spec, Math.max(64, Math.min(2048, Number(size) || 512))));
+    const px = Math.max(64, Math.min(views?.length ? 1024 : 2048, Number(size) || 512));
+    const job = chain.then(() => render(spec, px, views?.length ? views : null));
     chain = job.catch(() => {});
     let out;
     try {
