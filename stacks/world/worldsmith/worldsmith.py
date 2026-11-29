@@ -11,7 +11,11 @@ what an agent needs on top:
   - previews are saved where the Hermes gateway can send them to Telegram
     (a MEDIA:/path line in the reply), not returned as image bytes to a
     text-only model;
-  - an optional critique of each preview by the vision model on snibbly;
+  - multi-view contact sheets (front / 3/4 / top in one labelled PNG) and an
+    optional scored critique of each by the vision model on snibbly
+    ({score, matches_intent, problems, fixes}), plus best-of-N picking;
+  - the model's design brief kept beside each asset, and a gallery page of
+    recent builds on the reports nginx;
   - guardrails: a create budget per hour, and update/remove only touch
     assets worldsmith built (created_by "hermes") unless force=true;
   - remove is a SOFT delete (the world's "destroyed" field), so everything
@@ -25,9 +29,11 @@ httpx2 fork).
 import base64
 import collections
 import hashlib
+import html
 import json
 import logging
 import os
+import re
 import threading
 import time
 from datetime import datetime, timezone
@@ -59,8 +65,22 @@ PREVIEW_DIR = env("WORLDSMITH_PREVIEW_DIR", "/previews")
 MEDIA_PREFIX = env("WORLDSMITH_MEDIA_PREFIX", "/opt/data/reports/world").rstrip("/")
 PREVIEW_PUBLIC_URL = env("WORLDSMITH_PREVIEW_PUBLIC_URL",
                          "https://ladybird.tail0e6756.ts.net:9123/world").rstrip("/")
-PREVIEW_SIZE = int(env("WORLDSMITH_PREVIEW_SIZE", "512"))
 PREVIEW_KEEP = int(env("WORLDSMITH_PREVIEW_KEEP", "200"))  # newest N files kept
+
+# Multi-view contact sheets come straight from the world-preview renderer
+# (same compose network): the world server's /api/preview only forwards
+# {spec, size} and stays the single-view thumbnail API. If the renderer can't
+# be reached directly, previews fall back to that single view.
+RENDER_URL = env("WORLDSMITH_RENDER_URL", "http://world-preview:8771").rstrip("/")
+# Tile size in px per view. 3 tiles of 384 = a 1160x384 sheet = ~430 vision
+# tokens at 32 px/token, well under vlm-8b's --image-max-tokens 1024 (so it is
+# never downscaled), and leaves room for 3 sheets in one compare_previews call
+# inside its 8k context.
+PREVIEW_SIZE = int(env("WORLDSMITH_PREVIEW_SIZE", "384"))
+PREVIEW_VIEWS = [v.strip() for v in env("WORLDSMITH_PREVIEW_VIEWS", "front,three_quarter,top").split(",") if v.strip()]
+GALLERY_KEEP = int(env("WORLDSMITH_GALLERY_KEEP", "60"))  # assets listed on the gallery page
+MAX_CANDIDATES = 3  # compare_previews: 3 sheets ~1300 image tokens of vlm-8b's 8k
+GOOD_SCORE = 7  # the skill iterates until the critique scores at least this
 
 # Vision critique: snibbly's LiteLLM door (OpenAI-compatible). vlm-8b sits in
 # a NON-exclusive llama-swap group, so loading it never evicts coder-30b (the
@@ -114,9 +134,11 @@ server = MCPServer("worldsmith", instructions=(
     "Builds things in the household's low-poly 3D world "
     f"({WORLD_PUBLIC_URL}). Use these tools whenever the user asks to build, "
     "make, add, place, change, move or remove something in the world / 3D "
-    "world / game world. Flow: describe_world -> write a spec -> "
-    "validate_spec (fix every error) -> render_preview (show the image line "
-    "and the critique to the user) -> place_asset. Every write is restorable.\n"
+    "world / game world. Flow: describe_world -> a 3-5 line design brief -> "
+    "write a spec -> validate_spec (fix every error) -> render_preview with "
+    "intent + brief (show the image line; the critique has a 1-10 score: fix "
+    "and preview again while it is below 7, at most 2 fix rounds) -> "
+    "place_asset. Every write is restorable.\n"
     + CHEATSHEET))
 
 
@@ -243,6 +265,11 @@ def sweep_eval_assets(now=None):
             gone.append(n)
             with _lock:
                 _eval_seen.pop(n, None)
+            try:  # its brief goes too; the gallery card stays, marked
+                os.remove(_brief_path(n))
+            except (OSError, TypeError):
+                pass
+            _gallery_mark(n, "swept")
     if gone:
         log.info("eval sweep deleted %s", gone)
     return gone
@@ -250,9 +277,12 @@ def sweep_eval_assets(now=None):
 
 # ---------------------------------------------------------------- previews
 
+_NAME_OK = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")  # spec.js's asset-name rule
+
+
 def _save_preview(name, png):
-    """Write the PNG into the reports dir. Returns (media_line, url) or
-    (None, None) when the dir isn't writable (previews still work by URL)."""
+    """Write the PNG into the reports dir. Returns (media_line, url, fname) or
+    (None, None, None) when the dir isn't writable (previews still work by URL)."""
     digest = hashlib.sha1(png).hexdigest()[:10]
     fname = f"{name}-{digest}.png"
     try:
@@ -265,12 +295,15 @@ def _save_preview(name, png):
         _prune_previews()
     except OSError as e:
         log.warning("preview not saved to %s: %s", PREVIEW_DIR, e)
-        return None, None
-    return f"MEDIA:{MEDIA_PREFIX}/{fname}", f"{PREVIEW_PUBLIC_URL}/{fname}"
+        return None, None, None
+    return f"MEDIA:{MEDIA_PREFIX}/{fname}", f"{PREVIEW_PUBLIC_URL}/{fname}", fname
 
 
 def _prune_previews():
-    files = [os.path.join(PREVIEW_DIR, f) for f in os.listdir(PREVIEW_DIR) if f.endswith(".png")]
+    # the image each gallery card shows is kept whatever its age
+    keep = {e.get("image") for e in _gallery_load()}
+    files = [os.path.join(PREVIEW_DIR, f) for f in os.listdir(PREVIEW_DIR)
+             if f.endswith(".png") and f not in keep]
     if len(files) <= PREVIEW_KEEP:
         return
     files.sort(key=os.path.getmtime)
@@ -281,42 +314,361 @@ def _prune_previews():
             pass
 
 
-def vlm_critique(png, intent, info):
-    """Ask the VLM whether the render looks like `intent`. Returns (text,
-    error); text None when skipped/failed. Never raises."""
+def _views(views):
+    """views arrive as a list or "front, top" text; empty = the default sheet."""
+    if isinstance(views, str):
+        views = views.split(",")
+    out = [str(v).strip() for v in (views or []) if str(v).strip()]
+    return out or list(PREVIEW_VIEWS)
+
+
+def _render(spec, views, name=None):
+    """A contact sheet of `views` from the renderer. Falls back to the world
+    server's single-view /api/preview when the renderer can't be reached.
+    Returns (png, info, None) or (None, None, error dict)."""
+    try:
+        with _client(RENDER_URL, 90) as c:
+            r = c.post("/render", json={"spec": spec, "size": PREVIEW_SIZE, "views": views})
+        if r.status_code == 200:
+            return r.content, _info(r), None
+        if r.status_code in (400, 422):  # a spec the page can't draw, or a bad view name
+            try:
+                msg = r.json().get("error")
+            except ValueError:
+                msg = None
+            return None, None, _err(f"preview failed: {msg or r.status_code}")
+        if r.status_code == 429:
+            return None, None, _err("renderer busy; wait a few seconds and call render_preview again")
+        log.warning("renderer HTTP %s; falling back to the single-view preview", r.status_code)
+    except httpx.HTTPError as e:
+        log.warning("renderer unreachable at %s (%s); falling back to the single-view preview", RENDER_URL, e)
+    if name:
+        status, j, r = _world("GET", f"/api/preview/{name}?size=512", timeout=90)
+    else:
+        if (t := _need_token()):
+            return None, None, t
+        status, j, r = _world("POST", "/api/preview?size=512", spec, auth=True, timeout=90)
+    if status != 200 or r is None:
+        return None, None, _api_error(status, j)
+    info = _info(r)
+    info["note"] = "single 3/4 view (multi-view renderer unreachable)"
+    return r.content, info, None
+
+
+def _info(r):
+    try:
+        return json.loads(r.headers.get("x-preview-info") or "{}")
+    except ValueError:
+        return {}
+
+
+# ---------------------------------------------------------------- briefs + gallery
+#
+# A design brief (the model's 3-5 lines of concept, silhouette, palette, scale,
+# details) is kept next to the previews as <name>.brief.json, so a later "make
+# it taller" keeps the original intent and the critique judges against it.
+# gallery.json + index.html list recent builds on the reports nginx
+# (PREVIEW_PUBLIC_URL/), regenerated on every preview/place/update/remove.
+
+GALLERY_JSON = "gallery.json"
+
+
+def _brief_path(name):
+    if not _NAME_OK.match(name or ""):
+        return None
+    return os.path.join(PREVIEW_DIR, f"{name}.brief.json")
+
+
+def _write_json(path, data):
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+        json.dump(data, f, ensure_ascii=False, indent=1)
+    os.replace(tmp, path)
+
+
+def save_brief(name, brief, intent=""):
+    p = _brief_path(name)
+    if not p or not (brief or "").strip():
+        return
+    try:
+        os.makedirs(PREVIEW_DIR, exist_ok=True)
+        _write_json(p, {"name": name, "brief": brief.strip()[:1200], "intent": (intent or "").strip()[:200],
+                        "at": _now_iso()})
+    except OSError as e:
+        log.warning("brief not saved: %s", e)
+
+
+def load_brief(name):
+    p = _brief_path(name)
+    try:
+        with open(p, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError, TypeError):
+        return {}
+
+
+def _now_iso():
+    return datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def _gallery_load():
+    try:
+        with open(os.path.join(PREVIEW_DIR, GALLERY_JSON), encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, list) else []
+    except (OSError, ValueError):
+        return []
+
+
+def gallery_record(name, replace=(), **fields):
+    """Update the gallery card for `name` (newest first) and rewrite
+    index.html. A None field keeps the card's old value, unless the key is in
+    `replace` (a new preview without a critique must not keep the last
+    score). Fail-soft: a read-only dir just means no gallery."""
+    if not _NAME_OK.match(name or ""):
+        return
+    with _lock:
+        try:
+            items = _gallery_load()
+            old = next((e for e in items if e.get("name") == name), {})
+            items = [e for e in items if e.get("name") != name]
+            new = {k: v for k, v in fields.items() if v is not None or k in replace}
+            entry = {**old, **new, "name": name, "at": _now_iso()}
+            items.insert(0, entry)
+            items = items[:GALLERY_KEEP]
+            os.makedirs(PREVIEW_DIR, exist_ok=True)
+            _write_json(os.path.join(PREVIEW_DIR, GALLERY_JSON), items)
+            tmp = os.path.join(PREVIEW_DIR, "index.html.tmp")
+            with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+                f.write(render_gallery(items))
+            os.replace(tmp, os.path.join(PREVIEW_DIR, "index.html"))
+        except OSError as e:
+            log.warning("gallery not updated: %s", e)
+
+
+def render_gallery(items):
+    """Static HTML, one card per asset. Everything the model wrote is escaped
+    (this page is on the reports origin)."""
+    e = html.escape
+    cards = []
+    for it in items:
+        name = it.get("name", "")
+        status = it.get("status") or "preview"
+        score = it.get("score")
+        # red below 5, amber 5-6, green from GOOD_SCORE (the skill's bar)
+        badge = (f'<span class="score s{0 if score < 5 else 1 if score < GOOD_SCORE else 2}">{int(score)}/10</span>'
+                 if isinstance(score, (int, float)) else '<span class="score">no score</span>')
+        img = (f'<a href="{e(it["image"])}"><img loading="lazy" src="{e(it["image"])}" alt="{e(name)}"></a>'
+               if it.get("image") else '<div class="noimg">no preview</div>')
+        probs = "".join(f"<li>{e(str(p))}</li>" for p in (it.get("problems") or [])[:3])
+        links = [f'<a href="{e(WORLD_PUBLIC_URL)}/">world</a>']
+        if status in ("placed", "updated"):
+            links.append(f'<a href="{e(WORLD_PUBLIC_URL)}/preview.html?name={e(name)}'
+                         '&amp;views=front,three_quarter,top">3D views</a>')
+        cards.append(f"""<article class="card">
+{img}
+<div class="meta"><h2>{e(name)}</h2>{badge}<span class="status {e(status)}">{e(status)}</span>{'<span class="status eval">eval</span>' if name.startswith(EVAL_PREFIX) else ''}</div>
+<p class="intent">{e(it.get("intent") or "")}</p>
+{f'<pre class="brief">{e(it["brief"])}</pre>' if it.get("brief") else ''}
+{f'<ul class="problems">{probs}</ul>' if probs else ''}
+<p class="foot">{e(str(it.get("at", ""))[:16].replace("T", " "))} · preview round {int(it.get("rounds") or 0)} · {" · ".join(links)}</p>
+</article>""")
+    body = "\n".join(cards) or "<p>Nothing built yet.</p>"
+    return f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>World builds by Hermes</title>
+<style>
+body {{ margin: 0; padding: 16px; font: 14px system-ui, sans-serif; background: #f2f4f6; color: #1d2329; }}
+h1 {{ font-size: 20px; margin: 0 0 4px; }} .sub {{ color: #5b6570; margin: 0 0 16px; }}
+.grid {{ display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 560px), 1fr)); gap: 14px; align-items: start; }}
+.card {{ background: #fff; border-radius: 8px; overflow: hidden; box-shadow: 0 1px 3px rgba(0,0,0,.12); }}
+.card img {{ display: block; width: 100%; height: auto; background: #e9edf1; }}
+.noimg {{ padding: 40px; text-align: center; color: #8a939c; background: #e9edf1; }}
+.meta {{ display: flex; align-items: center; gap: 8px; padding: 10px 12px 0; flex-wrap: wrap; }}
+.meta h2 {{ font-size: 16px; margin: 0; margin-right: auto; }}
+.score, .status {{ font-size: 12px; padding: 2px 8px; border-radius: 10px; background: #e3e7eb; }}
+.score.s0 {{ background: #f8d7da; }} .score.s1 {{ background: #fff3cd; }} .score.s2 {{ background: #d4edda; }}
+.status.placed, .status.updated {{ background: #cfe2ff; }} .status.removed {{ background: #eee; color: #888; }}
+.intent {{ margin: 6px 12px; font-weight: 600; }}
+.brief {{ margin: 6px 12px; white-space: pre-wrap; font: 13px/1.4 system-ui, sans-serif; color: #39424b; }}
+.problems {{ margin: 6px 12px 6px 28px; padding: 0; color: #8a3b12; font-size: 13px; }}
+.foot {{ margin: 8px 12px 12px; color: #6b747d; font-size: 12px; }}
+</style></head><body>
+<h1>World builds by Hermes</h1>
+<p class="sub">Newest first. Contact sheets are the worldsmith previews with the vision model's score; regenerated on every preview and placement.</p>
+<div class="grid">
+{body}
+</div>
+</body></html>
+"""
+
+
+# ---------------------------------------------------------------- critique
+
+def _vlm_chat(content, max_tokens):
+    """One request to the vision model; JSON-mode first, and once more without
+    response_format if the door rejects it. Returns (text, error)."""
     if not VLM_API_KEY:
         return None, "critique off (VLM_API_KEY not set)"
-    grid = info.get("grid")
-    size = info.get("size")
-    prompt = (
-        "This image is a render of a simple low-poly 3D model built only from boxes, "
-        "spheres, cylinders and cones, seen from the front-right and slightly above, "
-        f"standing on a grey ground grid{f' (one grid cell = {grid} m)' if grid else ''}"
-        f"{f'; overall size w×h×d = {size} m' if size else ''}.\n"
-        f"It is meant to be: {intent}.\n"
-        "Does it look like that? Reply in at most 6 short lines. Line 1: yes, mostly, "
-        "or no. Then list concrete problems only: parts floating or detached, parts "
-        "sunk inside others, wrong proportions or scale, an obvious missing part, wrong "
-        "colours. No praise, no suggestions about materials or lighting.")
-    body = {
-        "model": VLM_MODEL, "temperature": 0.2, "max_tokens": 220,
-        "messages": [{"role": "user", "content": [
-            {"type": "text", "text": prompt},
-            {"type": "image_url", "image_url": {
-                "url": "data:image/png;base64," + base64.b64encode(png).decode()}},
-        ]}],
-    }
+    body = {"model": VLM_MODEL, "temperature": 0.1, "max_tokens": max_tokens,
+            "response_format": {"type": "json_object"},
+            "messages": [{"role": "user", "content": content}]}
     try:
         with _client(VLM_URL, VLM_TIMEOUT) as c:
-            r = c.post("/chat/completions", json=body,
-                       headers={"Authorization": f"Bearer {VLM_API_KEY}"})
+            r = c.post("/chat/completions", json=body, headers={"Authorization": f"Bearer {VLM_API_KEY}"})
+            if r.status_code == 400:  # an older/other backend without JSON mode
+                body.pop("response_format")
+                r = c.post("/chat/completions", json=body, headers={"Authorization": f"Bearer {VLM_API_KEY}"})
         r.raise_for_status()
         text = (r.json()["choices"][0]["message"]["content"] or "").strip()
         return (text or None), (None if text else "vision model returned nothing")
     except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError) as e:
-        log.warning("critique failed: %s", e)
+        log.warning("vision model call failed: %s", e)
         first = str(e).splitlines()[0] if str(e) else ""
         return None, f"critique unavailable ({type(e).__name__}: {first[:120]})"
+
+
+def _image_part(png):
+    return {"type": "image_url", "image_url": {"url": "data:image/png;base64," + base64.b64encode(png).decode()}}
+
+
+def _first_json_object(text):
+    """The first {...} in a reply that may wrap it in prose, a ```json fence
+    or a <think> block. None if there is none."""
+    text = re.sub(r"<think>.*?</think>", "", text or "", flags=re.S)
+    dec = json.JSONDecoder()
+    for m in re.finditer(r"\{", text):
+        try:
+            obj, _ = dec.raw_decode(text, m.start())
+        except ValueError:
+            continue
+        if isinstance(obj, dict):
+            return obj
+    return None
+
+
+def _score(v):
+    """7, 7.5, "7", "7/10" -> 1..10 int; anything else None."""
+    if isinstance(v, bool):
+        return None
+    if isinstance(v, str):
+        m = re.match(r"\s*(\d+(?:\.\d+)?)", v)
+        v = float(m.group(1)) if m else None
+    if isinstance(v, (int, float)):
+        return max(1, min(10, round(v)))
+    return None
+
+
+def _str_list(v, n=4):
+    if isinstance(v, str):
+        v = [x for x in re.split(r"\n|;\s", v) if x.strip()]
+    if not isinstance(v, list):
+        return []
+    return [re.sub(r"^\s*[-*\d.)]+\s*", "", str(x)).strip()[:180] for x in v if str(x).strip()][:n]
+
+
+def parse_critique(text):
+    """The vision model's reply -> {score, matches_intent, problems, fixes}.
+    Free text that isn't JSON still comes back (as `raw`), with score None, so
+    a chatty reply is never thrown away."""
+    obj = _first_json_object(text)
+    if obj is None:
+        return {"score": None, "matches_intent": None, "problems": [], "fixes": [], "raw": (text or "").strip()[:600]}
+    mi = obj.get("matches_intent")
+    if isinstance(mi, str):
+        mi = {"true": True, "yes": True, "false": False, "no": False}.get(mi.strip().lower())
+    return {"score": _score(obj.get("score")),
+            "matches_intent": mi if isinstance(mi, bool) else None,
+            "problems": _str_list(obj.get("problems")),
+            "fixes": _str_list(obj.get("fixes"))}
+
+
+def critique_text(c):
+    """Compact text for the agent: one line per field, no JSON to re-parse."""
+    if c.get("raw") is not None:
+        return c["raw"]
+    head = f"score {c['score']}/10" if c.get("score") else "no score"
+    if c.get("matches_intent") is not None:
+        head += f"; looks like the intent: {'yes' if c['matches_intent'] else 'no'}"
+    lines = [head]
+    if c.get("problems"):
+        lines.append("problems: " + " | ".join(c["problems"]))
+    if c.get("fixes"):
+        lines.append("fixes: " + " | ".join(c["fixes"]))
+    return "\n".join(lines)
+
+
+def _sheet_words(info):
+    views = info.get("views")
+    grid = info.get("grid")
+    size = info.get("size")
+    what = (f"a contact sheet of ONE model from {len(views)} labelled views ({', '.join(views)}; "
+            "the top view has the front at the bottom)" if views else
+            "a render of ONE model seen from the front-right and slightly above")
+    return (f"{what}. It is a low-poly model built from simple primitive shapes, standing on a grey "
+            f"ground grid{f' (one grid cell = {grid} m)' if grid else ''}"
+            f"{f'; overall size width x height x depth = {size} m' if size else ''}. Front = +Z.")
+
+
+CRITIQUE_RUBRIC = (
+    "Judge it against the intent (and the brief, if there is one). Check: does it read as the intended thing at a "
+    "glance; parts floating in the air or detached; parts sunk or hidden inside others; proportions "
+    "and real-world scale; an obvious missing feature; colour harmony; and is it plain or boring "
+    "(too few parts, no secondary detail such as trims, bases, caps, windows, railings).\n"
+    "Reply with ONLY a JSON object, no prose:\n"
+    '{"score": <integer 1-10: 1 unrecognisable, 4 recognisable but crude or broken, 7 good and '
+    'clearly matches the brief, 9 impressive>, "matches_intent": <true or false>, '
+    '"problems": [<up to 4 short concrete problems, naming the part and the view>], '
+    '"fixes": [<up to 4 short concrete changes: what to add, move, resize or recolour>]}')
+
+
+def vlm_critique(png, intent, info, brief=""):
+    """Ask the VLM to score the render against `intent` (+ the brief).
+    Returns (critique dict, error); dict None when skipped/failed. Never raises."""
+    prompt = (
+        "You are the art director for a cheerful low-poly game world, reviewing one model.\n"
+        f"The image is {_sheet_words(info)}\n"
+        f"Intent: {intent}\n"
+        + (f"Designer's brief:\n{brief.strip()}\n" if (brief or "").strip() else "")
+        + CRITIQUE_RUBRIC)
+    text, err = _vlm_chat([{"type": "text", "text": prompt}, _image_part(png)], max_tokens=400)
+    if text is None:
+        return None, err
+    return parse_critique(text), None
+
+
+def vlm_compare(pngs, intent, info, brief=""):
+    """Ask the VLM which candidate best matches the intent. Returns
+    ({best: index, scores: [..], reasons}, error)."""
+    labels = [chr(ord("A") + i) for i in range(len(pngs))]
+    content = [{"type": "text", "text": (
+        "You are the art director for a cheerful low-poly game world. Below are "
+        f"{len(pngs)} candidate designs ({', '.join(labels)}) for the same model; each image is "
+        f"{_sheet_words(info)}\nIntent: {intent}\n"
+        + (f"Designer's brief:\n{brief.strip()}\n" if (brief or "").strip() else "")
+        + "Pick the candidate that best matches the intent and brief and looks most finished "
+        "(nothing floating or sunk, good proportions, cohesive colours, secondary detail).")}]
+    for lab, png in zip(labels, pngs):
+        content += [{"type": "text", "text": f"Candidate {lab}:"}, _image_part(png)]
+    content.append({"type": "text", "text": (
+        'Reply with ONLY a JSON object: {"best": "<letter>", "scores": {"A": <1-10>, ...}, '
+        '"reasons": "<one or two sentences>", "problems_of_best": [<up to 3 short problems>]}')})
+    text, err = _vlm_chat(content, max_tokens=300)
+    if text is None:
+        return None, err
+    obj = _first_json_object(text) or {}
+    best = str(obj.get("best") or "").strip().upper()[:1]
+    scores = obj.get("scores") if isinstance(obj.get("scores"), dict) else {}
+    out = {"best": labels.index(best) if best in labels else None,
+           "scores": [_score(scores.get(lab)) for lab in labels],
+           "reasons": str(obj.get("reasons") or "").strip()[:400] or None,
+           "problems_of_best": _str_list(obj.get("problems_of_best"), 3)}
+    if out["best"] is None and any(out["scores"]):  # no letter but scores: take the top one
+        out["best"] = max(range(len(labels)), key=lambda i: out["scores"][i] or 0)
+    if out["best"] is None:
+        return None, "vision model gave no usable pick"
+    return out, None
 
 
 # ---------------------------------------------------------------- tools
@@ -365,12 +717,15 @@ def list_assets() -> dict:
 
 @server.tool()
 def get_asset(name: str) -> dict:
-    """The full spec of one asset, to edit and send back with update_asset."""
+    """The full spec of one asset, to edit and send back with update_asset,
+    plus the design brief it was built from (if any) -- keep to it."""
     spec, err = _get_spec(name)
     if err:
         return err
+    b = load_brief(name)
     return {"ok": True, "spec": spec, "yours": spec.get("created_by") == OWNER,
-            **({"removed": True} if spec.get("destroyed") else {})}
+            **({"removed": True} if spec.get("destroyed") else {}),
+            **({"brief": b["brief"], "intent": b.get("intent")} if b.get("brief") else {})}
 
 
 @server.tool()
@@ -393,51 +748,182 @@ def validate_spec(spec: dict[str, Any] | str) -> dict:
     return out
 
 
+def _gallery_get(name):
+    return next((e for e in _gallery_load() if e.get("name") == name), {})
+
+
+def _gallery_mark(name, status):
+    """Status change for an asset already on the gallery (seed assets and
+    other hand-made ones never get a card from an update/remove)."""
+    if _gallery_get(name):
+        gallery_record(name, status=status)
+
+
+def _next_step(media, score, rounds, critiqued=True):
+    show = ("copy the image value (MEDIA:...) onto its own line in your reply so the user sees the "
+            "picture; " if media else "give the user the url; ")
+    if not critiqued:
+        return show + "no critique this time: ask the user to confirm, then place_asset (or place it if they said just build it)"
+    if score is not None and score < GOOD_SCORE and rounds < 3:
+        return (show + f"score {score}/10 is below {GOOD_SCORE}: apply the fixes to the spec (keep the "
+                f"brief), validate_spec, then render_preview again with the same brief. This was preview "
+                f"{rounds}; stop after preview 3 (2 fix rounds) and show the best one")
+    if score is not None and score < GOOD_SCORE:
+        return show + ("that was the last fix round: show the picture, say in one line what is still off, "
+                       "then ask the user to confirm (or place it if they said just build it)")
+    return (show + "relay the critique in a line or two; "
+            + ("it scores well: " if score is not None else "if it names real problems, fix the spec "
+               "(at most 2 rounds), else ")
+            + "ask the user to confirm, then place_asset (or place it if they said just build it)")
+
+
 @server.tool()
 def render_preview(spec: dict[str, Any] | str | None = None, name: str = "",
-                   intent: str = "", critique: bool = True) -> dict:
-    """Render a picture of a spec (before placing it) or of a placed asset
-    (by name), and get a vision model's critique. Put the returned `image`
-    line (MEDIA:...) on its own line in your reply so the user sees the
-    picture. intent = what it should look like, e.g. "a red mailbox"."""
+                   intent: str = "", brief: str = "", views: list[str] | str | None = None,
+                   critique: bool = True) -> dict:
+    """Render a contact sheet (front, 3/4 and top views in one picture) of a
+    spec before placing it, or of a placed asset by name, and get a vision
+    model's scored critique. Put the returned `image` line (MEDIA:...) on its
+    own line in your reply so the user sees the picture. intent = what it
+    should look like ("a red mailbox"); brief = your 3-5 line design brief
+    (concept, silhouette, palette, scale, details) -- it is saved with the
+    asset and reused for later edits. views: optional, e.g. "front,side,back,top"."""
+    t0 = time.monotonic()
     if spec is not None and spec != "" and spec != {}:
         spec, e = _parse_spec(spec)
         if e:
             return _err(e)
         spec.setdefault("created_by", OWNER)
-        if (t := _need_token()):
-            return t
-        status, j, r = _world("POST", f"/api/preview?size={PREVIEW_SIZE}", spec, auth=True, timeout=90)
-        label = spec.get("name") or "preview"
+        # validate first: the world server's errors are written for a model,
+        # the renderer's are not
+        status, j, _ = _world("POST", "/api/validate", spec)
+        if status != 200:
+            return _api_error(status, j)
+        if not j.get("ok"):
+            return {"ok": False, "error": "spec is invalid", "errors": j.get("errors", []),
+                    "next": "fix every error, then call render_preview again"}
+        label, by_name = spec.get("name") or "preview", None
     elif name:
-        status, j, r = _world("GET", f"/api/preview/{name}?size={PREVIEW_SIZE}", timeout=90)
-        label = name
-        spec, _ = _get_spec(name)
+        spec, err = _get_spec(name)
+        if err:
+            return err
+        label, by_name = name, name
     else:
         return _err("pass spec (an unsaved spec) or name (a placed asset)")
-    if status != 200 or r is None:
-        return _api_error(status, j)
-    png = r.content
-    try:
-        info = json.loads(r.headers.get("x-preview-info") or "{}")
-    except ValueError:
-        info = {}
-    media, url = _save_preview(label, png)
+
+    stored = load_brief(label)
+    if brief.strip():
+        save_brief(label, brief, intent or stored.get("intent", ""))
+    else:
+        brief = stored.get("brief", "")
+    intent = intent or stored.get("intent", "")
+
+    png, info, err = _render(spec, _views(views), by_name)
+    if err:
+        return err
+    t_render = time.monotonic() - t0
+    media, url, fname = _save_preview(label, png)
     want = intent or " ".join(x for x in ((spec or {}).get("role"), label.replace("_", " ")) if x)
-    text, cerr = vlm_critique(png, want, info) if critique else (None, "critique not requested")
-    out = {"ok": True, "size_m": info.get("size"), "parts": info.get("parts")}
+    if critique:
+        crit, cerr = vlm_critique(png, want, info, brief)
+    else:
+        crit, cerr = None, None
+    t_total = time.monotonic() - t0
+
+    old = _gallery_get(label)
+    if by_name:
+        rounds = int(old.get("rounds") or 0)
+    else:
+        # an edit of a placed asset (or a new build reusing a swept eval name)
+        # starts counting again
+        fresh = old.get("status") in ("placed", "updated", "removed", "swept")
+        rounds = 1 if fresh else int(old.get("rounds") or 0) + 1
+    score = crit.get("score") if crit else None
+    # the gallery is for Hermes's builds: a look at a seed asset gets no card
+    if fname and (not by_name or (spec or {}).get("created_by") == OWNER):
+        gallery_record(label, image=fname, intent=want, brief=brief or None, rounds=rounds,
+                       score=score, matches_intent=crit.get("matches_intent") if crit else None,
+                       problems=crit.get("problems") if crit else None,
+                       status=old.get("status") if by_name else "preview",
+                       previewed_at=_now_iso(), replace=("score", "matches_intent", "problems", "brief"))
+
+    out = {"ok": True, "size_m": info.get("size"), "parts": info.get("parts"),
+           "views": info.get("views") or ["three_quarter"]}
+    if info.get("note"):
+        out["note"] = info["note"]
     if media:
         out["image"] = media
         out["url"] = url
-    elif name:
-        out["url"] = f"{WORLD_PUBLIC_URL}/api/preview/{name}"
-    out["critique"] = text
+    elif by_name:
+        out["url"] = f"{WORLD_PUBLIC_URL}/api/preview/{by_name}"
+    out["critique"] = critique_text(crit) if crit else None
+    if crit:
+        out["score"] = score
     if cerr and critique:
         out["critique_note"] = cerr
-    out["next"] = (("copy the image value (MEDIA:...) onto its own line in your reply so the user "
-                    "sees the picture; " if media else "give the user the url; ")
-                   + "relay the critique in a line or two; if it names real problems, fix the spec "
-                   "(at most 2 rounds), else ask the user to confirm, then place_asset")
+    if brief and not stored.get("brief") == brief:
+        out["brief_saved"] = True
+    out["preview_round"] = rounds
+    out["took_s"] = {"render": round(t_render, 1), "total": round(t_total, 1)}
+    out["next"] = _next_step(media, score, rounds, critiqued=crit is not None)
+    return out
+
+
+@server.tool()
+def compare_previews(candidates: list[dict[str, Any] | str], intent: str, brief: str = "") -> dict:
+    """Best-of-N: render 2-3 alternative specs for the SAME request and let
+    the vision model pick the one that best matches intent (+ brief), with
+    reasons and a score per candidate. Slower than render_preview (one sheet
+    per candidate); use it when you have genuinely different designs."""
+    if not isinstance(candidates, list) or not 2 <= len(candidates) <= MAX_CANDIDATES:
+        return _err(f"candidates must be a list of 2-{MAX_CANDIDATES} specs")
+    t0 = time.monotonic()
+    specs, sheets, info = [], [], {}
+    for i, c in enumerate(candidates):
+        lab = chr(ord("A") + i)
+        spec, e = _parse_spec(c)
+        if e:
+            return _err(f"candidate {lab}: {e}")
+        spec.setdefault("created_by", OWNER)
+        status, j, _ = _world("POST", "/api/validate", spec)
+        if status != 200:
+            return _api_error(status, j)
+        if not j.get("ok"):
+            return {"ok": False, "error": f"candidate {lab} is invalid", "errors": j.get("errors", []),
+                    "next": "fix every error in that candidate, then call compare_previews again"}
+        png, info, err = _render(spec, list(PREVIEW_VIEWS))
+        if err:
+            return {**err, "error": f"candidate {lab}: {err.get('error')}"}
+        specs.append(spec)
+        sheets.append(png)
+    pick, cerr = vlm_compare(sheets, intent, info, brief)
+    rows = []
+    for i, (spec, png) in enumerate(zip(specs, sheets)):
+        media, url, fname = _save_preview(f"{spec.get('name') or 'candidate'}-{chr(ord('a') + i)}", png)
+        rows.append({"label": chr(ord("A") + i), "name": spec.get("name"), "image": media, "url": url,
+                     "file": fname, "score": pick["scores"][i] if pick else None})
+    out = {"ok": True, "candidates": [{k: v for k, v in r.items() if k != "file" and v is not None} for r in rows],
+           "took_s": round(time.monotonic() - t0, 1)}
+    if pick is None:
+        out["best"] = None
+        out["critique_note"] = cerr
+        out["next"] = ("no pick from the vision model: show the user the candidate images (each MEDIA "
+                       "line on its own line) and let them choose")
+        return out
+    b = rows[pick["best"]]
+    out["best"] = b["label"]
+    out["reasons"] = pick["reasons"]
+    if pick["problems_of_best"]:
+        out["problems_of_best"] = pick["problems_of_best"]
+    if brief.strip() and b["name"]:
+        save_brief(b["name"], brief, intent)
+    if b["file"] and b["name"]:
+        gallery_record(b["name"], image=b["file"], intent=intent, brief=brief or None, score=b["score"],
+                       problems=pick["problems_of_best"] or None, status="preview", previewed_at=_now_iso(),
+                       rounds=int(_gallery_get(b["name"]).get("rounds") or 0) + 1)
+    out["next"] = (f"candidate {b['label']} wins: put its image line on its own line in your reply with "
+                   "the reasons in one line; continue with THAT spec (fix its problems, render_preview, "
+                   "then place_asset)")
     return out
 
 
@@ -458,6 +944,7 @@ def place_asset(spec: dict[str, Any] | str) -> dict:
         if str(spec.get("name", "")).startswith(EVAL_PREFIX):
             with _lock:
                 _eval_seen.setdefault(spec["name"], time.time())
+        gallery_record(j["name"], status="placed")
         return {"ok": True, "name": j["name"], "summary": j.get("summary"),
                 "world": WORLD_PUBLIC_URL,
                 "next": "tell the user it's placed; render_preview(name=...) shows the placed asset"}
@@ -497,6 +984,7 @@ def update_asset(name: str, spec: dict[str, Any] | str, force: bool = False) -> 
     spec.pop("destroyed", None)
     status, j, _ = _world("PUT", f"/api/assets/{name}", spec, auth=True)
     if status == 200:
+        _gallery_mark(name, "updated")
         return {"ok": True, "name": name, "summary": j.get("summary")}
     return _api_error(status, j)
 
@@ -522,6 +1010,7 @@ def remove_asset(name: str, force: bool = False) -> dict:
                         .replace("+00:00", "Z"), "by": OWNER}
     status, j, _ = _world("PUT", f"/api/assets/{name}", cur, auth=True)
     if status == 200:
+        _gallery_mark(name, "removed")
         return {"ok": True, "name": name, "restorable": True,
                 "next": "restore_asset brings it back if the user changes their mind"}
     return _api_error(status, j)
@@ -534,6 +1023,8 @@ def restore_asset(name: str) -> dict:
         return t
     status, j, _ = _world("POST", f"/api/assets/{name}/restore", auth=True)
     if status == 200:
+        if _gallery_get(name).get("status") == "removed":
+            _gallery_mark(name, "placed")
         return {"ok": True, "name": name, "restored": j.get("restored"),
                 **({"note": "it was standing already"} if j.get("restored") is False else {})}
     return _api_error(status, j)
@@ -563,9 +1054,10 @@ def _sweeper(interval):
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    log.info("world %s, writes %s, critique %s, previews -> %s", WORLD_URL,
+    log.info("world %s, writes %s, critique %s, renderer %s (%s), previews -> %s", WORLD_URL,
              "on" if WORLD_TOKEN else "OFF (no WORLD_TOKEN)",
-             f"{VLM_MODEL} @ {VLM_URL}" if VLM_API_KEY else "off", PREVIEW_DIR)
+             f"{VLM_MODEL} @ {VLM_URL}" if VLM_API_KEY else "off", RENDER_URL,
+             ",".join(PREVIEW_VIEWS), PREVIEW_DIR)
     threading.Thread(target=_sweeper, args=(float(env("WORLDSMITH_SWEEP_S", "600")),),
                      daemon=True).start()
     # stateless: every request stands alone, so a restart here never strands

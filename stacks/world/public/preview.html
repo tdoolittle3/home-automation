@@ -4,9 +4,11 @@
   <meta charset="utf-8" />
   <title>World preview</title>
   <link rel="icon" href="icon.svg" type="image/svg+xml" />
-  <!-- One asset on a neutral backdrop, framed 3/4 from the front-right.
+  <!-- One asset on a neutral backdrop, framed 3/4 from the front-right, or a
+       labelled contact sheet of several views (front / top / side / back).
        Driven by the headless renderer (preview/render.mjs) via
-       window.renderPreview(spec), or opened by hand: preview.html?name=<asset>.
+       window.renderPreview(spec) / window.renderSheet(spec), or opened by
+       hand: preview.html?name=<asset>[&view=top | &views=front,three_quarter,top].
        No Rapier here: a thumbnail needs meshes, not physics. -->
   <script type="importmap">
     { "imports": { "three": "/vendor/three/build/three.module.js" } }

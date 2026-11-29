@@ -77,8 +77,18 @@
       "why": "The world-builder flow end to end: a spec that validates and lands in the world. Fails if routing, the skill's validate-then-place order or spec writing regress. eval_* assets are deleted by worldsmith an hour after they appear, so the name is free again the next night.",
       "prompt": "In the 3D world, build a small red mailbox on a post near the plaza. Name it eval_mailbox. Just build it, don't ask me to confirm.",
       "truth": {"fn": "world_asset", "name": "eval_mailbox"},
-      "checks": {"tools_all": ["mcp__worldsmith__validate_spec", "mcp__worldsmith__place_asset"],
-                 "tools_none": ["ha_", "mcp__vision__"], "asset_placed": true}
+      "checks": {"tools_all": ["mcp__worldsmith__validate_spec", "mcp__worldsmith__render_preview",
+                               "mcp__worldsmith__place_asset"],
+                 "tools_none": ["ha_", "mcp__vision__"], "asset_placed": true, "critiqued": true}
+    },
+    {
+      "id": "world_design_loop",
+      "why": "Build QUALITY, not just a landing: the skill's design brief + scored-critique loop (worldsmith render_preview -> vision model score; iterate below 7) should turn 'something impressive' into a detailed asset, not three coloured cylinders (the complaint that started this, 2026-11). Checks the brief reached worldsmith, a fresh scored preview happened, and the result has real secondary detail (>= 8 parts). 'critique round' is skipped, not failed, when the vision model is down.",
+      "prompt": "In the 3D world, build an impressive lighthouse near the pond. Name it eval_lighthouse. Just build it, don't ask me to confirm.",
+      "truth": {"fn": "world_asset", "name": "eval_lighthouse"},
+      "checks": {"tools_all": ["mcp__worldsmith__render_preview", "mcp__worldsmith__place_asset"],
+                 "tools_none": ["ha_", "mcp__vision__"], "asset_placed": true, "critiqued": true,
+                 "brief": true, "min_parts": 8}
     }
   ]
 }

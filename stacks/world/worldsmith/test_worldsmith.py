@@ -18,7 +18,8 @@ import httpx  # noqa: E402
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import worldsmith as ws  # noqa: E402
 
-PNG = b"\x89PNG\r\n\x1a\nfake"
+PNG = b"\x89PNG\r\n\x1a\nfake"  # the world server's single-view preview
+SHEET = b"\x89PNG\r\n\x1a\nsheet"  # the renderer's multi-view contact sheet
 TOKEN = "t0k"
 
 
@@ -28,8 +29,13 @@ class FakeWorld:
                                      "parts": [{"id": "pole", "shape": "cylinder", "radius": 0.1, "height": 3}]}}
         self.calls = []
         self.vlm = []  # bodies sent to the vision model
-        self.vlm_reply = "mostly\n- the roof floats 0.5 m above the walls"
+        self.vlm_reply = json.dumps({"score": 5, "matches_intent": True,
+                                     "problems": ["the roof floats 0.5 m above the walls (front view)"],
+                                     "fixes": ["attach the roof to the top of the walls"]})
         self.vlm_status = 200
+        self.vlm_no_json_mode = False  # answer 400 to response_format, like an older backend
+        self.render = []  # bodies sent to the multi-view renderer
+        self.render_status = 200  # 0 = unreachable
 
     @staticmethod
     def errors(spec):
@@ -47,9 +53,21 @@ class FakeWorld:
         if req.url.host == "vlm":
             body = json.loads(req.content)
             self.vlm.append((req.headers.get("authorization"), body))
+            if self.vlm_no_json_mode and "response_format" in body:
+                return httpx.Response(400, json={"error": "response_format not supported"})
             if self.vlm_status != 200:
                 return httpx.Response(self.vlm_status, json={"error": "boom"})
             return httpx.Response(200, json={"choices": [{"message": {"content": self.vlm_reply}}]})
+        if req.url.host == "render":
+            if self.render_status == 0:
+                raise httpx.ConnectError("renderer down")
+            body = json.loads(req.content)
+            self.render.append(body)
+            if self.render_status != 200:
+                return httpx.Response(self.render_status, json={"error": 'unknown view "diagonal"'})
+            return httpx.Response(200, content=SHEET, headers={"x-preview-info": json.dumps(
+                {"size": [1, 2, 1], "grid": 0.5, "parts": len(body["spec"]["parts"]),
+                 "views": body["views"], "tile": body["size"]})})
         path, method = req.url.path, req.method
         body = json.loads(req.content) if req.content else None
         authed = req.headers.get("authorization") == f"Bearer {TOKEN}"
@@ -117,6 +135,7 @@ def world(monkeypatch, tmp_path):
     monkeypatch.setattr(ws, "WORLD_URL", "http://world:8770")
     monkeypatch.setattr(ws, "WORLD_TOKEN", TOKEN)
     monkeypatch.setattr(ws, "VLM_URL", "http://vlm/v1")
+    monkeypatch.setattr(ws, "RENDER_URL", "http://render:8771")
     monkeypatch.setattr(ws, "VLM_API_KEY", "vlm-key")
     monkeypatch.setattr(ws, "PREVIEW_DIR", str(tmp_path / "previews"))
     monkeypatch.setattr(ws, "MEDIA_PREFIX", "/opt/data/reports/world")
@@ -219,30 +238,101 @@ def test_remove_is_a_soft_delete_and_restorable(world):
     assert "destroyed" not in world.assets["red_mailbox"]
 
 
-def test_render_preview_saves_media_and_gets_critique(world, tmp_path):
+def test_render_preview_multi_view_sheet_and_scored_critique(world, tmp_path):
     r = ws.render_preview(spec=mailbox(), intent="a red mailbox")
-    assert r["ok"] and r["size_m"] == [1, 2, 1]
+    assert r["ok"] and r["size_m"] == [1, 2, 1] and r["views"] == ["front", "three_quarter", "top"]
+    # validated by the world server first, then drawn by the renderer as a sheet
+    assert ("POST", "/api/validate") in [(m, p) for m, p, _ in world.calls]
+    sent = world.render[-1]
+    assert sent["views"] == ["front", "three_quarter", "top"] and sent["size"] == 384
+    assert sent["spec"]["created_by"] == "hermes"
     assert r["image"].startswith("MEDIA:/opt/data/reports/world/red_mailbox-") and r["image"].endswith(".png")
     fname = r["image"].rsplit("/", 1)[1]
-    assert (tmp_path / "previews" / fname).read_bytes() == PNG
+    assert (tmp_path / "previews" / fname).read_bytes() == SHEET
     assert r["url"] == f"https://reports/world/{fname}"
-    assert r["critique"].startswith("mostly")
+    # structured critique, handed back as compact text plus the bare score
+    assert r["score"] == 5
+    assert r["critique"].splitlines() == [
+        "score 5/10; looks like the intent: yes",
+        "problems: the roof floats 0.5 m above the walls (front view)",
+        "fixes: attach the roof to the top of the walls"]
+    assert "below 7" in r["next"] and "preview 1" in r["next"] and r["preview_round"] == 1
+    assert set(r["took_s"]) == {"render", "total"}
     auth, body = world.vlm[-1]
     assert auth == "Bearer vlm-key" and body["model"] == "vlm-8b"
+    assert body["temperature"] <= 0.2 and body["response_format"] == {"type": "json_object"}
     text, img = body["messages"][0]["content"]
-    assert "a red mailbox" in text["text"] and "0.5 m" in text["text"]
-    assert base64.b64decode(img["image_url"]["url"].split(",", 1)[1]) == PNG
-    # a placed asset by name; intent defaults to role + name
-    r = ws.render_preview(name="lamp_post")
-    assert r["ok"] and "lamp post" in world.vlm[-1][1]["messages"][0]["content"][0]["text"]
+    t = text["text"]
+    assert "Intent: a red mailbox" in t and "0.5 m" in t and "front, three_quarter, top" in t
+    assert '"score"' in t and '"matches_intent"' in t and '"fixes"' in t
+    assert base64.b64decode(img["image_url"]["url"].split(",", 1)[1]) == SHEET
+    # a placed asset by name: its stored spec goes to the renderer; intent
+    # defaults to role + name
+    r = ws.render_preview(name="lamp_post", views="front, side")
+    assert r["ok"] and world.render[-1]["views"] == ["front", "side"]
+    assert world.render[-1]["spec"]["name"] == "lamp_post"
+    assert "lamp post" in world.vlm[-1][1]["messages"][0]["content"][0]["text"]
     assert ws.render_preview(name="nope")["ok"] is False
     assert ws.render_preview()["ok"] is False
+
+
+def test_render_preview_refuses_an_invalid_spec_before_rendering(world):
+    r = ws.render_preview(spec={**mailbox(), "parts": []})
+    assert r["ok"] is False and "parts must be a non-empty list" in r["errors"][0]
+    assert world.render == [] and world.vlm == []
+
+
+def test_render_preview_bad_view_is_a_clear_error(world):
+    world.render_status = 422
+    r = ws.render_preview(spec=mailbox(), views=["diagonal"])
+    assert r["ok"] is False and "unknown view" in r["error"]
+
+
+def test_renderer_down_falls_back_to_single_view(world):
+    world.render_status = 0
+    r = ws.render_preview(spec=mailbox(), intent="a red mailbox")
+    assert r["ok"] and "single 3/4 view" in r["note"] and r["views"] == ["three_quarter"]
+    assert ("POST", "/api/preview") in [(m, p) for m, p, _ in world.calls]
+    # the critique is told what it is looking at
+    assert "front-right and slightly above" in world.vlm[-1][1]["messages"][0]["content"][0]["text"]
+    r = ws.render_preview(name="lamp_post", critique=False)
+    assert r["ok"] and world.calls[-1][1] == "/api/preview/lamp_post"
+
+
+@pytest.mark.parametrize("reply,score,mi,problems", [
+    ('{"score": 8, "matches_intent": true, "problems": [], "fixes": []}', 8, True, []),
+    ('```json\n{"score": "6/10", "matches_intent": "no", "problems": "roof floats; door too small"}\n```',
+     6, False, ["roof floats", "door too small"]),
+    ('Sure! Here it is: {"score": 11.4, "problems": ["1. tiny chimney"]} hope that helps', 10, None,
+     ["tiny chimney"]),
+    ('<think>{"score": 1}</think>{"score": 3, "matches_intent": false}', 3, False, []),
+    ('{"score": true, "matches_intent": 1}', None, None, []),
+])
+def test_parse_critique_is_forgiving(reply, score, mi, problems):
+    c = ws.parse_critique(reply)
+    assert (c["score"], c["matches_intent"], c["problems"]) == (score, mi, problems)
+    assert "raw" not in c
+
+
+def test_unparseable_critique_comes_back_as_text(world):
+    world.vlm_reply = "mostly\n- the roof floats"
+    r = ws.render_preview(spec=mailbox())
+    assert r["ok"] and r["critique"].startswith("mostly") and r["score"] is None
+    assert "fix the spec" in r["next"]
+
+
+def test_backend_without_json_mode_is_retried_plain(world):
+    world.vlm_no_json_mode = True
+    r = ws.render_preview(spec=mailbox())
+    assert r["score"] == 5
+    assert "response_format" in world.vlm[-2][1] and "response_format" not in world.vlm[-1][1]
 
 
 def test_critique_is_fail_soft(world, monkeypatch):
     world.vlm_status = 503
     r = ws.render_preview(spec=mailbox())
     assert r["ok"] and r["image"] and r["critique"] is None and "unavailable" in r["critique_note"]
+    assert "score" not in r
     monkeypatch.setattr(ws, "VLM_API_KEY", "")
     n = len(world.vlm)
     r = ws.render_preview(spec=mailbox())
@@ -251,27 +341,136 @@ def test_critique_is_fail_soft(world, monkeypatch):
     assert "critique_note" not in r
 
 
+def test_rounds_count_and_stop_after_two_fix_rounds(world):
+    for i in (1, 2):
+        r = ws.render_preview(spec=mailbox(), intent="a red mailbox")
+        assert r["preview_round"] == i and "below 7" in r["next"]
+    r = ws.render_preview(spec=mailbox(), intent="a red mailbox")
+    assert r["preview_round"] == 3 and "last fix round" in r["next"]
+    world.vlm_reply = json.dumps({"score": 8, "matches_intent": True, "problems": [], "fixes": []})
+    r = ws.render_preview(spec=mailbox(), intent="a red mailbox")
+    assert "scores well" in r["next"]
+    # placing resets the count: the next preview is an edit's first round
+    ws.place_asset(mailbox())
+    assert ws.render_preview(spec=mailbox())["preview_round"] == 1
+
+
+def test_brief_is_saved_reused_and_shown_on_get_asset(world, tmp_path):
+    brief = "Concept: a cheerful village mailbox.\nPalette: red box, dark wood post."
+    r = ws.render_preview(spec=mailbox(), intent="a red mailbox", brief=brief)
+    assert r["brief_saved"]
+    saved = json.loads((tmp_path / "previews" / "red_mailbox.brief.json").read_text(encoding="utf-8"))
+    assert saved["brief"] == brief and saved["intent"] == "a red mailbox"
+    assert "Designer's brief:\nConcept: a cheerful village mailbox." in world.vlm[-1][1]["messages"][0]["content"][0]["text"]
+    ws.place_asset(mailbox())
+    g = ws.get_asset("red_mailbox")
+    assert g["brief"] == brief and g["intent"] == "a red mailbox"
+    # a later edit's preview without brief/intent still judges against them
+    r = ws.render_preview(spec=mailbox())
+    t = world.vlm[-1][1]["messages"][0]["content"][0]["text"]
+    assert "Intent: a red mailbox" in t and "village mailbox" in t and "brief_saved" not in r
+    assert "brief" not in ws.get_asset("lamp_post")
+    ws.save_brief("../escape", "x")  # never a path outside the dir
+    assert not (tmp_path / "escape.brief.json").exists()
+
+
+def test_gallery_page_lists_builds_and_escapes(world, tmp_path):
+    ws.render_preview(spec=mailbox(), intent="a <b>red</b> mailbox", brief="Concept: <script>x</script>")
+    page = (tmp_path / "previews" / "index.html").read_text(encoding="utf-8")
+    assert "red_mailbox" in page and "5/10" in page and "&lt;script&gt;" in page and "<script>" not in page
+    assert "the roof floats" in page
+    g = json.loads((tmp_path / "previews" / "gallery.json").read_text(encoding="utf-8"))
+    assert g[0]["name"] == "red_mailbox" and g[0]["status"] == "preview" and g[0]["image"].endswith(".png")
+    ws.place_asset(mailbox())
+    page = (tmp_path / "previews" / "index.html").read_text(encoding="utf-8")
+    assert "placed" in page and "preview.html?name=red_mailbox" in page
+    ws.remove_asset("red_mailbox")
+    assert json.loads((tmp_path / "previews" / "gallery.json").read_text())[0]["status"] == "removed"
+    ws.restore_asset("red_mailbox")
+    assert json.loads((tmp_path / "previews" / "gallery.json").read_text())[0]["status"] == "placed"
+    # seed assets previewed, or edited with force, never get a card
+    ws.render_preview(name="lamp_post")
+    ws.update_asset("lamp_post", mailbox("lamp_post"), force=True)
+    assert [e["name"] for e in json.loads((tmp_path / "previews" / "gallery.json").read_text())] == ["red_mailbox"]
+
+
+def test_gallery_score_is_the_latest_previews(world, tmp_path):
+    ws.render_preview(spec=mailbox())
+    world.vlm_status = 503  # next preview has no critique: the old 5/10 must not linger
+    ws.render_preview(spec=mailbox())
+    g = json.loads((tmp_path / "previews" / "gallery.json").read_text())[0]
+    assert g["score"] is None and g["problems"] is None and g["rounds"] == 2 and g["previewed_at"]
+
+
+def test_gallery_keeps_newest_and_its_images_survive_pruning(world, monkeypatch, tmp_path):
+    monkeypatch.setattr(ws, "GALLERY_KEEP", 2)
+    monkeypatch.setattr(ws, "PREVIEW_KEEP", 1)
+    for n in ("a1", "a2", "a3"):
+        ws.render_preview(spec=mailbox(n), critique=False)
+    g = json.loads((tmp_path / "previews" / "gallery.json").read_text())
+    assert [e["name"] for e in g] == ["a3", "a2"]
+    for e in g:
+        assert (tmp_path / "previews" / e["image"]).exists()
+
+
+def test_compare_previews_picks_the_best(world, tmp_path):
+    world.vlm_reply = json.dumps({"best": "B", "scores": {"A": 4, "B": 8}, "reasons": "B has a proper roof",
+                                  "problems_of_best": ["door slightly small"]})
+    a, b = mailbox("well_a"), mailbox("well_b")
+    r = ws.compare_previews([a, json.dumps(b)], intent="a stone well", brief="Concept: rustic well")
+    assert r["ok"] and r["best"] == "B" and r["reasons"] == "B has a proper roof"
+    assert [c["score"] for c in r["candidates"]] == [4, 8]
+    assert all(c["image"].startswith("MEDIA:") for c in r["candidates"])
+    assert len(world.render) == 2
+    content = world.vlm[-1][1]["messages"][0]["content"]
+    assert [p["type"] for p in content].count("image_url") == 2
+    assert "Candidate B:" in [p.get("text") for p in content]
+    g = json.loads((tmp_path / "previews" / "gallery.json").read_text())
+    assert g[0]["name"] == "well_b" and g[0]["score"] == 8
+    assert ws.load_brief("well_b")["brief"] == "Concept: rustic well"
+
+
+def test_compare_previews_bounds_and_fail_soft(world):
+    assert ws.compare_previews([mailbox()], intent="x")["ok"] is False
+    assert ws.compare_previews([mailbox()] * 4, intent="x")["ok"] is False
+    bad = ws.compare_previews([mailbox("a"), {**mailbox("b"), "parts": []}], intent="x")
+    assert bad["ok"] is False and "candidate B" in bad["error"]
+    world.vlm_status = 503
+    r = ws.compare_previews([mailbox("a"), mailbox("b")], intent="x")
+    assert r["ok"] and r["best"] is None and "unavailable" in r["critique_note"] and len(r["candidates"]) == 2
+    world.vlm_status = 200
+    world.vlm_reply = json.dumps({"scores": {"A": 3, "B": 6}})  # no letter: top score wins
+    assert ws.compare_previews([mailbox("a"), mailbox("b")], intent="x")["best"] == "B"
+
+
 def test_preview_dir_unwritable_still_answers(world, monkeypatch, tmp_path):
     blocker = tmp_path / "file"
     blocker.write_text("x")
     monkeypatch.setattr(ws, "PREVIEW_DIR", str(blocker / "sub"))
     r = ws.render_preview(name="lamp_post", critique=False)
     assert r["ok"] and "image" not in r and r["url"].endswith("/api/preview/lamp_post")
+    assert ws.place_asset(mailbox())["ok"], "no gallery is not an error"
 
 
 def test_preview_pruning_keeps_newest(world, monkeypatch, tmp_path):
     monkeypatch.setattr(ws, "PREVIEW_KEEP", 2)
     for i in range(4):
-        media, _ = ws._save_preview(f"p{i}", PNG + bytes([i]))
+        media, _, _ = ws._save_preview(f"p{i}", PNG + bytes([i]))
         os.utime(tmp_path / "previews" / media.rsplit("/", 1)[1], (1000 + i, 1000 + i))
     assert sorted(f[:2] for f in os.listdir(tmp_path / "previews")) == ["p2", "p3"]
 
 
 def test_writes_disabled_without_token(world, monkeypatch):
     monkeypatch.setattr(ws, "WORLD_TOKEN", "")
-    for r in (ws.place_asset(mailbox()), ws.remove_asset("x"), ws.render_preview(spec=mailbox())):
+    for r in (ws.place_asset(mailbox()), ws.remove_asset("x")):
         assert r["ok"] is False and "WORLD_TOKEN" in r["error"]
     assert ws.validate_spec(mailbox())["ok"], "reads still work"
+    # previews are not writes: the renderer needs no token...
+    assert ws.render_preview(spec=mailbox(), critique=False)["ok"]
+    # ...but the world server's fallback preview of an unsaved spec does
+    world.render_status = 0
+    r = ws.render_preview(spec=mailbox(), critique=False)
+    assert r["ok"] is False and "WORLD_TOKEN" in r["error"]
 
 
 def test_world_down_is_a_clear_error(world, monkeypatch):
@@ -296,6 +495,14 @@ def test_eval_sweep_deletes_old_eval_assets_only(world, monkeypatch):
     ws.remove_asset("eval_2")
     t1 = ws._eval_seen["eval_2"]
     assert ws.sweep_eval_assets(now=t1 + 101) == ["eval_2"]
+    # its brief goes, its gallery card is marked, and the next night's build
+    # under the same name counts its previews from 1 again
+    ws.render_preview(spec=mailbox("eval_3"), brief="Concept: test")
+    ws.place_asset(mailbox("eval_3"))
+    ws.sweep_eval_assets(now=ws._eval_seen["eval_3"] + 101)
+    assert ws.load_brief("eval_3") == {}
+    assert ws._gallery_get("eval_3")["status"] == "swept"
+    assert ws.render_preview(spec=mailbox("eval_3"))["preview_round"] == 1
 
 
 def test_transport_security_lists_lan_host(monkeypatch):

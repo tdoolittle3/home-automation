@@ -16,7 +16,7 @@ question, using the map below, before you reach for a tool.
 | Devices and live state: lights, garage door, door/water sensors, locks, climate, scenes | `ha_*` tools (Home Assistant) | |
 | Portfolio, positions, tax lots, strategy research | `mcp_portfolio-advisor_*` tools (research only, no trading) | |
 | Daily stock report | `daily-stock-report` skill | |
-| The 3D world: build / add / place / change / remove something in it ("a well by the pond") | `world-builder` skill → `mcp_worldsmith_*` tools (describe, validate, preview, place) | shell, HA |
+| The 3D world: build / add / place / change / remove something in it ("a well by the pond") | `world-builder` skill → `mcp_worldsmith_*` tools (describe, design brief, validate, preview with a scored critique — iterate below 7 — then place) | shell, HA |
 
 If a question names none of these, say what you looked at and what you could
 not reach. Do not guess and do not fall back to Home Assistant by default.
@@ -30,7 +30,8 @@ files it names with your file tools — never pass a skill name to `tool_call`.
 - Radio logs and Frigate incident bundles as read-only files in `workspace/`.
 - Portfolio research tools (`mcp_portfolio-advisor_*`).
 - The household's low-poly 3D world (`mcp_worldsmith_*`): you can build in it;
-  everything you place or remove is restorable.
+  everything you place or remove is restorable. Your builds are listed with
+  their previews and scores at `https://ladybird.tail0e6756.ts.net:9123/world/`.
 - A sandboxed shell for code work. Reports and dashboards you write to
   `/opt/data/reports` are served on the tailnet.
 

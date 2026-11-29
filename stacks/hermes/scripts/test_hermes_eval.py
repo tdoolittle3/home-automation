@@ -126,7 +126,8 @@ def test_question_file_is_valid():
     ids = [q["id"] for q in qs]
     assert len(ids) == len(set(ids))
     known = {"tools_any", "tools_none", "time", "day", "regex_all", "regex_none",
-             "truth_word", "truth_any", "no_stale", "judge", "tools_all", "asset_placed"}
+             "truth_word", "truth_any", "no_stale", "judge", "tools_all", "asset_placed",
+             "critiqued", "brief", "min_parts"}
     fns = {"none", "fixed", "tag_latest", "tag_in_window", "timeline", "ha_state",
            "adsb_recent", "world_landmarks", "world_asset"}
     for q in qs:
@@ -250,3 +251,31 @@ def test_world_asset_truth_and_asset_placed_check():
     checks = he.grade(q, run, t, datetime.date(2026, 11, 29))
     assert he.verdict(checks) and [c[0] for c in checks] == ["tools", "asset placed"]
     assert not he.verdict(he.grade(q, run, {"placed": False, "facts": "no asset"}, datetime.date(2026, 11, 29)))
+
+
+def test_world_design_loop_checks(tmp_path):
+    now = datetime.datetime(2026, 11, 29, 3, 30, tzinfo=he.TZ)
+    gallery = tmp_path / "gallery.json"
+    gallery.write_text(json.dumps([
+        {"name": "eval_lighthouse", "score": 6, "rounds": 3, "previewed_at": "2026-11-29T03:20:00-07:00",
+         "brief": "Concept: a striped lighthouse.\nPalette: white, red, slate."},
+        {"name": "eval_mailbox", "score": 8, "rounds": 1, "previewed_at": "2026-11-28T03:20:00-07:00"}]))
+    spec = {"name": "eval_lighthouse", "created_by": "hermes", "parts": [{}] * 9}
+    t = he.world_asset("eval_lighthouse", opener=lambda u, timeout: _Resp({"ok": True, "spec": spec}),
+                       gallery=str(gallery))
+    assert t["parts"] == 9 and t["gallery"]["rounds"] == 3
+    assert he.check_critiqued(t["gallery"], now=now) == (True, "score 6/10 after 3 preview(s)")
+    # last night's card for the same name is not tonight's preview
+    stale = he.world_gallery_entry("eval_mailbox", str(gallery))
+    assert he.check_critiqued(stale, now=now)[0] is False
+    assert he.check_critiqued({}, now=now)[0] is False
+    # fresh preview without a score = vision model down: skipped, not failed
+    assert he.check_critiqued({"previewed_at": "2026-11-29T03:25:00-07:00", "rounds": 1}, now=now)[0] is None
+
+    q = {"prompt": "build", "checks": {"asset_placed": True, "brief": True, "min_parts": 8}}
+    run = {"answer": "Built eval_lighthouse.", "tools": []}
+    checks = he.grade(q, run, t, datetime.date(2026, 11, 29))
+    assert he.verdict(checks) and [c[0] for c in checks] == ["asset placed", ">= 8 parts", "design brief"]
+    thin = {**t, "parts": 3, "gallery": {}}
+    bad = {c[0]: c[1] for c in he.grade(q, run, thin, datetime.date(2026, 11, 29))}
+    assert bad == {"asset placed": True, ">= 8 parts": False, "design brief": False}
