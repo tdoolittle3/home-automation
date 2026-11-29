@@ -57,6 +57,20 @@ jobs:
               && echo "ok   $f"
           done
 
+  world-tests:
+    name: world tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # The runner image's preinstalled Node is enough (node:test, ESM) — no
+      # setup-node, so the actions allowlist needs nothing new. spec.js has no
+      # dependencies, so there is no npm install either.
+      - run: node --version
+      - name: Spec validator + resolver tests
+        working-directory: stacks/world
+        run: npm test
+
   python-tests:
     name: vision pipeline tests
     runs-on: ubuntu-latest

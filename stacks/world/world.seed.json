@@ -1,0 +1,155 @@
+{
+  "name": "meadow",
+  "spawn": { "at": [0, 2, 14], "yaw": 0 },
+  "landmarks": {
+    "plaza": { "at": [0, 0], "radius": 3.5, "kind": "plaza" },
+    "pond": { "at": [12, -8], "radius": 5, "kind": "pond" },
+    "grove": { "at": [-14, -10], "kind": "marker" },
+    "lookout": { "at": [-10, 6], "kind": "marker" }
+  },
+  "assets": [
+    {
+      "name": "mushroom_house",
+      "role": "building",
+      "placement": { "near": "pond", "offset": [0, 0, -9], "rotate_y": -25 },
+      "parts": [
+        { "id": "stem", "shape": "cylinder", "radius": 1.2, "height": 2.4, "color": "#f2e6d0" },
+        { "id": "cap", "shape": "sphere", "radius": 2.2, "scale": [1, 0.55, 1], "color": "#c0392b",
+          "attach": { "to": "stem", "anchor": "top", "offset": [0, -0.45, 0] } },
+        { "id": "spot1", "shape": "sphere", "radius": 0.28, "color": "#ffffff",
+          "attach": { "to": "cap", "anchor": "top", "offset": [0.7, -0.5, 0.6] } },
+        { "id": "spot2", "shape": "sphere", "radius": 0.22, "color": "#ffffff",
+          "attach": { "to": "cap", "anchor": "top", "offset": [-0.9, -0.62, 0.3] } },
+        { "id": "spot3", "shape": "sphere", "radius": 0.25, "color": "#ffffff",
+          "attach": { "to": "cap", "anchor": "top", "offset": [0.1, -0.5, -0.9] } },
+        { "id": "door", "shape": "box", "size": [0.7, 1.3, 0.12], "color": "#6b4226",
+          "attach": { "to": "stem", "anchor": "front", "align": "bottom", "offset": [0, 0, -0.06] } },
+        { "id": "window", "shape": "box", "size": [0.12, 0.45, 0.45], "color": "#9fd3f0",
+          "attach": { "to": "stem", "anchor": "right", "offset": [-0.06, 0.4, 0] } }
+      ],
+      "physics": { "body": "static" }
+    },
+    {
+      "name": "pine_1",
+      "role": "tree",
+      "placement": { "near": "grove", "offset": [0, 0, 0] },
+      "parts": [
+        { "id": "trunk", "shape": "cylinder", "radius": 0.25, "height": 1.6, "color": "#7a5230" },
+        { "id": "low", "shape": "cone", "radius": 1.4, "height": 1.9, "color": "#2e7d32",
+          "attach": { "to": "trunk", "anchor": "top", "offset": [0, -0.5, 0] } },
+        { "id": "high", "shape": "cone", "radius": 1.0, "height": 1.6, "color": "#388e3c",
+          "attach": { "to": "low", "anchor": "top", "offset": [0, -0.8, 0] } }
+      ]
+    },
+    {
+      "name": "pine_2",
+      "role": "tree",
+      "placement": { "near": "grove", "offset": [3.5, 0, 2], "rotate_y": 40 },
+      "parts": [
+        { "id": "trunk", "shape": "cylinder", "radius": 0.3, "height": 2.0, "color": "#7a5230" },
+        { "id": "low", "shape": "cone", "radius": 1.7, "height": 2.2, "color": "#2e7d32",
+          "attach": { "to": "trunk", "anchor": "top", "offset": [0, -0.6, 0] } },
+        { "id": "mid", "shape": "cone", "radius": 1.3, "height": 1.9, "color": "#388e3c",
+          "attach": { "to": "low", "anchor": "top", "offset": [0, -0.9, 0] } },
+        { "id": "high", "shape": "cone", "radius": 0.8, "height": 1.4, "color": "#43a047",
+          "attach": { "to": "mid", "anchor": "top", "offset": [0, -0.7, 0] } }
+      ]
+    },
+    {
+      "name": "oak_1",
+      "role": "tree",
+      "placement": { "near": "grove", "offset": [-2, 0, 4] },
+      "parts": [
+        { "id": "trunk", "shape": "cylinder", "radius": 0.35, "height": 1.8, "color": "#6d4c2f" },
+        { "id": "crown", "shape": "sphere", "radius": 1.8, "scale": [1, 0.85, 1], "color": "#558b2f",
+          "attach": { "to": "trunk", "anchor": "top", "offset": [0, -0.6, 0] } }
+      ]
+    },
+    {
+      "name": "oak_2",
+      "role": "tree",
+      "placement": { "at": [10, 3] },
+      "parts": [
+        { "id": "trunk", "shape": "cylinder", "radius": 0.3, "height": 1.5, "color": "#6d4c2f" },
+        { "id": "crown", "shape": "sphere", "radius": 1.5, "color": "#689f38",
+          "attach": { "to": "trunk", "anchor": "top", "offset": [0, -0.5, 0] } }
+      ]
+    },
+    {
+      "name": "lamp_post",
+      "role": "decoration",
+      "placement": { "near": "plaza", "offset": [2.6, 0, 0] },
+      "parts": [
+        { "id": "base", "shape": "box", "size": [0.4, 0.3, 0.4], "color": "#37474f" },
+        { "id": "pole", "shape": "cylinder", "radius": 0.07, "height": 3.0, "color": "#455a64",
+          "attach": { "to": "base", "anchor": "top" } },
+        { "id": "lamp", "shape": "box", "size": [0.35, 0.4, 0.35], "color": "#ffe082",
+          "attach": { "to": "pole", "anchor": "top" } },
+        { "id": "hat", "shape": "cone", "radius": 0.32, "height": 0.25, "color": "#37474f",
+          "attach": { "to": "lamp", "anchor": "top" } }
+      ]
+    },
+    {
+      "name": "bench",
+      "role": "furniture",
+      "placement": { "near": "plaza", "offset": [-2.2, 0, -1.2], "rotate_y": 30 },
+      "parts": [
+        { "id": "leg_l", "shape": "box", "size": [0.12, 0.42, 0.45], "color": "#5d4037", "at": [-0.7, 0.21, 0] },
+        { "id": "leg_r", "shape": "box", "size": [0.12, 0.42, 0.45], "color": "#5d4037", "at": [0.7, 0.21, 0] },
+        { "id": "seat", "shape": "box", "size": [1.7, 0.08, 0.5], "color": "#a1887f",
+          "attach": { "to": "leg_l", "anchor": "top", "offset": [0.7, 0, 0] } },
+        { "id": "back", "shape": "box", "size": [1.7, 0.45, 0.07], "color": "#a1887f",
+          "attach": { "to": "seat", "anchor": "back", "align": "bottom", "offset": [0, 0.08, 0.07] } }
+      ]
+    },
+    {
+      "name": "lookout",
+      "role": "structure",
+      "placement": { "near": "lookout", "rotate_y": 0, "offset": [0, 0, 0] },
+      "parts": [
+        { "id": "deck", "shape": "box", "size": [3, 1.2, 3], "color": "#8d6e63" },
+        { "id": "ramp", "shape": "box", "size": [1.6, 0.15, 4], "color": "#a1887f",
+          "at": [0, 0.6, 3.41], "rotation": [17, 0, 0] },
+        { "id": "rail", "shape": "box", "size": [3, 0.5, 0.1], "color": "#6d4c41",
+          "attach": { "to": "deck", "anchor": "top", "offset": [0, 0, -1.45] } }
+      ]
+    },
+    {
+      "name": "crate_1",
+      "role": "prop",
+      "placement": { "at": [4, 5] },
+      "parts": [{ "id": "box", "shape": "box", "size": [1, 1, 1], "color": "#c8a165" }],
+      "physics": { "body": "dynamic", "material": "wood" }
+    },
+    {
+      "name": "crate_2",
+      "role": "prop",
+      "placement": { "at": [4, 5], "offset": [0.1, 1.0, 0] },
+      "parts": [{ "id": "box", "shape": "box", "size": [1, 1, 1], "color": "#b58b4c" }],
+      "physics": { "body": "dynamic", "material": "wood" }
+    },
+    {
+      "name": "crate_drop",
+      "role": "prop",
+      "placement": { "at": [4.2, 5], "offset": [0, 9, 0], "rotate_y": 20 },
+      "parts": [{ "id": "box", "shape": "box", "size": [0.8, 0.8, 0.8], "color": "#d7b377" }],
+      "physics": { "body": "dynamic", "material": "wood" }
+    },
+    {
+      "name": "ball",
+      "role": "toy",
+      "placement": { "at": [-3, 6], "offset": [0, 4, 0] },
+      "parts": [{ "id": "ball", "shape": "sphere", "radius": 0.4, "color": "#ff7043" }],
+      "physics": { "body": "dynamic", "material": "rubber" }
+    },
+    {
+      "name": "boulder",
+      "role": "rock",
+      "placement": { "near": "pond", "offset": [-6, 0, 3], "rotate_y": 15 },
+      "parts": [
+        { "id": "rock", "shape": "sphere", "radius": 1.0, "scale": [1.4, 0.8, 1.1], "color": "#90a4ae" }
+      ],
+      "physics": { "body": "static", "material": "stone" }
+    }
+  ]
+}

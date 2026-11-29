@@ -1,0 +1,31 @@
+# world -- low-poly 3D world you can walk or fly through from a phone or a
+# browser (docs/world.md).
+#
+# One small Node container: serves the three.js client, owns the world
+# document at ./data/world.json (gitignored, seeded from world.seed.json on
+# first start) and pushes live updates to every open client when it changes.
+#
+# Image is BUILT here, not pulled -- like radiolog, this stack is file-synced
+# by ansible (stacks_whole_dirs) but NOT auto-up'd. Deploy / update:
+#   cd /opt/stacks/world && docker compose up -d --build
+#
+# Open: http://192.168.0.13:8770 (LAN, or tailnet via the subnet route).
+# Optional https (installable as an app) is a manual tailscale serve on a
+# DIFFERENT port -- docs/world.md "HTTPS".
+services:
+  world:
+    build: .
+    image: world:local
+    container_name: world
+    restart: unless-stopped
+    ports:
+      - "8770:8770"
+    volumes:
+      - ./data:/data
+    environment:
+      TZ: America/Denver
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M

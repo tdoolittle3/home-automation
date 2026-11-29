@@ -1,0 +1,60 @@
+* { box-sizing: border-box; }
+/* `hidden` must win over the display rules below (#start is a grid). */
+[hidden] { display: none !important; }
+html, body {
+  margin: 0; height: 100%; overflow: hidden; background: #8ec5e8;
+  font: 14px/1.4 system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+  color: #fff; user-select: none; -webkit-user-select: none;
+  touch-action: none; overscroll-behavior: none;
+}
+#view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+
+#hud {
+  position: fixed; top: max(10px, env(safe-area-inset-top)); left: 10px;
+  pointer-events: none; text-shadow: 0 1px 3px #0008;
+}
+#mode { font-weight: 700; letter-spacing: 0.08em; }
+#status { opacity: 0.85; font-size: 12px; }
+#errors {
+  margin-top: 6px; max-width: min(90vw, 520px); padding: 6px 8px; border-radius: 6px;
+  background: #7a1f1fcc; font-size: 12px; white-space: pre-wrap; text-shadow: none;
+}
+
+#crosshair {
+  position: fixed; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px 0 0 -3px;
+  border-radius: 50%; background: #fffc; box-shadow: 0 0 2px #000a; pointer-events: none;
+}
+
+#start {
+  position: fixed; inset: 0; display: grid; place-items: center;
+  background: #0006; cursor: pointer;
+}
+#start .card {
+  background: #1d2b36e6; padding: 18px 24px; border-radius: 12px; text-align: center; max-width: 90vw;
+}
+#start h1 { margin: 0 0 8px; font-size: 22px; }
+#start p { margin: 6px 0; opacity: 0.9; }
+#start-loading { font-size: 12px; opacity: 0.7; }
+
+/* ---- touch ---- */
+#touch { position: fixed; inset: 0; pointer-events: none; }
+#stick {
+  position: absolute; left: max(24px, env(safe-area-inset-left)); bottom: max(24px, env(safe-area-inset-bottom));
+  width: 120px; height: 120px; border-radius: 50%;
+  background: #ffffff22; border: 2px solid #ffffff55; opacity: 0.6;
+}
+#knob {
+  position: absolute; left: 50%; top: 50%; width: 52px; height: 52px; margin: -26px 0 0 -26px;
+  border-radius: 50%; background: #ffffff88;
+}
+#buttons {
+  position: absolute; right: max(20px, env(safe-area-inset-right)); bottom: max(24px, env(safe-area-inset-bottom));
+  display: flex; flex-direction: column; gap: 12px; align-items: flex-end; pointer-events: auto;
+}
+#buttons button {
+  width: 72px; height: 56px; border-radius: 14px; border: 2px solid #ffffff66;
+  background: #00000044; color: #fff; font: 700 14px system-ui, sans-serif; letter-spacing: 0.05em;
+  touch-action: none;
+}
+#buttons button.on { background: #2f80edaa; }
+#buttons button.held { background: #ffffff55; }

@@ -79,6 +79,19 @@
     group: "{{ admin_user }}"
   ignore_errors: "{{ ansible_check_mode }}"
 
+# world: data/world.json is the live world document — runtime state that
+# converge never touches (the server seeds it from world.seed.json on first
+# start). The container runs as the node image's uid 1000; owning the dir as
+# the admin user keeps world.json hand-editable over ssh. docs/world.md
+- name: world data dir
+  ansible.builtin.file:
+    path: "{{ stacks_root }}/world/data"
+    state: directory
+    owner: "{{ admin_user }}"
+    group: "{{ admin_user }}"
+    mode: "0755"
+  ignore_errors: "{{ ansible_check_mode }}"
+
 # n8n runs as UID 1000 inside the container. Ownership on the dir only —
 # never recursive, the SQLite db inside holds every credential.
 - name: n8n data dir owned by the container user
