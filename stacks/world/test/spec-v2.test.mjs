@@ -322,3 +322,20 @@ test('boxFallbackOffset: a flat generated shape keeps its centre offset per copy
   assert.ok(close(boxFallbackOffset(base, [1, 1, 1]), [2.5, 0, 0.5]));
   assert.ok(close(boxFallbackOffset(base, [2, 2, 2]), [5, 0, 1]));
 });
+
+test('destroyed asset with an unresolvable blob: no error with destroyedBlobsOptional (browser), still an error by default (server)', () => {
+  const h = 'a'.repeat(64);
+  const world = {
+    landmarks: {},
+    assets: [{ name: 'gone', placement: { at: [0, 0] }, parts: [{ id: 'm', shape: 'mesh', blob: h }], destroyed: { at: new Date().toISOString(), by: 'x' } }],
+  };
+  const strict = resolveWorld(world, { blobs: new Map() });
+  assert.ok(strict.errors.some((e) => e.includes('not found')), 'default stays strict');
+  const lenient = resolveWorld(world, { blobs: new Map(), destroyedBlobsOptional: true });
+  assert.deepEqual(lenient.errors, []);
+  assert.deepEqual(lenient.destroyed.map((d) => d.name), ['gone']);
+  // a LIVE asset with a missing blob is still reported even in lenient mode
+  const live = structuredClone(world);
+  delete live.assets[0].destroyed;
+  assert.ok(resolveWorld(live, { blobs: new Map(), destroyedBlobsOptional: true }).errors.some((e) => e.includes('not found')));
+});
