@@ -92,7 +92,8 @@ async function openEvents(base) {
 async function waitFor(fn, ms = 3000) {
   const t0 = Date.now();
   while (Date.now() - t0 < ms) {
-    if (fn()) return true;
+    // fn may be async (e.g. polls an endpoint)
+    if (await fn()) return true;
     await sleep(25);
   }
   return false;
@@ -486,7 +487,8 @@ test('GC by size: oldest destroyed first, only as many as needed, and again afte
     // (the graveyard append lands just before the world.json rename)
     assert.ok(await waitFor(() => !names().includes('ruin_b')));
     assert.ok(names().includes('test_crate'));
-    assert.equal(await version(s.base), v + 2, 'destroy write + GC write');
+    // in-memory state (and so the version) updates just after the rename
+    assert.ok(await waitFor(async () => (await version(s.base)) === v + 2), 'destroy write + GC write');
   } finally {
     stop(s);
   }
@@ -499,7 +501,11 @@ test('GC also runs periodically (WORLD_GC_INTERVAL_S)', async () => {
     const gy = path.join(s.dir, 'graveyard.jsonl');
     assert.ok(await waitFor(() => fs.existsSync(gy), 3000), 'archived by the periodic sweep once 0.5 s old');
     assert.equal(JSON.parse(fs.readFileSync(gy, 'utf8').trim()).reason, 'age');
-    assert.deepEqual((await (await fetch(`${s.base}/api/describe`)).json()).destroyed, []);
+    // The graveyard append is flushed BEFORE world.json is replaced (crash
+    // safety), so the file can exist a moment before describe stops listing
+    // the asset. Poll instead of asserting immediately — this raced in CI.
+    const describeDestroyed = async () => (await (await fetch(`${s.base}/api/describe`)).json()).destroyed;
+    assert.ok(await waitFor(async () => (await describeDestroyed()).length === 0), 'gone from describe after the GC write');
   } finally {
     stop(s);
   }

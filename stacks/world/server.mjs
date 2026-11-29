@@ -825,12 +825,28 @@ async function gcBlobs() {
   return n;
 }
 
-// At most one GC in flight; callers that ask meanwhile share it.
+// At most one GC in flight. A request that arrives while one is running
+// can't just share it: that GC may already have planned against the world as
+// it was BEFORE the caller's write (e.g. a destroy that pushes world.json over
+// WORLD_GC_MAX_BYTES), so the caller's change would wait for the next hourly
+// sweep. Instead it flags one more pass, which runs as soon as this one ends.
 let gcPending = null;
+let gcAgain = false;
 function queueGc() {
-  gcPending ||= runGc()
-    .catch((e) => console.error('gc failed:', e))
-    .finally(() => (gcPending = null));
+  if (gcPending) {
+    gcAgain = true;
+    return gcPending;
+  }
+  gcPending = (async () => {
+    do {
+      gcAgain = false;
+      try {
+        await runGc();
+      } catch (e) {
+        console.error('gc failed:', e);
+      }
+    } while (gcAgain);
+  })().finally(() => (gcPending = null));
   return gcPending;
 }
 
