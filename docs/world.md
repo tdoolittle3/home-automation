@@ -273,6 +273,19 @@ spec into meshes for both the world (`main.js`, which adds Rapier colliders)
 and `public/preview.html` (which only renders). You can open that page
 yourself: `http://192.168.0.13:8770/preview.html?name=mushroom_house`.
 
+**Views and contact sheets.** The page has camera presets — `three_quarter`
+(the default above), `front`, `side` (right), `back`, `top` (straight down,
+front at the bottom, framed on the footprint so a tall thin asset isn't a
+dot) — and `window.renderSheet(spec, {size, views})` composites several of
+them into one labelled PNG (one `size` px square tile per view, a row for up
+to 3, a grid beyond; the first tile also prints the size and grid cell).
+The renderer takes `POST /render {spec, size, views}` for that; worldsmith
+uses it directly (below), while the world server's `/api/preview` stays the
+single-view thumbnail. By hand:
+`preview.html?name=mushroom_house&view=top` or
+`&views=front,three_quarter,top`. The page only sees resolved bounds and
+whatever `build.js` builds, so new part types need no change here.
+
 **The renderer** is a second, optional container, `world-preview`
 (`stacks/world/preview/`): Node + Debian's Chromium, no npm dependencies.
 `render.mjs` drives headless Chromium over the DevTools protocol (Node 22's
@@ -296,7 +309,8 @@ Why this shape:
   browsers; Playwright with a distro Chromium is "unsupported version"
   territory. Four CDP calls don't need a library. Image: ~700 MB (node
   bookworm-slim + chromium).
-- **Security:** no published port, so only the world container reaches it.
+- **Security:** no published port, so only the world and worldsmith
+  containers (same compose network) reach it.
   Chromium runs `--no-sandbox` (Docker's default seccomp profile blocks its
   own sandbox), so the container is the sandbox. It only ever loads our own
   `preview.html`, and specs reach the page as JSON data that has already
@@ -313,17 +327,19 @@ unaffected.
 `:8772`, stateless, MCP SDK 2.x like vision-mcp) that the Hermes agent uses
 to build here. With the `world-builder` skill
 (`stacks/hermes/skills/homelab/world-builder/`) a Telegram message like "build a
-stone well by the pond" becomes: describe → spec → validate → preview photo +
-critique → (confirm) → place. It is a thin client of the write API above;
-the world server still does all validation.
+stone well by the pond" becomes: describe → design brief → spec → validate →
+multi-view preview + scored critique (fix and re-preview while the score is
+below 7, at most 2 fix rounds) → (confirm) → place. It is a thin client of
+the write API above; the world server still does all validation.
 
 | Tool | What |
 |---|---|
 | `describe_world` | landmarks + standing assets (name, role, `at`, `size`, `yours`) + removed names |
-| `list_assets` / `get_asset(name)` | names (all / yours / removed); one asset's full spec, to edit |
+| `list_assets` / `get_asset(name)` | names (all / yours / removed); one asset's full spec, to edit, plus its saved design `brief` |
 | `spec_reference` | the spec cheat-sheet with an example (also in the server instructions) |
 | `validate_spec(spec)` | `{ok, errors, summary}`; a spec passed as a JSON string is parsed |
-| `render_preview(spec \| name, intent, critique=true)` | PNG saved for Telegram (`image: "MEDIA:/opt/data/reports/world/<name>-<hash>.png"`, `url`) + the vision model's critique |
+| `render_preview(spec \| name, intent, brief, views, critique=true)` | contact sheet saved for Telegram (`image: "MEDIA:/opt/data/reports/world/<name>-<hash>.png"`, `url`) + the vision model's critique as compact text and a bare `score`, `preview_round`, `took_s`, and a `next` that says whether to iterate |
+| `compare_previews(candidates, intent, brief)` | best-of-N: 2–3 specs rendered, the vision model picks one (`best: "A"/"B"/"C"`, `reasons`, a score per candidate) |
 | `place_asset(spec)` | POST, stamps `created_by: "hermes"`; a taken name says "pick another name or update_asset" |
 | `update_asset(name, spec, force=false)` | full replace (PUT) |
 | `remove_asset(name, force=false)` | **soft** delete: writes `destroyed: {at, by: "hermes"}` through PUT, so it's restorable and GC'd to the graveyard like a shot asset (the API's DELETE is permanent) |
@@ -344,11 +360,64 @@ Design decisions:
   credential/system denylist). The same file is on the tailnet at
   `https://ladybird.tail0e6756.ts.net:9123/world/<file>` via the reports
   nginx. The newest 200 previews are kept.
-- **Critique by vlm-8b, fail-soft.** The PNG goes to snibbly's LiteLLM door
-  (`VLM_URL`, model `vlm-8b`, key `VLM_API_KEY` = the LiteLLM key, the same
-  value as Hermes's `OPENAI_API_KEY`) with "it is meant to be <intent>: does
-  it look like that? list concrete problems". No key, a timeout (90 s) or any
-  error → `critique: null` plus a `critique_note`; the tool still succeeds.
+- **One contact sheet, not one angle.** A single 3/4 view hid the problems
+  that mattered (a roof floating above the walls only shows from the front;
+  a lopsided plan only from above), so previews are front / 3/4 / top in ONE
+  labelled PNG (`WORLDSMITH_PREVIEW_VIEWS`, per call `views=`). worldsmith
+  gets it straight from `world-preview` (`WORLDSMITH_RENDER_URL`) because the
+  world server's `/api/preview` only forwards `{spec, size}`; it validates
+  through the world API first, and if the renderer can't be reached it falls
+  back to the single view (`note` in the result). **Token budget:** vlm-8b's
+  vision encoder uses 16 px patches merged 2×2 = 32 px per visual token, and
+  it runs with `--image-max-tokens 1024` and `-c 8192`
+  (`snibbly/etc/llama-swap/config.yaml`). Computed, not measured: 3 tiles of 384 px = a
+  1160×384 sheet ≈ 435 visual tokens, under the cap (so it's never
+  downscaled) and leaving room for prompt + answer; 4 views (2×2, 772×772)
+  ≈ 580. `compare_previews` sends up to 3 sheets ≈ 1300 tokens, still well
+  inside 8k. One image is also one Telegram photo instead of an album.
+- **Structured critique by vlm-8b, fail-soft.** The sheet goes to snibbly's
+  LiteLLM door (`VLM_URL`, model `vlm-8b`, key `VLM_API_KEY` = the LiteLLM
+  key, the same value as Hermes's `OPENAI_API_KEY`) as an art-director
+  prompt: what the sheet shows (views, grid cell, overall size), the intent,
+  the design brief, a checklist (reads as the thing, floating/sunk parts,
+  proportions, missing features, colour harmony, plain/boring) and "reply
+  with ONLY `{"score": 1-10, "matches_intent": bool, "problems": [..],
+  "fixes": [..]}`" (anchored: 1 unrecognisable, 4 crude, 7 good, 9
+  impressive). Temperature 0.1, JSON mode (`response_format: json_object`;
+  a 400 retries once without it). Parsing is forgiving — fences, prose
+  around the object, `"7/10"`, a string instead of a list — and a reply with
+  no JSON at all comes back as plain text with `score: null`. The agent gets
+  compact text (`score 4/10; looks like the intent: yes` / `problems: … |
+  …` / `fixes: …`) plus the bare `score`, and `next` tells it to iterate
+  while the score is below 7, up to 2 fix rounds (`preview_round` counts;
+  placing resets it). No key, a timeout (90 s) or any error → `critique:
+  null` plus a `critique_note`; the tool still succeeds.
+- **Best-of-N is opt-in.** `compare_previews` renders each candidate's sheet
+  (~1 s each warm) and asks one question with all of them: "which best
+  matches the intent and brief?" → `{best, scores, reasons,
+  problems_of_best}`. N=1 stays the default (`render_preview`); the skill
+  only reaches for N=2–3 when there are genuinely different designs. Timing:
+  the renders were measured locally (warm SwiftShader in Edge: ~0.8–1 s per
+  3-view sheet, ~3 s with a cold browser start); the vision-model time was
+  NOT measured (no LiteLLM key off the box) — expect the ~8–13 s per
+  single-image critique measured for the captioner (+10–14 s cold load),
+  and more for 2–3 images in one request. `took_s` in every result records
+  the real numbers.
+- **The design brief is kept.** `render_preview(brief=...)` saves the
+  model's 3–5 line brief as `<name>.brief.json` next to the previews;
+  later previews of that name reuse it (and its intent) when none is given,
+  and `get_asset` returns it, so "make it taller" keeps the original idea
+  and the critique judges against it. The eval sweep deletes the brief of a
+  swept `eval_*` asset.
+- **Gallery page.** `gallery.json` + `index.html` in the same dir list the
+  newest `WORLDSMITH_GALLERY_KEEP` (60) of the agent's builds — contact
+  sheet, name, intent, brief, last score and top problems, status
+  (preview / placed / updated / removed / swept), time, preview rounds,
+  links to the world and a live 3-view page — at
+  `https://ladybird.tail0e6756.ts.net:9123/world/` (the reports nginx).
+  Static HTML regenerated on every preview, place, update, remove and
+  restore; everything the model wrote is HTML-escaped. Seed assets never
+  get a card. Images a card shows are exempt from the newest-200 prune.
   **No deadlock with the agent's own model:** vlm-8b is the only member of
   llama-swap's `vlm` group, which is non-exclusive (`snibbly/etc/llama-swap/config.yaml`),
   and it loads with `--fit on` into whatever VRAM is free beside a resident
@@ -384,6 +453,10 @@ Design decisions:
 | `WORLDSMITH_ALLOWED_HOSTS` | `192.168.0.13:8772` | Host values the MCP endpoint accepts |
 | `WORLDSMITH_MAX_CREATES_PER_HOUR` | `30` | |
 | `WORLDSMITH_EVAL_TTL_S` | `3600` | |
+| `WORLDSMITH_RENDER_URL` | `http://world-preview:8771` | set in compose; the renderer for contact sheets |
+| `WORLDSMITH_PREVIEW_VIEWS` | `front,three_quarter,top` | default sheet (`side`, `back` also exist) |
+| `WORLDSMITH_PREVIEW_SIZE` | `384` | px per tile (mind the vision token budget above) |
+| `WORLDSMITH_GALLERY_KEEP` | `60` | builds listed on the gallery page |
 
 ## Asset spec
 
@@ -794,15 +867,31 @@ root of a port, not under a sub-path.
 - `python -m pytest stacks/world/worldsmith`: the MCP tools against a fake
   world API and a fake vision model (needs `mcp>=2`, `httpx`, `pytest`):
   JSON-string specs, validate/place/409, the create budget, ownership and
-  `force`, soft remove + restore, the preview file + `MEDIA:` line, critique
-  request shape and fail-soft paths, the eval sweep, the rebinding guard. Runs
-  in CI in the **vision pipeline tests** job (the repo's pytest job).
+  `force`, soft remove + restore, the contact sheet request + `MEDIA:` line,
+  validate-before-render, the single-view fallback, the critique request
+  shape (JSON mode, low temperature, intent + brief + rubric), forgiving
+  critique parsing and the plain-text fallback, the no-JSON-mode retry,
+  fail-soft paths, preview rounds and the stop after 2 fix rounds, brief
+  save/reuse/`get_asset`, the gallery page (escaping, statuses, seed assets
+  left out, pruning exemption), `compare_previews`, the eval sweep, the
+  rebinding guard. Runs in CI in the **vision pipeline tests** job (the
+  repo's pytest job).
 - **worldsmith end to end (manual):** the real server + the Edge renderer +
   `python worldsmith/worldsmith.py` (with `WORLD_URL`, `WORLD_TOKEN`,
   `WORLDSMITH_PREVIEW_DIR`), driven by an `mcp` client through describe →
   validate (bad, then good) → render_preview → place → `/api/world` →
   409 → refused remove of a seed asset → remove → restore. Done for the
   step-3 PR, including the eval sweep with a 2 s TTL and the Host guard.
+  The design-loop PR repeated it with `WORLDSMITH_RENDER_URL` pointed at a
+  local `preview/render.mjs` on headless Edge and `VLM_URL` at a stub that
+  logs what it receives and answers canned JSON (the real vision model needs
+  the LiteLLM key, which stays on the box): 3-view and 4-view sheets of the
+  seed `mushroom_house`, a weak 3-part tower and a 10-part lighthouse, read
+  back by eye (labels, framing, top view orientation); the stub saw one
+  1160×384 image per critique and two in `compare_previews`; brief saved and
+  returned by `get_asset`; unknown view and invalid spec errors; every
+  `json` example in the skill validated and rendered; the gallery page
+  screenshotted at desktop and phone widths in Playwright.
 - **Preview renderer (manual):** with the server running, start
   `CHROMIUM=<chrome or msedge path> WORLD_URL=http://127.0.0.1:8770 PORT=8771
   node preview/render.mjs`, run the server with

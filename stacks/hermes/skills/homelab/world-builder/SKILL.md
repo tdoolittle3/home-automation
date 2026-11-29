@@ -1,13 +1,13 @@
 ---
 name: world-builder
-description: Build, add, place, change, move or remove things in the household's low-poly 3D world (the walkable game world at 192.168.0.13:8770) — "build a well by the pond", "add a red mailbox near the plaza", "make the tower taller", "remove the crate stack" — using the mcp_worldsmith_* tools (describe, validate, preview with picture + critique, place). Not for Home Assistant devices, not for real-world objects or the cameras.
-version: 1.0.0
+description: Build, add, place, change, move or remove things in the household's low-poly 3D world (the walkable game world at 192.168.0.13:8770) — "build a well by the pond", "add a red mailbox near the plaza", "make the tower taller", "remove the crate stack" — using the mcp_worldsmith_* tools (describe, design brief, validate, multi-view preview with a scored critique, place). Not for Home Assistant devices, not for real-world objects or the cameras.
+version: 2.0.0
 author: homelab
 license: MIT
 platforms: [linux]
 metadata:
   hermes:
-    tags: [world, 3d, build, asset, game, low-poly, model, place, worldsmith, homelab]
+    tags: [world, 3d, build, asset, game, low-poly, model, place, worldsmith, design, homelab]
     category: homelab
 ---
 
@@ -15,10 +15,15 @@ metadata:
 
 The house has a small low-poly 3D world people walk around in from their
 phones. Everything in it is an **asset spec**: a JSON list of primitive parts
-(box, sphere, cylinder, cone) attached to each other, placed near a named
-landmark. You build by writing specs and calling the `mcp_worldsmith_*`
-tools. The world server checks every spec and explains mistakes; you never
-write code or coordinates for the world itself.
+attached to each other, placed near a named landmark. You build by writing
+specs and calling the `mcp_worldsmith_*` tools. The world server checks every
+spec and explains mistakes; you never write code or coordinates for the world
+itself.
+
+You can't see pictures, but a vision model can: every preview is a **contact
+sheet** (front, 3/4 and top views in one image) that it scores 1–10 against
+your intent and your design brief. Use that loop — it is what turns a pile of
+coloured cylinders into something people want to walk up to.
 
 Everything you place, change or remove is restorable, and you may only
 change or remove what **you** built (`yours` in `describe_world`) unless the
@@ -26,67 +31,157 @@ user names that exact asset — then pass `force=true`.
 
 ## The flow (follow it in order)
 
-1. **Role + placement.** Call `mcp_worldsmith_describe_world`. Pick a
-   landmark (`plaza`, `pond`, ...) the user mentioned or that suits the object,
-   and an `offset` [x, 0, z] of a few metres that doesn't overlap an existing
-   asset (compare with their `at` and `size`). Pick a short snake_case name
-   that isn't taken.
-2. **Geometry.** Write `parts`: 3–15 primitives, low-poly, real-world sizes
-   in metres. The first part rests on the ground; every other part uses
+1. **Where.** Call `mcp_worldsmith_describe_world`. Pick a landmark (`plaza`,
+   `pond`, ...) the user mentioned or that suits the object, and an `offset`
+   [x, 0, z] of a few metres that doesn't overlap an existing asset (compare
+   with their `at` and `size`). Pick a short snake_case name that isn't taken.
+2. **Design brief (before any parts).** Write 3–5 short lines:
+   - *Concept* — what it is and its character ("a cosy fisherman's hut, a bit weathered").
+   - *Silhouette* — the big shapes that make it readable from 20 m away.
+   - *Palette* — 3–4 colours that belong together (hex), one accent.
+   - *Scale* — overall height/width in metres, next to a 1.8 m person.
+   - *Details* — 3+ secondary details (trim, base, cap, windows, railing,
+     chimney, sign...) and which landmark it faces.
+   Show the brief to the user in your reply (short), and pass it to every
+   `render_preview` as `brief=`. worldsmith saves it with the asset, so later
+   edits keep the same intent.
+3. **Geometry.** Write `parts` from the brief: big shapes first, then the
+   details. The first part rests on the ground; every other part uses
    `attach: {to: <an EARLIER part id>, anchor: top|bottom|front|back|left|right|center}`.
    Use `align: "bottom"` to stand a side part on the same floor (a door).
-   Nudge with a small `attach.offset`, never with absolute positions.
-3. **Physics.** `static` (default) for buildings, trees, furniture, anything
+   Nudge with a small `attach.offset`, never with absolute positions. See the
+   style guide below.
+4. **Physics.** `static` (default) for buildings, trees, furniture, anything
    that shouldn't move. `dynamic` only for loose props (a ball, a crate) —
    they fall and can be pushed. Pick a `material` (wood, stone, metal...).
-4. **Validate.** `mcp_worldsmith_validate_spec(spec)`. If `ok` is false, fix
-   EVERY listed error and validate again. Don't place an invalid spec.
-5. **Preview.** `mcp_worldsmith_render_preview(spec=..., intent="a red
-   mailbox on a post")`. Show the user the picture: copy the returned
-   `image` value (it starts with `MEDIA:`) onto **its own line** in your reply,
-   exactly as given. Relay the `critique` in one or two lines.
-6. **Fix** real problems the critique names (floating or sunk parts, wrong
-   proportions, a missing obvious part): change the spec, validate, preview
-   again. At most 2 fix rounds, then show what you have.
-7. **Confirm, then place.** Ask "Place it?" and call
+5. **Validate.** `mcp_worldsmith_validate_spec(spec)`. If `ok` is false, fix
+   EVERY listed error and validate again. Don't preview or place an invalid spec.
+6. **Preview + critique.** `mcp_worldsmith_render_preview(spec=..., intent="a
+   fisherman's hut", brief="<your brief>")`. Show the user the picture: copy
+   the returned `image` value (it starts with `MEDIA:`) onto **its own line**
+   in your reply, exactly as given. Relay the score and the main problem in
+   one line.
+7. **Iterate until it's good.** Read the critique (below). If `score` is
+   **below 7**, apply the `fixes` (and anything in `problems`), validate,
+   and preview again with the same brief. Stop when the score is 7 or more,
+   or after **2 fix rounds** (3 previews) — then show the best one and say in
+   one line what is still off. The tool's `next` field tells you where you are.
+8. **Confirm, then place.** Ask "Place it?" and call
    `mcp_worldsmith_place_asset(spec)` when the user agrees. Say where it is
    ("next to the plaza, east side").
 
 If the user says "just build it" (or the request comes from a scheduled job
-with nobody to ask): validate → place → `render_preview(name=..., critique=false)`
-and show the picture. No confirmation step.
+with nobody to ask): brief → validate → preview + critique (iterate as above)
+→ place, with no confirmation step. Still show the final picture.
 
-Changes: "make it taller / move it / recolour it" = `mcp_worldsmith_get_asset(name)`,
-edit that spec, validate, then `mcp_worldsmith_update_asset(name, spec)` with
-the WHOLE spec (not just the changed parts).
+**Two different ideas?** When you can see two genuinely different designs
+(a round tower vs a square keep), you may call
+`mcp_worldsmith_compare_previews(candidates=[specA, specB], intent=..., brief=...)`
+(2–3 specs, each validated). The vision model picks the best (`best` = "A"/"B"/"C")
+with reasons and a score per candidate. Continue with the winner. It is
+slower (one render per candidate), so only use it when the choice matters
+or the user asked for options.
+
+Changes: "make it taller / move it / recolour it" = `mcp_worldsmith_get_asset(name)`
+(it returns the spec AND the saved `brief`), edit that spec in the spirit of
+the brief, validate, `render_preview(spec=...)` (the saved brief is reused
+automatically), then `mcp_worldsmith_update_asset(name, spec)` with the WHOLE
+spec (not just the changed parts).
 "Remove it" = `mcp_worldsmith_remove_asset(name)`; "bring it back" =
 `mcp_worldsmith_restore_asset(name)`.
 
+## Reading the critique
+
+`render_preview` returns:
+
+- `score` — 1–10 (1 unrecognisable, 4 recognisable but crude or broken,
+  7 good and matches the brief, 9 impressive). Missing = the vision model
+  was unavailable or answered in free text; then go by `critique` alone.
+- `critique` — compact text, e.g.
+
+  ```
+  score 4/10; looks like the intent: yes
+  problems: roof floats above the walls (front) | plain grey walls, no detail
+  fixes: attach the roof to the walls' top | add a wooden door and two windows on the front
+  ```
+
+  `problems` name the part and the view where the model saw it; `fixes` are
+  concrete changes. Apply the fixes that make sense; ignore ones that fight
+  the brief or the user's words.
+- `critique_note` — why there's no critique (vision model off or down). The
+  preview still worked: show it and carry on without iterating.
+- `views`, `size_m`, `preview_round`, `next` — what the sheet shows, the
+  overall size, which preview this was, and what to do next.
+
+The vision model sees the sheet at ~1160×384 px. It can miss tiny parts; if
+it says something is missing that you know is there, make it bigger or a
+more contrasting colour rather than arguing.
+
+## Style guide (low-poly that looks deliberate)
+
+- **Cohesive palette.** 3–4 colours per asset plus one accent. Muted bases
+  (stone `#8d8d8d`, wood `#6d4c41`, plaster `#f4f1ea`, slate `#37474f`) with
+  one saturated accent (`#c0392b` red, `#2e86c1` blue, `#f1c40f` yellow).
+  Avoid pure `#ff00ff`/`#00ff00`-style colours and avoid every part a
+  different colour.
+- **Proportion.** Real scale (a person 1.8 m, a door 2 × 1 m, a house 4–8 m
+  wide). Roofs overhang walls by 10–20 %. Bases are wider than what stands on
+  them. Thin things (posts, poles) are thin: 0.05–0.15 m.
+- **Secondary detail is what makes it.** Add trims, a base or plinth, caps
+  and finials, door + windows on the front, railings, a chimney, a sign,
+  bands of accent colour. 8–15 parts beats 3.
+- **Vary sizes.** One dominant shape, a few medium ones, several small ones.
+  Repeating the same size everywhere reads as a toy.
+- **Nothing floats.** Every part touches what it attaches to; use `anchor`
+  and `align`, and check the front view for gaps.
+- **Front faces +Z.** Put the door, sign or face of the object on the front;
+  the top view shows the front at the bottom.
+- **Dynamic only for props.** Buildings, trees and furniture are static.
+
+## "Make it impressive" checklist (before the first preview)
+
+- [ ] Reads as the thing from its silhouette alone?
+- [ ] A base/plinth or footing, and a cap/roof/top detail?
+- [ ] At least 3 secondary details from the brief?
+- [ ] 3–4 colours that go together, one accent?
+- [ ] One dominant shape, varied part sizes?
+- [ ] Nothing floating, nothing sunk out of sight?
+- [ ] Sized next to a 1.8 m person, not a toy and not a skyscraper?
+
 ## Worked examples
 
-A stone well (static, 5 parts; the roof sits on the posts: ring top 0.8 +
-offset 1.1 = post top 1.9):
+A stone well (static, 8 parts; brief: "rustic village well — round stone
+ring on a wider footing, two posts and a red shingle roof; stone grey,
+dark wood, red accent; 2.6 m tall; details: footing, rim, water,
+crossbeam"). The beam sits on the posts: footing 0.15 + ring 0.65 = 0.8, + offset 1.15 = beam bottom 1.95, beam top 2.05 = post top (0.15 + 1.9).
 
 ```json
 {"name": "stone_well", "role": "structure", "placement": {"near": "pond", "offset": [-7, 0, 2]},
  "parts": [
-  {"id": "ring", "shape": "cylinder", "radius": 0.9, "height": 0.8, "color": "#8d8d8d"},
-  {"id": "water", "shape": "cylinder", "radius": 0.7, "height": 0.05, "color": "#2e86c1", "attach": {"to": "ring", "anchor": "top"}},
+  {"id": "footing", "shape": "cylinder", "radius": 1.1, "height": 0.15, "color": "#6f6f6f"},
+  {"id": "ring", "shape": "cylinder", "radius": 0.9, "height": 0.65, "color": "#8d8d8d", "attach": {"to": "footing", "anchor": "top"}},
+  {"id": "rim", "shape": "cylinder", "radius": 0.95, "height": 0.08, "color": "#a6a6a6", "attach": {"to": "ring", "anchor": "top"}},
+  {"id": "water", "shape": "cylinder", "radius": 0.7, "height": 0.02, "color": "#2e86c1", "attach": {"to": "rim", "anchor": "top"}},
   {"id": "post_l", "shape": "box", "size": [0.12, 1.9, 0.12], "color": "#6d4c41", "attach": {"to": "ring", "anchor": "left", "align": "bottom"}},
   {"id": "post_r", "shape": "box", "size": [0.12, 1.9, 0.12], "color": "#6d4c41", "attach": {"to": "ring", "anchor": "right", "align": "bottom"}},
-  {"id": "roof", "shape": "cone", "radius": 1.15, "height": 0.6, "color": "#a04000", "attach": {"to": "ring", "anchor": "top", "offset": [0, 1.1, 0]}}],
+  {"id": "beam", "shape": "box", "size": [2.0, 0.1, 0.1], "color": "#5d4037", "attach": {"to": "ring", "anchor": "top", "offset": [0, 1.15, 0]}},
+  {"id": "roof", "shape": "cone", "radius": 1.15, "height": 0.6, "color": "#a04000", "attach": {"to": "beam", "anchor": "top"}}],
  "physics": {"body": "static", "material": "stone"}}
 ```
 
-A street lamp (static, 4 parts, stacked with `top`):
+A street lamp (static, 6 parts, stacked with `top`; brief: "classic park
+lamp — slim dark pole on a stepped base, warm globe under a hat; slate,
+warm yellow; 4 m"):
 
 ```json
 {"name": "street_lamp_2", "role": "decoration", "placement": {"near": "plaza", "offset": [-3, 0, 2]},
  "parts": [
-  {"id": "base", "shape": "box", "size": [0.4, 0.3, 0.4], "color": "#37474f"},
-  {"id": "pole", "shape": "cylinder", "radius": 0.07, "height": 3.0, "color": "#455a64", "attach": {"to": "base", "anchor": "top"}},
-  {"id": "lamp", "shape": "sphere", "radius": 0.25, "color": "#ffe082", "attach": {"to": "pole", "anchor": "top"}},
-  {"id": "hat", "shape": "cone", "radius": 0.3, "height": 0.2, "color": "#37474f", "attach": {"to": "lamp", "anchor": "top"}}],
+  {"id": "base", "shape": "box", "size": [0.5, 0.2, 0.5], "color": "#37474f"},
+  {"id": "step", "shape": "box", "size": [0.3, 0.2, 0.3], "color": "#455a64", "attach": {"to": "base", "anchor": "top"}},
+  {"id": "pole", "shape": "cylinder", "radius": 0.06, "height": 2.8, "color": "#37474f", "attach": {"to": "step", "anchor": "top"}},
+  {"id": "collar", "shape": "cylinder", "radius": 0.12, "height": 0.08, "color": "#455a64", "attach": {"to": "pole", "anchor": "top"}},
+  {"id": "lamp", "shape": "sphere", "radius": 0.25, "color": "#ffe082", "attach": {"to": "collar", "anchor": "top"}},
+  {"id": "hat", "shape": "cone", "radius": 0.32, "height": 0.2, "color": "#37474f", "attach": {"to": "lamp", "anchor": "top"}}],
  "physics": {"body": "static", "material": "metal"}}
 ```
 
@@ -102,20 +197,29 @@ together when pushed or shot):
  "physics": {"body": "dynamic", "material": "wood"}}
 ```
 
+## Advanced shapes (spec v2)
+
+<!-- PLACEHOLDER: filled in by the spec v2 work (new part types). Until then
+use only box, sphere, cylinder and cone as described above. -->
+
+_Not available yet._ Use box, sphere, cylinder and cone.
+
 ## Common mistakes (the validator or the critique will catch them — avoid them up front)
 
+- **Skipping the brief.** Specs written straight from the request come out
+  as 3 primitives. Brief first, then parts.
 - **Absolute coordinates.** Don't give parts `at` positions or put world
   coordinates in `offset`. Attach to a part; place near a landmark.
 - **Forward references.** `attach.to` must name a part listed EARLIER. Order
   parts from the ground up: base first, roof last.
-- **Giant or tiny sizes.** Metres, real scale: a person 1.8, a door 2 × 1, a
-  chair seat 0.45 high, a house 4–8 wide. Every dimension 0.02–60.
+- **Giant or tiny sizes.** Metres, real scale. Every dimension 0.02–60.
 - **Rotated parts attach as if unrotated.** A cylinder with `rotation [90,0,0]`
   still attaches by its upright height, so it floats or sinks. Prefer a box,
-  or correct with `attach.offset`, and check the preview.
+  or correct with `attach.offset`, and check the front view.
 - **Everything dynamic.** A dynamic house collapses into a pile. Static unless
   it's a loose prop.
 - **A placement that overlaps** an existing asset — check `at`/`size` in
   `describe_world` and move the offset a few metres.
 - **Name taken** (place fails "already exists"): pick a new name, or
   `update_asset` if it's yours.
+- **Iterating forever.** At most 2 fix rounds, then show what you have.
