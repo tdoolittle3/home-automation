@@ -210,6 +210,10 @@ check it out in the `~/src/hermes-agent` clone, rebuild the image, `up -d`, then
      session anchors on the tools it has already used and may never reach for
      the new ones: "build a small stone well by the pond". Expect a photo and
      a critique, then "Place it?".
+  5. nightly eval: the cron runs `data/scripts/hermes_eval.py`, which converge
+     does not install — `cp scripts/hermes_eval.py scripts/hermes_eval_questions.json data/scripts/`
+     (then `docker exec -u 1000 -e EVAL_ONLY=world_landmarks,world_build hermes python3 /opt/data/scripts/hermes_eval.py`
+     once with `REPORT_DIR=/tmp/evaltest` to see both pass).
 - **Service restart**: a narrow tool/skill with a fixed allowlist of unit names,
   not raw shell. Services on ladybird restart locally; snibbly services
   (llama-swap, vision) restart over SSH — the tool must know which host owns each.
