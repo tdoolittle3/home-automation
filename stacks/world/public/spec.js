@@ -152,6 +152,21 @@ export function validateSpec(spec, landmarks = {}) {
     if (typeof part.id === 'string') seen.add(part.id);
   });
 
+  // Set by the server when an asset is shot to pieces (docs/world.md
+  // "Shooting"). A destroyed asset is kept in world.json but not built;
+  // deleting the field (or POST /api/assets/:name/restore) brings it back.
+  const d = spec.destroyed;
+  if (d !== undefined) {
+    if (!d || typeof d !== 'object' || Array.isArray(d))
+      errs.push(`${where0}: destroyed must be an object {at, by} (the server sets it when an asset is shot to pieces; remove it to restore)`);
+    else {
+      if (typeof d.at !== 'string' || !Number.isFinite(Date.parse(d.at)))
+        errs.push(`${where0}: destroyed.at must be an ISO timestamp like "2026-11-28T17:00:00.000Z"`);
+      if (d.by !== undefined && !(typeof d.by === 'string' && d.by.length <= 40))
+        errs.push(`${where0}: destroyed.by must be a short string (max 40 chars)`);
+    }
+  }
+
   const ph = spec.physics;
   if (ph !== undefined) {
     if (!ph || typeof ph !== 'object') errs.push(`${where0}: physics must be an object`);
@@ -259,12 +274,17 @@ export function resolveSpec(spec, landmarks = {}) {
   };
 }
 
-// Validate a whole world document. Returns { assets: [resolved...], errors }.
+// Validate a whole world document. Returns
+//   { assets: [resolved...], errors, destroyed: [{name, role, at, by}] }
 // One bad asset never takes the world down: it is skipped and reported.
+// Destroyed assets are validated like any other (their names still count
+// for duplicates) but are listed in `destroyed` instead of being resolved,
+// so nothing builds them.
 export function resolveWorld(world) {
   const errors = [];
   const landmarks = (world && world.landmarks) || {};
   const assets = [];
+  const destroyed = [];
   const names = new Set();
   for (const spec of (world && world.assets) || []) {
     const errs = validateSpec(spec, landmarks);
@@ -274,9 +294,22 @@ export function resolveWorld(world) {
       continue;
     }
     names.add(spec.name);
+    if (spec.destroyed) {
+      destroyed.push({ name: spec.name, role: spec.role || null, at: spec.destroyed.at, by: spec.destroyed.by || null });
+      continue;
+    }
     assets.push({ name: spec.name, role: spec.role || null, ...resolveSpec(spec, landmarks) });
   }
-  return { assets, errors };
+  return { assets, errors, destroyed };
+}
+
+// Hit points of a spec when shot at (docs/world.md "Shooting"): 5 plus its
+// solid volume in m³, so a 1 m crate takes 6 hits and a house ~40, capped
+// at 100 so nothing takes more than ~15 s of steady fire.
+export const HP = { base: 5, max: 100 };
+export function maxHp(spec) {
+  const v = (spec.parts || []).reduce((s, p) => s + volume(p), 0);
+  return Math.min(HP.max, Math.max(HP.base, Math.round(HP.base + v)));
 }
 
 // Axis-aligned bounds of a RESOLVED asset (resolveSpec / resolveWorld output).

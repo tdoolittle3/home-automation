@@ -36,6 +36,14 @@ services:
       TZ: America/Denver
       WORLD_TOKEN: ${WORLD_TOKEN:-}
       PREVIEW_URL: http://world-preview:8771
+      # Shooting (docs/world.md "Shooting"); defaults match server.mjs.
+      WORLD_SHOOTING: ${WORLD_SHOOTING:-on}
+      WORLD_HP_REGEN_S: ${WORLD_HP_REGEN_S:-180}
+      WORLD_HIT_RATE: ${WORLD_HIT_RATE:-10}
+      WORLD_HIT_RATE_GLOBAL: ${WORLD_HIT_RATE_GLOBAL:-60}
+      WORLD_GC_DAYS: ${WORLD_GC_DAYS:-7}
+      WORLD_GC_MAX_BYTES: ${WORLD_GC_MAX_BYTES:-1000000}
+      WORLD_GC_INTERVAL_S: ${WORLD_GC_INTERVAL_S:-3600}
     deploy:
       resources:
         limits:

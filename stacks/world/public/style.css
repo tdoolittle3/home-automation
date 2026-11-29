@@ -23,7 +23,17 @@ html, body {
 #crosshair {
   position: fixed; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px 0 0 -3px;
   border-radius: 50%; background: #fffc; box-shadow: 0 0 2px #000a; pointer-events: none;
+  transition: transform 60ms;
 }
+/* hit marker: your projectile hit an asset */
+#crosshair.hit { background: #ff5a3c; transform: scale(2.2); }
+
+#hitbar {
+  position: fixed; left: 50%; top: calc(50% + 18px); width: 140px; margin-left: -70px;
+  pointer-events: none; text-align: center; font-size: 11px; text-shadow: 0 1px 2px #000a;
+}
+#hitbar-track { height: 5px; margin-top: 2px; border-radius: 3px; background: #0006; overflow: hidden; }
+#hitbar-fill { height: 100%; width: 100%; background: #ff5a3c; transition: width 120ms; }
 
 #start {
   position: fixed; inset: 0; display: grid; place-items: center;
@@ -57,4 +67,11 @@ html, body {
   touch-action: none;
 }
 #buttons button.on { background: #2f80edaa; }
-#buttons button.held { background: #ffffff55; }
+#buttons button.held, #btn-shoot.held { background: #ffffff55; }
+/* Big and next to the button column, where the right thumb already is. */
+#btn-shoot {
+  position: absolute; right: calc(max(20px, env(safe-area-inset-right)) + 88px); bottom: max(28px, env(safe-area-inset-bottom));
+  width: 84px; height: 84px; border-radius: 50%; border: 2px solid #ffffff88;
+  background: #c0392b88; color: #fff; font: 700 14px system-ui, sans-serif; letter-spacing: 0.05em;
+  pointer-events: auto; touch-action: none;
+}
