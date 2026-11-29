@@ -18,6 +18,9 @@
 # ---- Runtime state pulled from the server by mistake ----
 # radiolog's JSONL logs live on the server only
 stacks/radiolog/data/
+# world's live world.json (seeded from world.seed.json, then edited on the box)
+stacks/world/data/
+stacks/world/node_modules/
 **/*.db
 **/*.db-*
 **/model_cache/

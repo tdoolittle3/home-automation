@@ -1,0 +1,16 @@
+{
+  "name": "world",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Low-poly 3D world served from ladybird (docs/world.md)",
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "engines": { "node": ">=22" },
+  "dependencies": {
+    "@dimforge/rapier3d-compat": "0.21.0",
+    "three": "0.187.0"
+  }
+}
