@@ -92,6 +92,19 @@
     mode: "0755"
   ignore_errors: "{{ ansible_check_mode }}"
 
+# worldsmith (world stack) writes asset previews into the Hermes reports dir,
+# where the gateway can attach them in Telegram and nginx serves them. Created
+# here so Docker doesn't make the bind-mount source root-owned (the container
+# runs as uid 1000). Not recursive: the agent's own reports live beside it.
+- name: world previews dir in the hermes reports dir
+  ansible.builtin.file:
+    path: "{{ stacks_root }}/hermes/reports/world"
+    state: directory
+    owner: "{{ admin_user }}"
+    group: "{{ admin_user }}"
+    mode: "0755"
+  ignore_errors: "{{ ansible_check_mode }}"
+
 # n8n runs as UID 1000 inside the container. Ownership on the dir only —
 # never recursive, the SQLite db inside holds every credential.
 - name: n8n data dir owned by the container user

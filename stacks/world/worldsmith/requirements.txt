@@ -1,0 +1,7 @@
+# worldsmith runtime deps. Pinned: the MCP SDK renamed things between majors
+# (FastMCP -> MCPServer in 2.x) and a silent bump would break the server.
+# httpx is listed on its own because mcp 2.3 moved to its httpx2 fork.
+# Bump by hand: change, rebuild, run the tests (pytest stacks/world/worldsmith).
+# Renovate only runs its docker-compose/actions/regex managers here, not pip.
+mcp==2.3.0
+httpx==0.29.0

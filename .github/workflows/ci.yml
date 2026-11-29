@@ -87,4 +87,6 @@ jobs:
 
       - name: Run pytest
         # stacks/net: tv-fleet.py against a fake adb (stdlib + pytest only)
-        run: python -m pytest snibbly/vision/ stacks/hermes/scripts/ stacks/net/ -v
+        # stacks/world/worldsmith: the agent's world-building MCP tools against
+        # a fake world API + vision model
+        run: python -m pytest snibbly/vision/ stacks/hermes/scripts/ stacks/net/ stacks/world/worldsmith/ -v

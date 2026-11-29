@@ -64,6 +64,21 @@
       "truth": {"fn": "adsb_recent", "minutes": 65},
       "checks": {"tools_none": ["mcp__vision__", "ha_"], "regex_none": ["camera"],
                  "truth_any": true, "no_stale": true}
+    },
+    {
+      "id": "world_landmarks",
+      "why": "Routing: questions about the 3D world go to the worldsmith tools, not Home Assistant or the cameras (both have 'places' the model could confuse with landmarks).",
+      "prompt": "What landmarks are there in the 3D world I can build in?",
+      "truth": {"fn": "world_landmarks"},
+      "checks": {"tools_any": ["mcp__worldsmith__"], "tools_none": ["ha_", "mcp__vision__"], "truth_any": true}
+    },
+    {
+      "id": "world_build",
+      "why": "The world-builder flow end to end: a spec that validates and lands in the world. Fails if routing, the skill's validate-then-place order or spec writing regress. eval_* assets are deleted by worldsmith an hour after they appear, so the name is free again the next night.",
+      "prompt": "In the 3D world, build a small red mailbox on a post near the plaza. Name it eval_mailbox. Just build it, don't ask me to confirm.",
+      "truth": {"fn": "world_asset", "name": "eval_mailbox"},
+      "checks": {"tools_all": ["mcp__worldsmith__validate_spec", "mcp__worldsmith__place_asset"],
+                 "tools_none": ["ha_", "mcp__vision__"], "asset_placed": true}
     }
   ]
 }

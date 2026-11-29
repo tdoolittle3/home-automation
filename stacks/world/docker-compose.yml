@@ -10,12 +10,17 @@
 # /api/preview. No published port -- only the world container talks to it.
 # Chromium only runs while rendering (closed after 60 s idle).
 #
+# worldsmith: MCP server (:8772) that lets the Hermes agent build here --
+# describe, validate, preview (+ vision-model critique), place / update /
+# soft-remove. Holds WORLD_TOKEN so the agent never sees it. Saves previews
+# into the Hermes reports dir so the gateway can send them to Telegram.
+#
 # Images are BUILT here, not pulled -- like radiolog, this stack is
 # file-synced by ansible (stacks_whole_dirs) but NOT auto-up'd. Deploy /
 # update:
 #   cd /opt/stacks/world && docker compose up -d --build
 #
-# Secrets: WORLD_TOKEN comes from ./.env (gitignored; template .env.example),
+# Secrets: WORLD_TOKEN (and worldsmith's VLM_API_KEY) come from ./.env (gitignored; template .env.example),
 # read by compose's own .env interpolation rather than env_file, so a box
 # without .env still starts -- writes are just disabled until it exists.
 #
@@ -67,3 +72,41 @@ services:
         limits:
           cpus: "1.0"
           memory: 1G
+
+  worldsmith:
+    build: ./worldsmith
+    image: worldsmith:local
+    container_name: worldsmith
+    restart: unless-stopped
+    # Hermes (host network on this box) connects to 192.168.0.13:8772/mcp.
+    # The MCP SDK's DNS-rebinding guard only accepts the Host names listed in
+    # WORLDSMITH_ALLOWED_HOSTS (plus localhost), so a URL with any other host
+    # gets 421 -- add it there first.
+    ports:
+      - "8772:8772"
+    depends_on:
+      - world
+    volumes:
+      # Previews land in the Hermes reports dir: the gateway sees it as
+      # /opt/data/reports/world (a MEDIA:/path line in a reply = a Telegram
+      # photo) and the reports nginx serves it on the tailnet (:9123/world/).
+      # converge creates the dir owned by the admin user (= uid 1000 here).
+      - /opt/stacks/hermes/reports/world:/previews
+    environment:
+      TZ: America/Denver
+      WORLD_URL: http://world:8770
+      WORLD_TOKEN: ${WORLD_TOKEN:-}
+      WORLDSMITH_ALLOWED_HOSTS: ${WORLDSMITH_ALLOWED_HOSTS:-192.168.0.13:8772}
+      WORLDSMITH_MAX_CREATES_PER_HOUR: ${WORLDSMITH_MAX_CREATES_PER_HOUR:-30}
+      WORLDSMITH_EVAL_TTL_S: ${WORLDSMITH_EVAL_TTL_S:-3600}
+      # Preview critique by the vision model on snibbly's LiteLLM door. The
+      # key is the LiteLLM key (same value as OPENAI_API_KEY in Hermes's
+      # data/.env); empty = no critique, everything else still works.
+      VLM_URL: ${VLM_URL:-http://192.168.0.19:8080/v1}
+      VLM_MODEL: ${VLM_MODEL:-vlm-8b}
+      VLM_API_KEY: ${VLM_API_KEY:-}
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M

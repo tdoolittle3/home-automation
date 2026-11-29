@@ -126,9 +126,9 @@ def test_question_file_is_valid():
     ids = [q["id"] for q in qs]
     assert len(ids) == len(set(ids))
     known = {"tools_any", "tools_none", "time", "day", "regex_all", "regex_none",
-             "truth_word", "truth_any", "no_stale", "judge"}
+             "truth_word", "truth_any", "no_stale", "judge", "tools_all", "asset_placed"}
     fns = {"none", "fixed", "tag_latest", "tag_in_window", "timeline", "ha_state",
-           "adsb_recent"}
+           "adsb_recent", "world_landmarks", "world_asset"}
     for q in qs:
         assert q["prompt"] and q.get("why")
         assert set(q.get("checks", {})) <= known, q["id"]
@@ -207,3 +207,46 @@ def test_hermes_cmd_model_override(monkeypatch):
     assert cmd[cmd.index("--base-url") + 1] == "http://x:8080/v1"
     assert cmd[cmd.index("-m") + 1] == "vl-30b"
     assert cmd[cmd.index("--reasoning") + 1] == "low"
+
+
+def test_tools_all_needs_every_listed_tool():
+    tools = ["mcp__worldsmith__describe_world", "mcp__worldsmith__validate_spec"]
+    ok, note = he.tools_check(tools, all_=["mcp__worldsmith__validate_spec", "mcp__worldsmith__place_asset"])
+    assert not ok and "never used mcp__worldsmith__place_asset" in note
+    assert he.tools_check(tools + ["mcp__worldsmith__place_asset"],
+                          all_=["mcp__worldsmith__validate_spec", "mcp__worldsmith__place_asset"])[0]
+
+
+class _Resp:
+    def __init__(self, body):
+        self.body = json.dumps(body).encode()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def read(self, *a):
+        return self.body
+
+
+def test_world_asset_truth_and_asset_placed_check():
+    import urllib.error
+    spec = {"name": "eval_mailbox", "created_by": "hermes", "parts": [{}, {}]}
+    t = he.world_asset("eval_mailbox", opener=lambda url, timeout: _Resp({"ok": True, "spec": spec, "errors": []}))
+    assert t["placed"] and t["facts"]["parts"] == 2
+    gone = {**spec, "destroyed": {"at": "2026-11-29T00:00:00Z"}}
+    assert not he.world_asset("x", opener=lambda u, timeout: _Resp({"ok": True, "spec": gone}))["placed"]
+    hand = {**spec, "created_by": None}
+    assert not he.world_asset("x", opener=lambda u, timeout: _Resp({"ok": True, "spec": hand}))["placed"]
+
+    def missing(url, timeout):
+        raise urllib.error.HTTPError(url, 404, "nf", {}, None)
+    assert he.world_asset("x", opener=missing) == {"facts": "no asset 'x' in the world", "placed": False}
+
+    q = {"prompt": "build", "checks": {"tools_all": ["mcp__worldsmith__place_asset"], "asset_placed": True}}
+    run = {"answer": "Placed eval_mailbox by the plaza.", "tools": ["mcp__worldsmith__place_asset"]}
+    checks = he.grade(q, run, t, datetime.date(2026, 11, 29))
+    assert he.verdict(checks) and [c[0] for c in checks] == ["tools", "asset placed"]
+    assert not he.verdict(he.grade(q, run, {"placed": False, "facts": "no asset"}, datetime.date(2026, 11, 29)))

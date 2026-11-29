@@ -9,11 +9,12 @@ from that spec.
 
 The end goal is for the Hermes agent to create the assets. A conversation
 ("a mushroom house by the pond") becomes a spec, the server validates it, and
-the result shows up live for everyone in the world. **Steps 1 and 2 are
-done: the world, the spec, live reload, a validated write API and preview
-thumbnails, plus [shooting](#shooting) (blow up assets you don't like;
-they're kept on the server and restorable). There is no AI in it yet**
-(step 3). See [Roadmap](#roadmap).
+the result shows up live for everyone in the world. **Steps 1–3 are
+built: the world, the spec, live reload, a validated write API and preview
+thumbnails, [shooting](#shooting) (blow up assets you don't like; they're
+kept on the server and restorable), and [worldsmith](#hermes-worldsmith),
+the MCP server + skill through which the Hermes agent builds from a Telegram
+chat.** See [Roadmap](#roadmap).
 
 ```
 phone / browser ──http──▶ world container (:8770)
@@ -23,9 +24,12 @@ phone / browser ──http──▶ world container (:8770)
   shots ──/hit (open)──▶     in-memory HP; 0 HP → "destroyed" in world.json
                              (GC → data/graveyard.jsonl); SSE hit/destroy
                              /api/assets writes (bearer token), /api/describe
-program (later: Hermes) ──▶  /api/preview ──▶ world-preview container
-                                              headless Chromium + SwiftShader
-                                              renders preview.html → PNG
+                             /api/preview ──▶ world-preview container
+                                ▲             headless Chromium + SwiftShader
+                                │             renders preview.html → PNG
+Hermes ──MCP :8772──▶ worldsmith container (holds WORLD_TOKEN)
+                        └─ PNG → hermes/reports/world/ (Telegram photo)
+                        └─ PNG → vlm-8b on snibbly (critique, optional)
 ```
 
 ## Why a spec and not Blender
@@ -86,7 +90,7 @@ world still loads.
 Two ways, and they mix freely:
 
 - **Through the API** ([Write API](#write-api)): validated, atomic, needs the
-  token. This is what programs (and later Hermes) use.
+  token. This is what programs use, including worldsmith (Hermes).
 - **By hand:** the world is `/opt/stacks/world/data/world.json`. Edit it on
   the box and every open client rebuilds within about a second (the server
   watches the file). A broken JSON save keeps the last good world running
@@ -291,6 +295,84 @@ To run without previews, stop the service (`docker compose stop
 world-preview`). The API answers 503 for previews and everything else is
 unaffected.
 
+## Hermes: worldsmith
+
+`stacks/world/worldsmith/` is a small Python MCP server (streamable HTTP,
+`:8772`, stateless, MCP SDK 2.x like vision-mcp) that the Hermes agent uses
+to build here. With the `world-builder` skill
+(`stacks/hermes/skills/homelab/world-builder/`) a Telegram message like "build a
+stone well by the pond" becomes: describe → spec → validate → preview photo +
+critique → (confirm) → place. It is a thin client of the write API above;
+the world server still does all validation.
+
+| Tool | What |
+|---|---|
+| `describe_world` | landmarks + standing assets (name, role, `at`, `size`, `yours`) + removed names |
+| `list_assets` / `get_asset(name)` | names (all / yours / removed); one asset's full spec, to edit |
+| `spec_reference` | the spec cheat-sheet with an example (also in the server instructions) |
+| `validate_spec(spec)` | `{ok, errors, summary}`; a spec passed as a JSON string is parsed |
+| `render_preview(spec \| name, intent, critique=true)` | PNG saved for Telegram (`image: "MEDIA:/opt/data/reports/world/<name>-<hash>.png"`, `url`) + the vision model's critique |
+| `place_asset(spec)` | POST, stamps `created_by: "hermes"`; a taken name says "pick another name or update_asset" |
+| `update_asset(name, spec, force=false)` | full replace (PUT) |
+| `remove_asset(name, force=false)` | **soft** delete: writes `destroyed: {at, by: "hermes"}` through PUT, so it's restorable and GC'd to the graveyard like a shot asset (the API's DELETE is permanent) |
+| `restore_asset(name)` | `/restore` |
+
+Design decisions:
+
+- **The token stays in worldsmith.** The agent never sees `WORLD_TOKEN`; the
+  compose service reads it from the same `.env` as `world`.
+- **Previews reach Telegram as files, not image bytes.** coder-30b is
+  text-only, and an MCP image result would make Hermes try to attach it to
+  the model. Instead worldsmith writes the PNG into
+  `/opt/stacks/hermes/reports/world/` (bind mount), which the Hermes gateway
+  sees as `/opt/data/reports/world/`. Hermes's gateway turns a
+  `MEDIA:/absolute/path` line in a reply into a native photo on Telegram
+  (`gateway/platforms/base.py` `extract_media` / `validate_media_delivery_path`
+  at the pinned hermes-agent ref; non-strict mode accepts any file outside the
+  credential/system denylist). The same file is on the tailnet at
+  `https://ladybird.tail0e6756.ts.net:9123/world/<file>` via the reports
+  nginx. The newest 200 previews are kept.
+- **Critique by vlm-8b, fail-soft.** The PNG goes to snibbly's LiteLLM door
+  (`VLM_URL`, model `vlm-8b`, key `VLM_API_KEY` = the LiteLLM key, the same
+  value as Hermes's `OPENAI_API_KEY`) with "it is meant to be <intent>: does
+  it look like that? list concrete problems". No key, a timeout (90 s) or any
+  error → `critique: null` plus a `critique_note`; the tool still succeeds.
+  **No deadlock with the agent's own model:** vlm-8b is the only member of
+  llama-swap's `vlm` group, which is non-exclusive (`snibbly/etc/llama-swap/config.yaml`),
+  and it loads with `--fit on` into whatever VRAM is free beside a resident
+  coder-30b (~2.2 GB; measured 2026-11-12 for the captioner). So the call
+  never evicts coder-30b, which sits idle while Hermes waits on the tool.
+  Expect ~10–14 s to load it plus ~8–13 s per critique when cold. The next
+  coder-30b request unloads vlm-8b again (any request to an exclusive-group
+  model does); that costs the captioner a reload, nothing else.
+- **Guardrails.** At most `WORLDSMITH_MAX_CREATES_PER_HOUR` (30) new assets
+  per hour; `update_asset` / `remove_asset` refuse assets without
+  `created_by: "hermes"` unless `force=true` (the skill says: only when the
+  user named that exact asset). A forced edit keeps the original
+  provenance, so the next edit needs `force` again. The part limit and sizes
+  are the spec's own. Everything worldsmith can do is undoable: removes are
+  soft, updates can be reverted with another update, and `world.json` is
+  plain JSON on the box.
+- **Nightly eval clean-up.** The eval builds `eval_mailbox` every night
+  (docs/hermes.md "Nightly eval"). worldsmith hard-deletes `eval_*` assets
+  **it** built `WORLDSMITH_EVAL_TTL_S` (1 h) after it first saw them (checked
+  every 10 min), so the eval never needs the token and the name is free the
+  next night. A worldsmith restart restarts that hour.
+- **DNS-rebinding guard** as on portfolio-advisor: the SDK only checks `Host`
+  for a localhost bind, so worldsmith (bound to 0.0.0.0 in the container)
+  turns it on itself with `WORLDSMITH_ALLOWED_HOSTS` (default
+  `192.168.0.13:8772`) plus localhost. Any other host → 421 (verified).
+- **Trust:** see docs/hermes.md "Scoped tools" for why this fits the
+  Operator profile.
+
+| Env (`.env`) | Default | |
+|---|---|---|
+| `VLM_API_KEY` | – | LiteLLM key for the critique; empty = no critique |
+| `VLM_MODEL` / `VLM_URL` | `vlm-8b` / `http://192.168.0.19:8080/v1` | |
+| `WORLDSMITH_ALLOWED_HOSTS` | `192.168.0.13:8772` | Host values the MCP endpoint accepts |
+| `WORLDSMITH_MAX_CREATES_PER_HOUR` | `30` | |
+| `WORLDSMITH_EVAL_TTL_S` | `3600` | |
+
 ## Asset spec
 
 ```json
@@ -332,7 +414,8 @@ centre of its footprint at ground level.
 | `physics.body` | `static` (default) or `dynamic` (falls, can be pushed) |
 | `physics.material` | `wood` `stone` `metal` `rubber` `ice` `default`: density, friction, bounciness |
 | `physics.mass` / `friction` / `bounciness` | overrides. `mass` (kg) sets density from total volume |
-| `destroyed` | `{at: ISO time, by?}`, set by the server when the asset is shot to pieces. The asset stays in the file but isn't built. Remove it (or `/restore`) to bring the asset back |
+| `destroyed` | `{at: ISO time, by?}`, set by the server when the asset is shot to pieces (or by worldsmith's `remove_asset`). The asset stays in the file but isn't built. Remove it (or `/restore`) to bring the asset back |
+| `created_by` | optional short id (`[a-z0-9_-]`, max 40) of whoever made it. worldsmith stamps `"hermes"`; `/api/describe` shows it. Absent = seed or hand-made |
 
 **Colliders:** the part's own primitive (cuboid, ball, cylinder, cone). When a
 non-uniform `scale` turns it into an ellipsoid or an oval, the collider is a
@@ -358,7 +441,17 @@ curl -s http://127.0.0.1:8770/healthz
 curl -s -o /tmp/p.png -w '%{http_code}\n' http://127.0.0.1:8770/api/preview/mushroom_house   # 200
 docker exec world-preview node -e "fetch('http://127.0.0.1:8771/healthz').then(r=>r.json()).then(console.log)"
 # gl should name SwiftShader
+docker logs worldsmith 2>&1 | head -3
+# world http://world:8770, writes on, critique vlm-8b @ http://192.168.0.19:8080/v1, previews -> /previews
 ```
+
+worldsmith (step 3) needs, once: `VLM_API_KEY=` in `.env` (copy the value of
+`OPENAI_API_KEY` from `/opt/stacks/hermes/data/.env`; optional — without it
+previews come without a critique), and the converge to have created
+`/opt/stacks/hermes/reports/world` (owned by the admin user; if Docker got
+there first it is root-owned and previews fail to save → `sudo chown
+thomas:thomas` it). Then the Hermes side: docs/hermes.md "Scoped tools →
+World builder".
 
 Like radiolog, the images are built in place, so the stack is **not** in
 `stacks_auto_up`. Re-run `up -d --build` after a change merges. Without a
@@ -378,7 +471,10 @@ config` (and CI) when the file is absent.
 - **Resources:** `world` 0.5 CPU, 256 MB. The server is idle except for file
   serving and the odd write; all world rendering and physics run on the
   client device. `world-preview` 1 CPU, 1 GB, used only while rendering
-  thumbnails (see above).
+  thumbnails (see above). `worldsmith` 0.5 CPU, 256 MB (one Python process).
+- **worldsmith dependencies:** `mcp` and `httpx` are pinned in
+  `worldsmith/requirements.txt` (mcp 2.3 uses its own httpx2 fork, so httpx is
+  listed separately). Bump by hand, run its tests, `up -d --build`.
 - **Chromium updates:** `world-preview` takes whatever Chromium bookworm has
   at build time. `docker compose build --pull world-preview` picks up
   security updates.
@@ -413,6 +509,18 @@ root of a port, not under a sub-path.
   graveyard, `WORLD_SHOOTING=off`. Timings come from the env vars above, so
   regen and GC run in milliseconds. No browser or npm install needed. Runs
   in CI as **world tests**.
+- `python -m pytest stacks/world/worldsmith`: the MCP tools against a fake
+  world API and a fake vision model (needs `mcp>=2`, `httpx`, `pytest`):
+  JSON-string specs, validate/place/409, the create budget, ownership and
+  `force`, soft remove + restore, the preview file + `MEDIA:` line, critique
+  request shape and fail-soft paths, the eval sweep, the rebinding guard. Runs
+  in CI in the **vision pipeline tests** job (the repo's pytest job).
+- **worldsmith end to end (manual):** the real server + the Edge renderer +
+  `python worldsmith/worldsmith.py` (with `WORLD_URL`, `WORLD_TOKEN`,
+  `WORLDSMITH_PREVIEW_DIR`), driven by an `mcp` client through describe →
+  validate (bad, then good) → render_preview → place → `/api/world` →
+  409 → refused remove of a seed asset → remove → restore. Done for the
+  step-3 PR, including the eval sweep with a 2 s TTL and the Host guard.
 - **Preview renderer (manual):** with the server running, start
   `CHROMIUM=<chrome or msedge path> WORLD_URL=http://127.0.0.1:8770 PORT=8771
   node preview/render.mjs`, run the server with
@@ -442,11 +550,11 @@ root of a port, not under a sub-path.
    the same client code, so no Blender is needed.
    - **Shooting** (done): projectiles, server-side HP, destroy = soft delete
      with explosion, restore, graveyard GC, incremental client reloads.
-3. **Hermes (next):** a `worldsmith` MCP server (`describe_world`, `validate_spec`,
-   `render_preview`, `place_asset`, `update_asset`, `remove_asset`) plus a
-   skill that walks through role and placement → geometry → physics →
-   preview → place. vlm-8b critiques the thumbnail before you see it. A few
-   "build X" cases join the nightly eval.
+3. **Hermes** (built): the [worldsmith](#hermes-worldsmith) MCP server
+   (describe, validate, preview + vlm-8b critique, place, update, soft
+   remove, restore) and the `world-builder` skill (role and placement →
+   geometry → physics → preview → place). Two world cases joined the nightly
+   eval.
 4. **Later:** a Blender bake renderer, simple behaviours (`spin`, `bob`,
    `door`), low-poly recreations of the cars Frigate sees (VLM caption →
    parametric car), neural mesh parts on snibbly as overnight batch jobs (they
