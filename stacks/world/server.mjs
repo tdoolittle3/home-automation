@@ -17,6 +17,9 @@
 //     hit points in memory, soft-deletes an asset at 0 HP ("destroyed" in
 //     world.json), and garbage-collects old destroyed assets into
 //     $WORLD_DIR/graveyard.jsonl
+//   - spec v2 storage: big mesh / instance data lives in content-addressed
+//     blobs ($WORLD_DIR/blobs/<sha256>.json, GET /api/blobs/:hash, cached
+//     forever) so world.json stays small; unreferenced blobs are GC'd
 //
 // The file on disk stays the source of truth: hand edits over ssh still work
 // and are picked up by the same watcher, and every write re-reads the file
@@ -28,7 +31,9 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { resolveWorld, validateSpec, resolveSpec, assetBounds, maxHp } from './public/spec.js';
+import {
+  resolveWorld, validateSpec, resolveSpec, assetBounds, hpForVolume, blobRefs, inlineBlobs, BULK_KEYS, BLOB_HASH, LIMITS,
+} from './public/spec.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT ?? 8770);
@@ -41,7 +46,6 @@ const SEED_FILE = path.join(HERE, 'world.seed.json');
 const TOKEN = process.env.WORLD_TOKEN || '';
 // The headless renderer (preview/render.mjs). Unset = previews disabled.
 const PREVIEW_URL = (process.env.PREVIEW_URL || '').replace(/\/+$/, '');
-const MAX_BODY = 256 * 1024; // a 64-part spec is ~10 KB; this is generous
 const GRAVEYARD_FILE = path.join(WORLD_DIR, 'graveyard.jsonl');
 
 // Shooting (docs/world.md "Shooting"). Every timing is an env var so the
@@ -56,6 +60,25 @@ const HIT_BODY = 1024; // {"hits": 3, "client": "k3x9qa"} is ~30 bytes
 const GC_AGE_MS = num(process.env.WORLD_GC_DAYS, 7) * 86400 * 1000;
 const GC_MAX_BYTES = num(process.env.WORLD_GC_MAX_BYTES, 1_000_000);
 const GC_INTERVAL_MS = Math.max(100, num(process.env.WORLD_GC_INTERVAL_S, 3600) * 1000); // 0 must not spin
+
+// Spec v2 storage (docs/world.md "Storage"). A v1 spec is ~10 KB; a
+// generated mesh at the 20k-triangle cap is ~1 MB of JSON, so spec bodies
+// may be up to 4 MB. Part data over BLOB_INLINE_MAX bytes is moved out of
+// world.json into a blob on write: world.json (watched, re-read and
+// re-sent to every client on each change, GC'd by size) stays small, and a
+// client fetches each blob once, ever.
+const MAX_BODY = num(process.env.WORLD_MAX_BODY_BYTES, 4 * 1024 * 1024);
+const BLOB_DIR = path.join(WORLD_DIR, 'blobs');
+const BLOB_INLINE_MAX = 1024;
+const BLOB_GRACE_MS = num(process.env.WORLD_BLOB_GRACE_S, 3600) * 1000; // an unreferenced blob this young survives GC
+const BLOB_CACHE_MAX = 32 * 1024 * 1024; // parsed blobs kept in memory, by JSON bytes
+// World-wide soft caps on top of the per-asset LIMITS: a write that would
+// push the standing world past one is refused (the world still loads).
+const WORLD_MAX = {
+  triangles: num(process.env.WORLD_MAX_TRIANGLES, 400_000),
+  instances: num(process.env.WORLD_MAX_INSTANCES, 20_000),
+  drawn: num(process.env.WORLD_MAX_DRAWN, 2_000_000),
+};
 
 // URL prefix -> directory. Order matters only for readability; prefixes don't overlap.
 const STATIC = [
@@ -107,6 +130,143 @@ function serialized(fn) {
   return run;
 }
 
+// ---- blobs -----------------------------------------------------------------
+//
+// A blob is a JSON object of bulk part fields (BULK_KEYS: vertices, faces,
+// items, ...), stored as data/blobs/<sha256 of its text>.json. Immutable and
+// content-addressed: the same data is stored once, a hash never changes
+// meaning, and clients cache it forever. A part references one with
+// `blob: "<hash>"`; spec.js merges it in. Reads are synchronous on purpose:
+// they keep spec.js's validate/resolve synchronous, and after the first read
+// a blob comes from the in-memory cache.
+
+const blobCache = new Map(); // hash -> { data, bytes }
+let blobCacheBytes = 0;
+const blobFile = (h) => path.join(BLOB_DIR, `${h}.json`);
+
+function getBlob(hash) {
+  if (typeof hash !== 'string' || !BLOB_HASH.test(hash)) return undefined;
+  const hit = blobCache.get(hash);
+  if (hit) {
+    blobCache.delete(hash);
+    blobCache.set(hash, hit);
+    return hit.data;
+  }
+  let data;
+  let text;
+  try {
+    text = fs.readFileSync(blobFile(hash), 'utf8');
+    data = JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+  blobCache.set(hash, { data, bytes: text.length });
+  blobCacheBytes += text.length;
+  for (const [h, e] of blobCache) {
+    if (blobCacheBytes <= BLOB_CACHE_MAX || h === hash) break;
+    blobCache.delete(h);
+    blobCacheBytes -= e.bytes;
+  }
+  return data;
+}
+
+function forgetBlob(hash) {
+  const e = blobCache.get(hash);
+  if (e) blobCacheBytes -= e.bytes;
+  blobCache.delete(hash);
+}
+
+const SPEC_OPTS = { blobs: getBlob, geometry: false }; // the server needs counts and bounds, not vertex arrays
+const VALIDATE_OPTS = { blobs: getBlob };
+
+// Bulk fields in BULK_KEYS order: the same data always gives the same text,
+// so the same hash.
+function blobText(obj) {
+  const o = {};
+  for (const k of BULK_KEYS) if (obj[k] !== undefined) o[k] = obj[k];
+  return JSON.stringify(o);
+}
+
+function blobBodyError(obj) {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return 'a blob is one JSON object of part data';
+  const keys = Object.keys(obj);
+  const bad = keys.filter((k) => !BULK_KEYS.includes(k));
+  if (!keys.length || bad.length)
+    return `a blob holds part data only: ${BULK_KEYS.join(', ')}${bad.length ? ` (not ${bad.join(', ')})` : ''}`;
+  return null;
+}
+
+// Atomic like world.json: temp file in the same dir, fsync, rename. An
+// existing blob is never rewritten (same hash = same bytes), only touched,
+// so the GC grace period restarts for data that was just sent again.
+async function putBlob(obj) {
+  const text = blobText(obj);
+  const hash = crypto.createHash('sha256').update(text).digest('hex');
+  const file = blobFile(hash);
+  const bytes = Buffer.byteLength(text);
+  try {
+    const t = new Date();
+    await fsp.utimes(file, t, t);
+    return { hash, bytes, created: false };
+  } catch {}
+  await fsp.mkdir(BLOB_DIR, { recursive: true });
+  const tmp = path.join(BLOB_DIR, `.${hash}.${process.pid}.tmp`);
+  const fh = await fsp.open(tmp, 'w');
+  try {
+    await fh.writeFile(text, 'utf8');
+    await fh.sync();
+  } finally {
+    await fh.close();
+  }
+  await fsp.rename(tmp, file);
+  return { hash, bytes, created: true };
+}
+
+// Blobs written for a spec whose world.json write hasn't landed yet: blob GC
+// must not collect them in between (only possible with a grace period
+// shorter than a write, i.e. in tests, but cheap to rule out).
+const pinned = new Map(); // hash -> count
+const pinBlob = (h) => pinned.set(h, (pinned.get(h) || 0) + 1);
+function unpinBlobs(hashes) {
+  for (const h of hashes) {
+    const n = (pinned.get(h) || 1) - 1;
+    if (n > 0) pinned.set(h, n);
+    else pinned.delete(h);
+  }
+}
+
+// Move every part's bulk data over BLOB_INLINE_MAX into a blob, so what goes
+// into world.json is the small spec plus `blob` refs. Parts that already
+// reference a blob are left alone. Returns a new spec. Every blob it writes
+// is pinned and its hash pushed to `pins`: unpinBlobs(pins) after the write.
+async function externalize(spec, pins = []) {
+  if (!spec || typeof spec !== 'object' || !Array.isArray(spec.parts)) return spec;
+  const parts = [];
+  for (const p of spec.parts) {
+    if (!p || typeof p !== 'object' || p.blob !== undefined) {
+      parts.push(p);
+      continue;
+    }
+    const bulk = {};
+    for (const k of BULK_KEYS) if (p[k] !== undefined) bulk[k] = p[k];
+    if (!Object.keys(bulk).length || Buffer.byteLength(blobText(bulk)) <= BLOB_INLINE_MAX) {
+      parts.push(p);
+      continue;
+    }
+    const hash = crypto.createHash('sha256').update(blobText(bulk)).digest('hex');
+    pinBlob(hash);
+    pins.push(hash);
+    await putBlob(bulk);
+    const rest = {};
+    for (const [k, v] of Object.entries(p)) if (!(k in bulk)) rest[k] = v;
+    rest.blob = hash;
+    parts.push(rest);
+  }
+  return { ...spec, parts };
+}
+
+const inline = (spec) => inlineBlobs(spec, VALIDATE_OPTS);
+
 async function ensureWorldFile() {
   await fsp.mkdir(WORLD_DIR, { recursive: true });
   try {
@@ -118,7 +278,7 @@ async function ensureWorldFile() {
 }
 
 function applyWorld(world, raw) {
-  const { assets, errors, destroyed } = resolveWorld(world);
+  const { assets, errors, destroyed } = resolveWorld(world, SPEC_OPTS);
   state = { version: state.version + 1, world, assets, errors, destroyed, loadError: null, raw };
   // Damage only means something for assets that still stand: a deleted,
   // destroyed or renamed asset loses its HP entry (a restored one starts full).
@@ -305,8 +465,34 @@ function requireToken(req) {
 
 // Validate a spec as it would be stored. Returns {errors, resolved}.
 function check(spec) {
-  const errors = validateSpec(spec, landmarksOf());
-  return { errors, resolved: errors.length ? null : resolveSpec(spec, landmarksOf()) };
+  const errors = validateSpec(spec, landmarksOf(), VALIDATE_OPTS);
+  return { errors, resolved: errors.length ? null : resolveSpec(spec, landmarksOf(), SPEC_OPTS) };
+}
+
+// World-wide soft caps (WORLD_MAX): would the standing world, with `name`
+// replaced by `resolved`, go over one? Assets already over stay; only a
+// write that adds to an exceeded total is refused.
+function worldBudgetErrors(name, resolved) {
+  const sum = { triangles: 0, instances: 0, drawn: 0 };
+  for (const a of state.assets) if (a.name !== name) for (const k in sum) sum[k] += a.stats[k];
+  const errs = [];
+  for (const k in sum) {
+    const after = sum[k] + resolved.stats[k];
+    if (after > WORLD_MAX[k] && resolved.stats[k] > 0)
+      errs.push(
+        `${name}: the world would hold ${after} ${k === 'drawn' ? 'drawn triangles' : k} (world cap ${WORLD_MAX[k]}; this asset adds ${resolved.stats[k]}). Simplify it, or remove something first (GET /api/describe shows totals and per-asset counts)`,
+      );
+  }
+  return errs;
+}
+
+// Validate + world budget, for writes. Throws the 400 with fix-it errors.
+function checkWrite(spec) {
+  const { errors, resolved } = check(spec);
+  if (errors.length) throw invalid(errors);
+  const over = worldBudgetErrors(spec.name, resolved);
+  if (over.length) throw invalid(over);
+  return resolved;
 }
 
 function invalid(errors) {
@@ -317,8 +503,13 @@ function invalid(errors) {
 // about size and position without the full part list.
 function summarize(resolved) {
   const b = assetBounds(resolved);
+  const st = resolved.stats;
   return {
     parts: resolved.parts.length,
+    // Budget use (spec v2): unique triangles; instance copies and the
+    // triangles they draw only when there are any (keeps describe small).
+    triangles: st.triangles,
+    ...(st.instances ? { instances: st.instances, drawn_triangles: st.drawn } : {}),
     body: resolved.physics.body,
     at: resolved.origin.map(r2),
     size: b.size.map(r2), // [w, h, d] before rotate_y
@@ -354,13 +545,29 @@ function describe() {
     return { name: a.name, role: a.role, ...(by.has(a.name) ? { created_by: by.get(a.name) } : {}), ...s };
   });
   const fin = (v) => (Number.isFinite(v) ? r1(v) : 0);
+  const totals = { triangles: 0, instances: 0, drawn_triangles: 0 };
+  for (const a of state.assets) {
+    totals.triangles += a.stats.triangles;
+    totals.instances += a.stats.instances;
+    totals.drawn_triangles += a.stats.drawn;
+  }
   return {
     name: w.name || null,
     version: state.version,
     axes: '+Y up, +Z front, +X right, metres; asset origin = footprint centre at ground level',
     spawn: w.spawn || null,
     extents: { min: ext.min.map(fin), max: ext.max.map(fin) }, // [x, z] of everything placed
-    limits: { placement: 200, parts: 64, dim: [0.02, 60] },
+    limits: {
+      placement: LIMITS.world,
+      parts: LIMITS.parts,
+      dim: LIMITS.dim,
+      triangles: LIMITS.triangles,
+      part_triangles: LIMITS.partTriangles,
+      instances: LIMITS.instances,
+      drawn_triangles: LIMITS.drawn,
+      world: { triangles: WORLD_MAX.triangles, instances: WORLD_MAX.instances, drawn_triangles: WORLD_MAX.drawn },
+    },
+    totals, // budget use of everything standing
     landmarks,
     assets,
     // Shot to pieces: still in world.json, not built. POST
@@ -409,7 +616,10 @@ function takeTokens(client, want, now) {
 // Current HP of a standing asset, regenerating lazily: no hits for
 // HP_REGEN_MS = back to full (no timers, nothing to broadcast).
 function hpOf(name, now) {
-  const max = maxHp(state.world.assets[findAsset(state.world, name)]);
+  // From the resolved asset: its volume already counts generated meshes and
+  // instance copies (spec.js), and re-resolving on every hit would be waste.
+  const resolved = state.assets.find((a) => a.name === name);
+  const max = hpForVolume(resolved ? resolved.stats.volume : 0);
   let e = hp.get(name);
   if (e && !e.destroying && now - e.last >= HP_REGEN_MS) {
     hp.delete(name);
@@ -475,6 +685,11 @@ async function hit(name, req) {
 
 // Restore = clear `destroyed`, or bring the newest graveyard copy back.
 async function restore(name) {
+  // Graveyard copies carry their blobs inline (blob GC may have deleted the
+  // files since); store the big parts as blobs again before the write.
+  const grave = state.world && findAsset(state.world, name) < 0 ? graveyardFind(name) : null;
+  const pins = [];
+  const fromGrave = grave ? await externalize(grave, pins) : null;
   const out = await mutateWorld((world) => {
     const i = findAsset(world, name);
     let spec;
@@ -487,14 +702,14 @@ async function restore(name) {
       world.assets[i] = spec;
       return { name, restored: true, from: 'world' };
     }
-    spec = graveyardFind(name);
+    spec = fromGrave ? structuredClone(fromGrave) : graveyardFind(name);
     if (!spec) throw new HttpError(404, `no asset "${name}" in world.json or the graveyard`);
     delete spec.destroyed;
     const { errors } = check(spec);
     if (errors.length) throw invalid(errors);
     world.assets.push(spec);
     return { name, restored: true, from: 'graveyard' };
-  });
+  }).finally(() => unpinBlobs(pins));
   hp.delete(name);
   return out;
 }
@@ -551,24 +766,63 @@ function runGc() {
   return serialized(async () => {
     if (await loadWorld()) broadcast();
     if (state.loadError || !state.world || !Array.isArray(state.world.assets)) return 0;
-    const world = structuredClone(state.world);
-    const out = gcPlan(world, Date.now());
-    if (!out.size) return 0;
-    const archived = new Date().toISOString();
-    const lines = [...out].map(([i, reason]) => JSON.stringify({ archived, reason, spec: world.assets[i] }) + '\n').join('');
-    const fh = await fsp.open(GRAVEYARD_FILE, 'a');
-    try {
-      await fh.writeFile(lines, 'utf8');
-      await fh.sync();
-    } finally {
-      await fh.close();
-    }
-    graveyardCache = null;
-    world.assets = world.assets.filter((_, i) => !out.has(i));
-    await writeWorld(world);
-    console.log(`gc: ${out.size} destroyed asset(s) -> graveyard.jsonl`);
-    return out.size;
+    const n = await gcAssets();
+    await gcBlobs();
+    return n;
   });
+}
+
+async function gcAssets() {
+  const world = structuredClone(state.world);
+  const out = gcPlan(world, Date.now());
+  if (!out.size) return 0;
+  const archived = new Date().toISOString();
+  // Archived specs carry their blob data inline: the graveyard is a
+  // self-contained archive, and blob GC never has to look into it.
+  const lines = [...out].map(([i, reason]) => JSON.stringify({ archived, reason, spec: inline(world.assets[i]) }) + '\n').join('');
+  const fh = await fsp.open(GRAVEYARD_FILE, 'a');
+  try {
+    await fh.writeFile(lines, 'utf8');
+    await fh.sync();
+  } finally {
+    await fh.close();
+  }
+  graveyardCache = null;
+  world.assets = world.assets.filter((_, i) => !out.has(i));
+  await writeWorld(world);
+  console.log(`gc: ${out.size} destroyed asset(s) -> graveyard.jsonl`);
+  return out.size;
+}
+
+// Blobs nothing in world.json references (destroyed assets count: they can
+// still be restored in place), older than WORLD_BLOB_GRACE_S so a blob
+// uploaded for an asset that hasn't been written yet survives. Also stray
+// temp files from a crash mid-write. Runs inside the GC's serialized slot.
+async function gcBlobs() {
+  let names;
+  try {
+    names = await fsp.readdir(BLOB_DIR);
+  } catch {
+    return 0; // no blobs dir yet
+  }
+  const used = new Set(state.world.assets.flatMap((a) => blobRefs(a)));
+  const now = Date.now();
+  let n = 0;
+  for (const f of names) {
+    const m = /^([0-9a-f]{64})\.json$/.exec(f);
+    if (m && (used.has(m[1]) || pinned.has(m[1]))) continue;
+    if (!m && !f.endsWith('.tmp')) continue;
+    const file = path.join(BLOB_DIR, f);
+    try {
+      const st = await fsp.stat(file);
+      if (now - st.mtimeMs < BLOB_GRACE_MS) continue;
+      await fsp.unlink(file);
+      if (m) forgetBlob(m[1]);
+      n++;
+    } catch {}
+  }
+  if (n) console.log(`gc: ${n} unreferenced blob file(s) removed`);
+  return n;
 }
 
 // At most one GC in flight; callers that ask meanwhile share it.
@@ -668,7 +922,16 @@ async function serveStatic(req, res, pathname) {
   send(res, 404, { error: 'not found' });
 }
 
+// A valid spec has its big part data stored as blobs before the write; an
+// invalid one goes through untouched, so the write fails with the usual
+// 400/409 and nothing is stored for it. Blobs written are pinned (see
+// externalize) until the caller's write is done.
+async function prepare(spec, pins) {
+  return check(spec).errors.length ? spec : externalize(spec, pins);
+}
+
 async function api(req, res, pathname, searchParams) {
+  let m;
   if (pathname === '/api/world') {
     allow(req, ['GET']);
     return send(res, 200, publicState());
@@ -715,19 +978,63 @@ async function api(req, res, pathname, searchParams) {
       });
     }
     requireToken(req);
-    const spec = await readJson(req);
+    const pins = [];
+    const spec = await prepare(await readJson(req), pins);
     const out = await mutateWorld((world) => {
       const j = typeof spec.name === 'string' ? findAsset(world, spec.name) : -1;
       if (j >= 0 && world.assets[j] && world.assets[j].destroyed)
         throw new HttpError(409, `asset "${spec.name}" exists but is destroyed: POST /api/assets/${spec.name}/restore, PUT a new spec over it, or DELETE it first`);
       if (j >= 0)
         throw new HttpError(409, `asset "${spec.name}" already exists: PUT /api/assets/${spec.name} to replace it, or pick another name`);
-      const { errors, resolved } = check(spec);
-      if (errors.length) throw invalid(errors);
+      const resolved = checkWrite(spec);
       world.assets.push(spec);
       return { name: spec.name, summary: summarize(resolved) };
-    });
+    }).finally(() => unpinBlobs(pins));
     return send(res, 201, out);
+  }
+
+  if (pathname === '/api/blobs') {
+    // Upload bulk part data ahead of the spec that uses it (optional: big
+    // inline data in a spec is stored as a blob automatically).
+    allow(req, ['POST']);
+    requireToken(req);
+    const text = await readBody(req);
+    let obj;
+    try {
+      obj = JSON.parse(text);
+    } catch (e) {
+      throw new HttpError(400, `body is not valid JSON: ${e.message}`);
+    }
+    const err = blobBodyError(obj);
+    if (err) throw new HttpError(400, err);
+    const out = await putBlob(obj);
+    return send(res, out.created ? 201 : 200, { ok: true, ...out, use: `"blob": "${out.hash}" on a part` });
+  }
+
+  m = /^\/api\/blobs\/([^/]+)$/.exec(pathname);
+  if (m) {
+    allow(req, ['GET']);
+    const hash = m[1];
+    if (!BLOB_HASH.test(hash)) throw new HttpError(400, 'blob id is a 64-character lowercase sha256 hex string');
+    const file = blobFile(hash);
+    let st;
+    try {
+      st = await fsp.stat(file);
+    } catch {
+      throw new HttpError(404, `no blob ${hash}`);
+    }
+    // Content-addressed: the bytes behind a hash never change, so clients
+    // and proxies may keep it forever.
+    const etag = `"${hash}"`;
+    const headers = { 'Content-Type': MIME['.json'], 'Cache-Control': 'public, max-age=31536000, immutable', ETag: etag };
+    if (req.headers['if-none-match'] === etag) {
+      res.writeHead(304, headers);
+      return res.end();
+    }
+    res.writeHead(200, { ...headers, 'Content-Length': st.size });
+    if (req.method === 'HEAD') return res.end();
+    fs.createReadStream(file).pipe(res);
+    return;
   }
 
   if (pathname === '/api/graveyard') {
@@ -740,7 +1047,7 @@ async function api(req, res, pathname, searchParams) {
     return send(res, 200, { total: all.length, entries });
   }
 
-  let m = /^\/api\/assets\/([^/]+)\/(hit|restore)$/.exec(pathname);
+  m = /^\/api\/assets\/([^/]+)\/(hit|restore)$/.exec(pathname);
   if (m) {
     const name = decodeURIComponent(m[1]);
     allow(req, ['POST']);
@@ -771,7 +1078,10 @@ async function api(req, res, pathname, searchParams) {
         const e = hpOf(name, Date.now());
         extra.hp = { hp: e.hp, max: e.max };
       }
-      return send(res, 200, { ok: true, spec, errors, summary: resolved ? summarize(resolved) : null, ...extra, version: state.version });
+      // ?inline=1: blob refs replaced by their data (to edit and PUT back,
+      // or to read the geometry); the stored form keeps the refs.
+      const shown = searchParams.get('inline') ? inline(spec) : spec;
+      return send(res, 200, { ok: true, spec: shown, errors, summary: resolved ? summarize(resolved) : null, ...extra, version: state.version });
     }
 
     requireToken(req);
@@ -788,18 +1098,19 @@ async function api(req, res, pathname, searchParams) {
     // PUT = full replace. Deliberately not a merge-PATCH: parts is an array,
     // and "merge" semantics for arrays are exactly where a model would get
     // surprised. Send the whole spec (GET it first to edit).
-    const spec = await readJson(req);
-    if (spec.name === undefined) spec.name = name;
-    if (spec.name !== name)
-      throw new HttpError(400, `body name "${spec.name}" differs from the URL's "${name}": PUT replaces in place; to rename, POST the new name and DELETE the old one`);
+    const body = await readJson(req);
+    if (body.name === undefined) body.name = name;
+    if (body.name !== name)
+      throw new HttpError(400, `body name "${body.name}" differs from the URL's "${name}": PUT replaces in place; to rename, POST the new name and DELETE the old one`);
+    const pins = [];
+    const spec = await prepare(body, pins);
     const out = await mutateWorld((world) => {
       const i = findAsset(world, name);
       if (i < 0) throw new HttpError(404, `no asset "${name}": POST /api/assets to create it`);
-      const { errors, resolved } = check(spec);
-      if (errors.length) throw invalid(errors);
+      const resolved = checkWrite(spec);
       world.assets[i] = spec;
       return { name, summary: summarize(resolved) };
-    });
+    }).finally(() => unpinBlobs(pins));
     return send(res, 200, out);
   }
 
@@ -811,7 +1122,7 @@ async function api(req, res, pathname, searchParams) {
     const spec = await readJson(req);
     const { errors } = check(spec);
     if (errors.length) throw invalid(errors);
-    const { png, info } = await renderPreview(spec, previewSize(searchParams));
+    const { png, info } = await renderPreview(inline(spec), previewSize(searchParams));
     return send(res, 200, png, 'image/png', { 'X-Preview-Info': info });
   }
 
@@ -824,7 +1135,8 @@ async function api(req, res, pathname, searchParams) {
     const spec = state.world.assets[i];
     const { errors } = check(spec);
     if (errors.length) throw invalid(errors);
-    const { png, info } = await renderPreview(spec, previewSize(searchParams));
+    // The renderer page has no blob store: it gets the data inline.
+    const { png, info } = await renderPreview(inline(spec), previewSize(searchParams));
     return send(res, 200, png, 'image/png', { 'X-Preview-Info': info });
   }
 

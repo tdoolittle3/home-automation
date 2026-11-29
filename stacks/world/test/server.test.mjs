@@ -269,7 +269,7 @@ test('bad requests: malformed JSON, non-object, oversized body, unknown route, w
   assert.match((await r.json()).error, /not valid JSON/);
   r = await fetch(`${S.base}/api/assets`, { method: 'POST', body: '[1,2]', headers: auth });
   assert.equal(r.status, 400);
-  r = await fetch(`${S.base}/api/validate`, { method: 'POST', body: 'x'.repeat(300 * 1024) });
+  r = await fetch(`${S.base}/api/validate`, { method: 'POST', body: 'x'.repeat(4 * 1024 * 1024 + 1) }); // over the 4 MB spec limit
   assert.equal(r.status, 413);
   r = await fetch(`${S.base}/api/nope`);
   assert.equal(r.status, 404);
@@ -500,6 +500,140 @@ test('GC also runs periodically (WORLD_GC_INTERVAL_S)', async () => {
     assert.ok(await waitFor(() => fs.existsSync(gy), 3000), 'archived by the periodic sweep once 0.5 s old');
     assert.equal(JSON.parse(fs.readFileSync(gy, 'utf8').trim()).reason, 'age');
     assert.deepEqual((await (await fetch(`${s.base}/api/describe`)).json()).destroyed, []);
+  } finally {
+    stop(s);
+  }
+});
+
+// ---- spec v2: blobs, budgets --------------------------------------------------
+
+// A wavy sheet with enough vertices that its data is well over the 1 KB
+// inline limit (-> stored as a blob on write). n×n quads = 2n² triangles.
+const sheet = (name = 'wave', n = 20) => {
+  const vertices = [];
+  const faces = [];
+  for (let i = 0; i <= n; i++) for (let j = 0; j <= n; j++) vertices.push([i * 0.5 - n / 4, Math.sin(i * 0.7) * Math.cos(j * 0.5) + 1, j * 0.5 - n / 4]);
+  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) faces.push([i * (n + 1) + j, i * (n + 1) + j + 1, (i + 1) * (n + 1) + j + 1, (i + 1) * (n + 1) + j]);
+  return { name, role: 'sculpture', placement: { at: [60, 60] }, parts: [{ id: 'sheet', shape: 'mesh', vertices, faces, color: '#3388ff' }] };
+};
+const blobFiles = (dir) => (fs.existsSync(path.join(dir, 'blobs')) ? fs.readdirSync(path.join(dir, 'blobs')).filter((f) => f.endsWith('.json')) : []);
+
+test('blobs: big inline mesh data is stored as a blob; world.json keeps a ref; GET serves it immutable; ?inline=1 sees the data', async () => {
+  const s = await startServer({ WORLD_TOKEN: TOKEN });
+  try {
+    const spec = sheet();
+    let r = await fetch(`${s.base}/api/assets`, { method: 'POST', body: json(spec), headers: auth });
+    const body = await r.json();
+    assert.equal(r.status, 201, JSON.stringify(body));
+    assert.deepEqual([body.summary.triangles, body.summary.parts], [800, 1]);
+
+    const disk = JSON.parse(fs.readFileSync(path.join(s.dir, 'world.json'), 'utf8'));
+    const stored = disk.assets.find((a) => a.name === 'wave').parts[0];
+    assert.deepEqual(Object.keys(stored).sort(), ['blob', 'color', 'id', 'shape'], 'bulk fields moved out, the rest stays');
+    assert.match(stored.blob, /^[0-9a-f]{64}$/);
+    assert.deepEqual(blobFiles(s.dir), [`${stored.blob}.json`]);
+
+    r = await fetch(`${s.base}/api/blobs/${stored.blob}`);
+    assert.equal(r.status, 200);
+    assert.match(r.headers.get('cache-control'), /immutable/);
+    assert.deepEqual(await r.json(), { vertices: spec.parts[0].vertices, faces: spec.parts[0].faces });
+    r = await fetch(`${s.base}/api/blobs/${stored.blob}`, { headers: { 'If-None-Match': `"${stored.blob}"` } });
+    assert.equal(r.status, 304);
+    assert.equal((await fetch(`${s.base}/api/blobs/${'0'.repeat(64)}`)).status, 404);
+    assert.equal((await fetch(`${s.base}/api/blobs/nope`)).status, 400);
+
+    const plain = await (await fetch(`${s.base}/api/assets/wave`)).json();
+    assert.equal(plain.spec.parts[0].blob, stored.blob);
+    const full = await (await fetch(`${s.base}/api/assets/wave?inline=1`)).json();
+    assert.deepEqual(full.spec.parts[0].vertices, spec.parts[0].vertices);
+
+    // PUT the stored form back (blob ref) works; the same data again dedupes.
+    r = await fetch(`${s.base}/api/assets/wave`, { method: 'PUT', body: json(plain.spec), headers: auth });
+    assert.equal(r.status, 200);
+    r = await fetch(`${s.base}/api/assets`, { method: 'POST', body: json({ ...spec, name: 'wave2' }), headers: auth });
+    assert.equal(r.status, 201);
+    assert.equal(blobFiles(s.dir).length, 1, 'same data, same blob');
+
+    const d = await (await fetch(`${s.base}/api/describe`)).json();
+    assert.equal(d.assets.find((a) => a.name === 'wave').triangles, 800);
+    assert.ok(d.totals.triangles >= 1600);
+    assert.equal(d.limits.parts, 256);
+    assert.equal(d.limits.instances, 5000);
+  } finally {
+    stop(s);
+  }
+});
+
+test('blobs: POST /api/blobs then reference by hash; unknown hash and bad blob bodies are fix-it errors', async () => {
+  const s = await startServer({ WORLD_TOKEN: TOKEN });
+  try {
+    const { vertices, faces } = sheet().parts[0];
+    assert.equal((await fetch(`${s.base}/api/blobs`, { method: 'POST', body: json({ vertices, faces }) })).status, 401);
+    let r = await fetch(`${s.base}/api/blobs`, { method: 'POST', body: json({ vertices, faces }), headers: auth });
+    const up = await r.json();
+    assert.equal(r.status, 201);
+    r = await fetch(`${s.base}/api/blobs`, { method: 'POST', body: json({ faces, vertices }), headers: auth });
+    assert.deepEqual([r.status, (await r.json()).hash], [200, up.hash], 'key order does not change the hash');
+    r = await fetch(`${s.base}/api/blobs`, { method: 'POST', body: json({ vertices, name: 'x' }), headers: auth });
+    assert.equal(r.status, 400);
+    assert.match((await r.json()).error, /part data only/);
+
+    const spec = { name: 'by_ref', placement: { at: [50, 50] }, parts: [{ id: 'm', shape: 'mesh', blob: up.hash }] };
+    r = await fetch(`${s.base}/api/validate`, { method: 'POST', body: json(spec) });
+    assert.equal((await r.json()).summary.triangles, 800);
+    assert.equal((await fetch(`${s.base}/api/assets`, { method: 'POST', body: json(spec), headers: auth })).status, 201);
+    r = await fetch(`${s.base}/api/validate`, { method: 'POST', body: json({ ...spec, parts: [{ id: 'm', shape: 'mesh', blob: 'f'.repeat(64) }] }) });
+    assert.match((await r.json()).errors.join(' '), /not found — POST the data to \/api\/blobs first/);
+  } finally {
+    stop(s);
+  }
+});
+
+test('blobs: GC removes unreferenced blobs, keeps referenced ones; the graveyard keeps data inline and restore re-creates the blob', async () => {
+  const env = { WORLD_TOKEN: TOKEN, WORLD_BLOB_GRACE_S: '0', WORLD_GC_INTERVAL_S: '0.2', WORLD_HIT_RATE: '1000', WORLD_HIT_RATE_GLOBAL: '1000', WORLD_GC_DAYS: String(0.3 / 86400) };
+  const s = await startServer(env);
+  try {
+    for (const spec of [sheet('keep'), sheet('gone', 24)])
+      assert.equal((await fetch(`${s.base}/api/assets`, { method: 'POST', body: json(spec), headers: auth })).status, 201);
+    assert.equal(blobFiles(s.dir).length, 2);
+    // DELETE = gone for good -> its blob is unreferenced -> a sweep removes it
+    assert.equal((await fetch(`${s.base}/api/assets/gone`, { method: 'DELETE', headers: auth })).status, 200);
+    assert.ok(await waitFor(() => blobFiles(s.dir).length === 1, 3000), 'unreferenced blob collected');
+    const keepHash = JSON.parse(fs.readFileSync(path.join(s.dir, 'world.json'), 'utf8')).assets.find((a) => a.name === 'keep').parts[0].blob;
+    assert.deepEqual(blobFiles(s.dir), [`${keepHash}.json`]);
+
+    // Shoot it to pieces: destroyed (still referenced) -> archived after 0.3 s
+    // with its data inline -> blob collected -> restore brings both back.
+    let destroyed = false;
+    for (let i = 0; i < 20 && !destroyed; i++) destroyed = (await (await hitReq(s.base, 'keep', { hits: 10 })).json()).destroyed;
+    assert.ok(destroyed);
+    const gy = path.join(s.dir, 'graveyard.jsonl');
+    assert.ok(await waitFor(() => fs.existsSync(gy) && blobFiles(s.dir).length === 0, 4000), 'archived, then its blob collected');
+    const line = JSON.parse(fs.readFileSync(gy, 'utf8').trim().split('\n').pop());
+    assert.equal(line.spec.parts[0].vertices.length, 21 * 21, 'graveyard copy is self-contained');
+    const r = await fetch(`${s.base}/api/assets/keep/restore`, { method: 'POST', headers: auth });
+    assert.deepEqual([r.status, (await r.json()).from], [200, 'graveyard']);
+    assert.deepEqual(blobFiles(s.dir), [`${keepHash}.json`], 'restore stored the data as the same blob again');
+    assert.equal((await (await fetch(`${s.base}/api/describe`)).json()).assets.find((a) => a.name === 'keep').triangles, 800);
+  } finally {
+    stop(s);
+  }
+});
+
+test('world budget: a write that would push the world past a soft cap is refused with a fix-it error', async () => {
+  const s = await startServer({ WORLD_TOKEN: TOKEN, WORLD_MAX_INSTANCES: '100' });
+  try {
+    const row = (name, count) => ({ name, placement: { at: [40, 40] }, parts: [{ id: 'p', shape: 'box', size: [0.5, 0.5, 0.5], repeat: { mode: 'linear', count, step: [1, 0, 0] } }] });
+    assert.equal((await fetch(`${s.base}/api/assets`, { method: 'POST', body: json(row('r1', 60)), headers: auth })).status, 201);
+    let r = await fetch(`${s.base}/api/assets`, { method: 'POST', body: json(row('r2', 60)), headers: auth });
+    assert.equal(r.status, 400);
+    assert.match((await r.json()).errors.join(' '), /world would hold 120 instances \(world cap 100; this asset adds 60\)/);
+    // replacing r1 itself is measured without its old copy
+    r = await fetch(`${s.base}/api/assets/r1`, { method: 'PUT', body: json(row('r1', 90)), headers: auth });
+    assert.equal(r.status, 200);
+    const d = await (await fetch(`${s.base}/api/describe`)).json();
+    assert.equal(d.totals.instances, 90);
+    assert.equal(d.limits.world.instances, 100);
   } finally {
     stop(s);
   }

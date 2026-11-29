@@ -14,7 +14,7 @@
 
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
-import { resolveWorld } from './spec.js';
+import { resolveWorld, resolveSpec, resolvedKey, blobRefs, halfExtents } from './spec.js';
 import { buildMeshes, material } from './build.js';
 import { createControls } from './controls.js';
 
@@ -32,6 +32,12 @@ const KILL_Y = -40;
 // Heavy for their size (density 20) so a hit visibly shoves a crate.
 const SHOT = { speed: 45, radius: 0.07, density: 20, life: 2.5, afterHit: 0.3, max: 40, interval: 0.15 };
 const DEBRIS = { life: 3.5, fade: 1.2, max: 256 };
+// Exploding a spec v2 part stays cheap: an instances part throws a sample of
+// its copies, a generated mesh splits into a few slabs, each with a convex
+// hull of at most HULL_POINTS points.
+const DEBRIS_PER_PART = 24;
+const MESH_CHUNKS = 6;
+const HULL_POINTS = 600;
 const HIT_FLUSH_MS = 250; // batch hits: at most ~4 requests/s per asset
 
 // Rapier collision groups: (membership << 16) | filter. Projectiles and
@@ -189,6 +195,42 @@ function colliderFor(part, geometry) {
   return RAPIER.ColliderDesc.convexHull(pts) || RAPIER.ColliderDesc.cuboid(hx, hy, hz);
 }
 
+// Spec v2 colliders. A generated mesh is a trimesh when static (exact: you
+// can walk into a lathe vase's mouth or under a tube's arch) and a convex
+// hull when dynamic (Rapier can't simulate a moving trimesh well). Instance
+// copies get their primitive (a cuboid per maze wall) or a hull.
+function scaledPoints(src, s, max = Infinity) {
+  const n = src.length / 3;
+  const every = Math.max(1, Math.ceil(n / max));
+  const out = new Float32Array(Math.ceil(n / every) * 3);
+  for (let i = 0, j = 0; i < n; i += every, j += 3) {
+    out[j] = src[i * 3] * s[0];
+    out[j + 1] = src[i * 3 + 1] * s[1];
+    out[j + 2] = src[i * 3 + 2] * s[2];
+  }
+  return out;
+}
+
+function boxDesc(half) {
+  return RAPIER.ColliderDesc.cuboid(Math.max(half[0], 0.01), Math.max(half[1], 0.01), Math.max(half[2], 0.01));
+}
+
+function meshCollider(geom, s, solid) {
+  if (solid) return RAPIER.ColliderDesc.trimesh(scaledPoints(geom.positions, s), geom.indices);
+  return RAPIER.ColliderDesc.convexHull(scaledPoints(geom.positions, s, HULL_POINTS)) || null;
+}
+
+// Collider of one copy of an instances base at scale s (no translation yet).
+function baseCollider(base, s, geometry) {
+  if (base.geom) {
+    const hull = meshCollider(base.geom, s, false);
+    if (hull) return hull;
+    return boxDesc(base.half.map((h, k) => h * s[k])).setTranslation(...base.center.map((c, k) => c * s[k]));
+  }
+  const prim = { ...base, scale: s, half: halfExtents({ ...base, scale: s }) };
+  return colliderFor(prim, geometry);
+}
+
 const live = { assets: [], landmarks: [], landmarksKey: null }; // what's currently in the scene
 const tmpQ = new THREE.Quaternion();
 const tmpE = new THREE.Euler();
@@ -198,31 +240,62 @@ const colliderOwner = new Map();
 // The diff key of a resolved asset. resolveSpec builds its output in a fixed
 // key order from the spec and the landmarks it references, so the same
 // asset serializes to the same string: equal key = nothing to rebuild.
-const keyOf = (a) => JSON.stringify(a);
+// Generated arrays (geometry, instance copies) are left out: they follow
+// from the fields that are in the key (spec.js resolvedKey).
+const keyOf = resolvedKey;
+
+const tmpM = new THREE.Matrix4();
+const tmpP = new THREE.Vector3();
+const tmpS = new THREE.Vector3();
+const tmpQ2 = new THREE.Quaternion();
+const meshColor = (mesh) => (mesh.userData.mat || mesh.material).color.getStyle();
 
 function buildAsset(a) {
   const group = buildMeshes(a);
 
-  const desc = a.physics.body === 'dynamic' ? RAPIER.RigidBodyDesc.dynamic().setCcdEnabled(true) : RAPIER.RigidBodyDesc.fixed();
+  const dynamic = a.physics.body === 'dynamic';
+  const desc = dynamic ? RAPIER.RigidBodyDesc.dynamic().setCcdEnabled(true) : RAPIER.RigidBodyDesc.fixed();
   tmpQ.setFromEuler(tmpE.set(0, a.rotateY, 0));
   desc.setTranslation(...a.origin).setRotation({ x: tmpQ.x, y: tmpQ.y, z: tmpQ.z, w: tmpQ.w });
   const body = world.createRigidBody(desc);
-  const entry = { name: a.name, a, key: keyOf(a), group, body, dynamic: a.physics.body === 'dynamic', colliders: [], fx: null };
+  const entry = { name: a.name, a, key: keyOf(a), group, body, dynamic, colliders: [], fx: null };
+  const add = (cd, owner) => {
+    cd.setDensity(a.physics.density).setFriction(a.physics.friction).setRestitution(a.physics.restitution);
+    const c = world.createCollider(cd, body);
+    colliderOwner.set(c.handle, { entry, ...owner });
+    entry.colliders.push(c.handle);
+  };
 
   a.parts.forEach((part, i) => {
     const mesh = group.children[i]; // buildMeshes keeps parts order
-    const cd = colliderFor(part, mesh.geometry)
-      .setTranslation(...part.position)
-      .setDensity(a.physics.density)
-      .setFriction(a.physics.friction)
-      .setRestitution(a.physics.restitution);
+    if (part.copies) {
+      // One collider per copy, in group space: object transform × copy.
+      // Same-scale copies share one description (hull building is the cost).
+      mesh.updateMatrix();
+      const baseColor = part.color || part.base.color || '#cccccc';
+      const descs = new Map();
+      part.copies.forEach((c, k) => {
+        const sk = c.s.join(',');
+        if (!descs.has(sk)) descs.set(sk, baseCollider(part.base, c.s, mesh.geometry));
+        const cd = descs.get(sk);
+        mesh.getMatrixAt(k, tmpM);
+        tmpM.premultiply(mesh.matrix).decompose(tmpP, tmpQ2, tmpS);
+        cd.setTranslation(tmpP.x, tmpP.y, tmpP.z).setRotation({ x: tmpQ2.x, y: tmpQ2.y, z: tmpQ2.z, w: tmpQ2.w });
+        add(cd, { mesh, color: c.c || baseColor });
+      });
+      return;
+    }
+    let cd;
+    if (part.geom) {
+      cd = meshCollider(part.geom, part.scale || [1, 1, 1], !dynamic);
+      if (!cd) cd = boxDesc(part.half).setTranslation(...part.center);
+      else cd.setTranslation(...part.position);
+    } else cd = colliderFor(part, mesh.geometry).setTranslation(...part.position);
     if (part.rotation) {
       tmpQ.setFromEuler(mesh.rotation);
       cd.setRotation({ x: tmpQ.x, y: tmpQ.y, z: tmpQ.z, w: tmpQ.w });
     }
-    const c = world.createCollider(cd, body);
-    colliderOwner.set(c.handle, { entry, mesh });
-    entry.colliders.push(c.handle);
+    add(cd, { mesh, color: meshColor(mesh) });
   });
   scene.add(group);
   return entry;
@@ -284,11 +357,33 @@ const exploded = new Map();
 // Incremental: keep every built asset whose key is unchanged — a crate that
 // was knocked over stays where it lies when someone else edits the world —
 // rebuild the ones whose resolved spec changed, drop the ones that are gone.
+// Blob data of mesh-heavy parts (docs/world.md "Storage"): content-addressed
+// and immutable, so each hash is fetched once per page and the browser's HTTP
+// cache keeps it across visits.
+const blobs = new Map();
+async function fetchBlobs(w) {
+  const want = new Set();
+  for (const spec of w.assets || []) if (spec && !spec.destroyed) for (const h of blobRefs(spec)) if (!blobs.has(h)) want.add(h);
+  await Promise.all(
+    [...want].map((h) =>
+      fetch(`/api/blobs/${h}`)
+        .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`blob ${h.slice(0, 12)}: HTTP ${r.status}`))))
+        .then((j) => blobs.set(h, j))
+        .catch((e) => console.error(e)), // the asset then fails validation and is reported, not built
+    ),
+  );
+}
+
 async function loadWorld() {
   const res = await fetch('/api/world', { cache: 'no-store' });
   const doc = await res.json();
   if (!doc.world) throw new Error(doc.loadError || 'no world');
-  const { assets, errors } = resolveWorld(doc.world);
+  await fetchBlobs(doc.world);
+  // First pass without vertex arrays: enough for the diff keys. Only assets
+  // that actually (re)build get their geometry generated (full() below).
+  const { assets, errors } = resolveWorld(doc.world, { blobs, geometry: false });
+  const specs = new Map((doc.world.assets || []).map((s) => [s && s.name, s]));
+  const full = (a) => ({ name: a.name, role: a.role, ...resolveSpec(specs.get(a.name), doc.world.landmarks || {}, { blobs }) });
 
   setLandmarks(doc.world.landmarks || {});
   const next = new Map(assets.map((a) => [a.name, a]));
@@ -302,7 +397,7 @@ async function loadWorld() {
   for (const a of assets) {
     if (have.has(a.name)) continue;
     if (exploded.has(a.name) && doc.version < exploded.get(a.name)) continue;
-    kept.push(buildAsset(a));
+    kept.push(buildAsset(full(a)));
   }
   for (const [name, v] of exploded) if (doc.version >= v) exploded.delete(name);
   live.assets = kept;
@@ -500,7 +595,7 @@ function handleCollisions() {
     shot.die = Math.min(shot.die, now() + SHOT.afterHit);
     const p = shot.body.translation();
     const owner = colliderOwner.get(other);
-    puff(p, owner ? (owner.mesh.userData.mat || owner.mesh.material).color.getStyle() : '#d8d0c0');
+    puff(p, owner ? owner.color : '#d8d0c0');
     if (owner) {
       reportHit(owner.entry.name);
       flash(owner.entry);
@@ -511,7 +606,10 @@ function handleCollisions() {
 
 // Destroyed: every part becomes a short-lived dynamic body flung outward
 // from the asset's centre, then fades and shrinks away. Debris collides with
-// the world but not the player or other debris.
+// the world but not the player or other debris. Spec v2 parts degrade
+// gracefully: an instances part throws up to DEBRIS_PER_PART of its copies
+// (the rest vanish in the blast), a generated mesh splits into MESH_CHUNKS
+// slabs with small convex hulls, so a 5000-copy maze costs ~24 bodies.
 function explode(entry) {
   forgetColliders(entry);
   flashing.delete(entry);
@@ -522,13 +620,13 @@ function explode(entry) {
   centre.y = Math.max(box.min.y, centre.y - (box.max.y - box.min.y) * 0.25); // blast from low down: parts go up and out
   const radius = Math.max(0.5, box.getSize(new THREE.Vector3()).length() / 2);
   const t = now();
-  [...entry.group.children].forEach((mesh, i) => {
-    const part = entry.a.parts[i];
-    mesh.material = (mesh.userData.mat || mesh.material).clone();
-    mesh.material.transparent = true;
-    scene.attach(mesh); // keeps its world transform
-    if (debris.length >= DEBRIS.max) {
-      mesh.geometry.dispose();
+
+  // `mesh` is already in the scene at its world pose; `from` = the world
+  // point it flies away from the centre along.
+  const fling = (mesh, cd, from) => {
+    if (!cd || debris.length >= DEBRIS.max) {
+      releaseGeometry(mesh.geometry);
+      mesh.material.dispose();
       scene.remove(mesh);
       return;
     }
@@ -540,13 +638,8 @@ function explode(entry) {
     );
     // The body takes the mesh's world pose (part rotation included), so the
     // collider sits at the body origin unrotated.
-    const cd = colliderFor(part, mesh.geometry)
-      .setDensity(0.5)
-      .setFriction(0.6)
-      .setRestitution(0.25)
-      .setCollisionGroups(DEBRIS_GROUPS);
-    world.createCollider(cd, body);
-    const dir = mesh.position.clone().sub(centre);
+    world.createCollider(cd.setDensity(0.5).setFriction(0.6).setRestitution(0.25).setCollisionGroups(DEBRIS_GROUPS), body);
+    const dir = from.clone().sub(centre);
     if (dir.lengthSq() < 1e-4) dir.set(Math.random() - 0.5, 1, Math.random() - 0.5);
     dir.normalize();
     const m = body.mass();
@@ -556,11 +649,97 @@ function explode(entry) {
     body.applyImpulse({ x: dir.x * speed * m, y: (Math.abs(dir.y) * speed * 0.5 + 2 + Math.random() * 3) * m, z: dir.z * speed * m }, true);
     body.setAngvel({ x: (Math.random() - 0.5) * 10, y: (Math.random() - 0.5) * 10, z: (Math.random() - 0.5) * 10 }, true);
     debris.push({ body, mesh, born: t });
+  };
+  const fadeMat = (mat, color) => {
+    const m = mat.clone();
+    m.transparent = true;
+    if (color) m.color.set(color);
+    return m;
+  };
+
+  [...entry.group.children].forEach((obj, i) => {
+    const part = entry.a.parts[i];
+    const mat = obj.userData.mat || obj.material;
+    if (obj.isInstancedMesh) {
+      // A sample of the copies, each a real mesh sharing the base geometry
+      // (ref-counted, so the last piece to fade frees it).
+      const n = obj.count;
+      const take = Math.min(n, DEBRIS_PER_PART);
+      obj.geometry.userData.refs = take;
+      const baseColor = part.color || part.base.color || '#cccccc';
+      for (let k = 0; k < take; k++) {
+        const idx = Math.floor((k * n) / take);
+        const c = part.copies[idx];
+        const piece = new THREE.Mesh(obj.geometry, fadeMat(mat, c.c || (obj.instanceColor ? baseColor : null)));
+        obj.getMatrixAt(idx, tmpM);
+        tmpM.premultiply(obj.matrixWorld).decompose(piece.position, piece.quaternion, piece.scale);
+        piece.castShadow = true;
+        scene.add(piece);
+        fling(piece, baseCollider(part.base, c.s, obj.geometry), piece.position);
+      }
+      obj.dispose(); // its instance buffers; the geometry lives on in the pieces
+      return;
+    }
+    obj.material = fadeMat(mat);
+    scene.attach(obj); // keeps its world transform
+    if (!part.geom) {
+      fling(obj, colliderFor(part, obj.geometry), obj.position);
+      return;
+    }
+    // Generated mesh: slabs along its longest axis (triangles grouped by
+    // centroid), each its own debris piece with a small hull.
+    const pos = obj.geometry.attributes.position;
+    const col = obj.geometry.attributes.color;
+    obj.geometry.computeBoundingBox();
+    const bb = obj.geometry.boundingBox;
+    const size = bb.getSize(new THREE.Vector3());
+    const axis = size.x >= size.y && size.x >= size.z ? 'x' : size.y >= size.z ? 'y' : 'z';
+    const lo = bb.min[axis];
+    const span = size[axis] || 1;
+    const chunks = Array.from({ length: MESH_CHUNKS }, () => ({ p: [], c: [] }));
+    const tri = new THREE.Vector3();
+    for (let v = 0; v < pos.count; v += 3) {
+      tri.fromBufferAttribute(pos, v).add(tmpP.fromBufferAttribute(pos, v + 1)).add(tmpS.fromBufferAttribute(pos, v + 2)).divideScalar(3);
+      const ch = chunks[Math.min(MESH_CHUNKS - 1, Math.floor(((tri[axis] - lo) / span) * MESH_CHUNKS))];
+      for (let j = v; j < v + 3; j++) {
+        ch.p.push(pos.getX(j), pos.getY(j), pos.getZ(j));
+        if (col) ch.c.push(col.getX(j), col.getY(j), col.getZ(j));
+      }
+    }
+    const ws = obj.getWorldScale(new THREE.Vector3());
+    for (const ch of chunks) {
+      if (!ch.p.length) continue;
+      const g = new THREE.BufferGeometry();
+      const arr = new Float32Array(ch.p);
+      g.setAttribute('position', new THREE.BufferAttribute(arr, 3));
+      if (col) g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(ch.c), 3));
+      g.computeVertexNormals();
+      g.computeBoundingBox();
+      const piece = new THREE.Mesh(g, obj.material.clone());
+      piece.position.copy(obj.position);
+      piece.quaternion.copy(obj.quaternion);
+      piece.scale.copy(obj.scale);
+      piece.castShadow = true;
+      scene.add(piece);
+      const hull = RAPIER.ColliderDesc.convexHull(scaledPoints(arr, [ws.x, ws.y, ws.z], HULL_POINTS));
+      const from = g.boundingBox.getCenter(new THREE.Vector3()).applyMatrix4(obj.matrixWorld);
+      fling(piece, hull, from);
+    }
+    obj.geometry.dispose();
+    obj.material.dispose();
+    scene.remove(obj);
   });
   scene.remove(entry.group);
   const colors = entry.a.parts.map((p) => p.color || '#cccccc');
   for (let k = 0; k < 4; k++) puff(centre, colors[k % colors.length], 8, 6 + radius, 0.8, 2.5);
   puff(centre, '#fff2b0', 10, 9 + radius, 0.5, 3);
+}
+
+// Debris pieces of an instances part share one geometry: free it when the
+// last of them goes.
+function releaseGeometry(g) {
+  if (g.userData.refs !== undefined && --g.userData.refs > 0) return;
+  g.dispose();
 }
 
 function updateEffects(t, dt) {
@@ -578,7 +757,7 @@ function updateEffects(t, dt) {
     const age = t - d.born;
     if (age >= DEBRIS.life) {
       world.removeRigidBody(d.body);
-      d.mesh.geometry.dispose();
+      releaseGeometry(d.mesh.geometry);
       d.mesh.material.dispose();
       scene.remove(d.mesh);
       debris.splice(i, 1);

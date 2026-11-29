@@ -50,6 +50,12 @@ services:
       WORLD_GC_DAYS: ${WORLD_GC_DAYS:-7}
       WORLD_GC_MAX_BYTES: ${WORLD_GC_MAX_BYTES:-1000000}
       WORLD_GC_INTERVAL_S: ${WORLD_GC_INTERVAL_S:-3600}
+      # Spec v2 (docs/world.md "Spec v2"): blob storage and world budgets.
+      WORLD_BLOB_GRACE_S: ${WORLD_BLOB_GRACE_S:-3600}
+      WORLD_MAX_BODY_BYTES: ${WORLD_MAX_BODY_BYTES:-4194304}
+      WORLD_MAX_TRIANGLES: ${WORLD_MAX_TRIANGLES:-400000}
+      WORLD_MAX_INSTANCES: ${WORLD_MAX_INSTANCES:-20000}
+      WORLD_MAX_DRAWN: ${WORLD_MAX_DRAWN:-2000000}
     deploy:
       resources:
         limits:

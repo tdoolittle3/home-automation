@@ -1,0 +1,15 @@
+{
+  "name": "knot_sculpture",
+  "role": "sculpture",
+  "placement": { "at": [-30, 22], "rotate_y": 20 },
+  "parts": [
+    { "id": "plinth", "shape": "extrude", "height": 0.5, "color": "#2f3542",
+      "polygon": [[0, 3], [0.9, 1.25], [2.85, 0.93], [1.45, -0.47], [1.76, -2.43], [0, -1.5],
+                  [-1.76, -2.43], [-1.45, -0.47], [-2.85, 0.93], [-0.9, 1.25]] },
+    { "id": "knot", "shape": "tube", "radius": 0.32, "segments": 8, "samples": 600,
+      "curve": { "type": "torus_knot", "p": 3, "q": 7, "radius": 2.4, "minor": 0.9 },
+      "gradient": ["#ff3cac", "#2b86c5"],
+      "attach": { "to": "plinth", "anchor": "top", "offset": [0, 0.25, 0] } }
+  ],
+  "physics": { "body": "static", "material": "metal" }
+}

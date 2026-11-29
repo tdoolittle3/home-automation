@@ -1,0 +1,77 @@
+{
+ "name": "hedge_maze",
+ "role": "building",
+ "placement": {
+  "at": [
+   45,
+   10
+  ]
+ },
+ "parts": [
+  {
+   "id": "floor",
+   "shape": "box",
+   "size": [
+    49.6,
+    0.1,
+    49.6
+   ],
+   "color": "#cdbf9c"
+  },
+  {
+   "id": "walls",
+   "shape": "extrude",
+   "grid": [
+    "o#o#o#o#o#o#o#o#o#o#o#o#o#o#o o",
+    "# #         #             #   #",
+    "o o#o o o#o#o o#o#o#o#o o o o o",
+    "#   # #             #   # # # #",
+    "o#o o o#o#o#o#o#o#o o o#o o o o",
+    "# # # #   #       # # #   # # #",
+    "o o o#o o o o#o#o o o o o#o#o o",
+    "# #     #   #     # # #       #",
+    "o o#o#o#o#o#o o#o#o#o o#o#o#o o",
+    "#       #   #   #     #     # #",
+    "o o#o#o o o o#o o o#o#o o o#o o",
+    "#     # # #   #   #   # # #   #",
+    "o#o#o o o o#o o#o#o o#o o o o#o",
+    "#     # # # #     #     # #   #",
+    "o o o#o#o o o#o#o o o#o#o o#o o",
+    "# # #     #     #   #   #   # #",
+    "o o#o o#o#o o o#o#o#o#o o#o o o",
+    "#     #     # #           #   #",
+    "o o#o#o o#o#o o o#o o#o o#o#o#o",
+    "# #         #     # # # #     #",
+    "o o#o#o#o#o o#o#o#o o o o o#o o",
+    "#     #   # #       #   # # # #",
+    "o#o#o o o o#o o#o#o#o#o#o o o o",
+    "#   #   # #   #             # #",
+    "o o#o#o#o o o#o o#o#o#o#o#o#o o",
+    "# #       #     #     #     # #",
+    "o o o#o#o#o#o#o#o o#o o o#o o o",
+    "#   #             # # # # # # #",
+    "o o#o o#o#o#o#o#o#o o o o o o o",
+    "#     #                 #     #",
+    "o o#o#o#o#o#o#o#o#o#o#o#o#o#o#o"
+   ],
+   "cell": 1.6,
+   "height": 2.2,
+   "colors": {
+    "#": "#3f7d4a",
+    "o": "#d8c9a3"
+   },
+   "heights": {
+    "o": 2.6
+   },
+   "at": [
+    0,
+    0.1,
+    0
+   ]
+  }
+ ],
+ "physics": {
+  "body": "static",
+  "material": "stone"
+ }
+}

@@ -3,8 +3,10 @@
 `stacks/world/` serves a small low-poly 3D world on ladybird. You walk it in
 first person or fly it like a drone, from a phone or any browser. Everything
 in it is described by a JSON **asset spec**: parts (box, sphere, cylinder,
-cone), how they attach to each other, where the asset goes in the world, and
-its physics. The browser builds the meshes and the physics colliders straight
+cone, and since [spec v2](#spec-v2-generated-geometry) raw triangle meshes,
+extrusions, lathes, tubes along curves, and thousands of instanced copies),
+how they attach to each other, where the asset goes in the world, and its
+physics. The browser builds the meshes and the physics colliders straight
 from that spec.
 
 The end goal is for the Hermes agent to create the assets. A conversation
@@ -109,10 +111,12 @@ model to read and correct).
 
 | Route | Auth | What |
 |---|---|---|
-| `GET /api/describe` | – | compact world summary for a model: landmarks (name, kind, at, radius), assets (name, role, body, parts, `at`, `size` [w,h,d], world `bbox`), `extents`, `limits`, `spawn`, `destroyed` (shot-to-pieces assets still in world.json: name, role, at, by) and `invalid` (errors of assets in world.json that fail validation). ~3 KB for the seed world |
-| `POST /api/validate` | – | body = one spec. `{ok, errors, exists, summary}`. Never writes. `exists` = a POST would 409 |
+| `GET /api/describe` | – | compact world summary for a model: landmarks (name, kind, at, radius), assets (name, role, body, parts, `triangles` (+ `instances`, `drawn_triangles` when it has copies), `at`, `size` [w,h,d], world `bbox`), `extents`, `limits` (per-asset and world [budgets](#budgets)), `totals` (budget use of everything standing), `spawn`, `destroyed` (shot-to-pieces assets still in world.json: name, role, at, by) and `invalid` (errors of assets in world.json that fail validation). ~3 KB for the seed world |
+| `POST /api/validate` | – | body = one spec. `{ok, errors, exists, summary}` (summary includes the triangle / instance counts). Never writes. `exists` = a POST would 409 |
 | `GET /api/assets` | – | `{version, assets: [names], destroyed: [names]}`. `assets` = everything in world.json that isn't destroyed |
-| `GET /api/assets/:name` | – | `{ok, spec, errors, summary, version}`, plus `hp: {hp, max}` while damaged or `destroyed: {at, by}`. 404 says so if the asset was archived to the graveyard |
+| `GET /api/assets/:name` | – | `{ok, spec, errors, summary, version}`, plus `hp: {hp, max}` while damaged or `destroyed: {at, by}`. 404 says so if the asset was archived to the graveyard. `?inline=1` returns the spec with [blob](#storage-blobs) refs replaced by their data |
+| `POST /api/blobs` | token | body = one object of bulk part data (`vertices`, `faces`, `items`, …). 201/200 `{ok, hash, bytes}`. Optional: big inline data in a spec is stored as a blob automatically ([Storage](#storage-blobs)) |
+| `GET /api/blobs/:hash` | – | the blob's JSON, `Cache-Control: immutable` (content-addressed) |
 | `POST /api/assets` | token | create. 201 `{ok, name, summary, version}`; 400 invalid; 409 name taken (including by a destroyed asset — restore, PUT over it or DELETE it) |
 | `PUT /api/assets/:name` | token | **full replace** (send the whole spec; `name` may be omitted). 404 if missing, 400 if the body's name differs from the URL (rename = POST new + DELETE old). A body without `destroyed` brings a destroyed asset back |
 | `DELETE /api/assets/:name` | token | 200 `{ok, name, version}`; 404 if missing. Removes for good (no graveyard) |
@@ -126,7 +130,9 @@ Why PUT and not a merge-PATCH: `parts` is an array, and merge rules for
 arrays are exactly where a model gets surprised. GET, edit, PUT the whole
 thing.
 
-Other rules: bodies over 256 KB → 413, bad JSON or a non-object → 400,
+Other rules: spec and blob bodies over 4 MB (`WORLD_MAX_BODY_BYTES`) → 413,
+a write that would push the world past a [world budget](#budgets) → 400
+with the numbers, bad JSON or a non-object → 400,
 unknown `/api/*` routes → 404, wrong method → 405 with `Allow`. The token is
 compared in constant time.
 
@@ -187,7 +193,8 @@ clients only report hits.
 
 - **Hit points** live in the server's memory, shared by everyone, never in
   `world.json`: `maxHP = 5 + solid volume in m³`, rounded and capped at 100
-  (`maxHp()` in `spec.js`). A 1 m crate has 6, a pine 11–17, the mushroom
+  (`maxHp()` in `spec.js`; generated parts count their mesh volume, bounded
+  by their box, and instances the sum of their copies). A 1 m crate has 6, a pine 11–17, the mushroom
   house 41, anything over ~95 m³ 100. One projectile = 1 damage. An asset
   that isn't hit for `WORLD_HP_REGEN_S` (default 180 s) is back to full. A
   server restart heals everything.
@@ -200,7 +207,9 @@ clients only report hits.
   through the normal serialized, atomic write path (this bumps the version),
   then broadcasts `destroy` (`{name, by, version}`) just before the usual
   `world` event. Clients explode it on `destroy`: every part becomes a
-  short-lived dynamic body flung outward, fading out after ~3.5 s. A client
+  short-lived dynamic body flung outward, fading out after ~3.5 s (an
+  instances part throws up to 24 of its copies, a generated mesh splits into
+  6 slabs with small convex hulls, so a 5000-copy asset costs ~24 bodies). A client
   that connects later simply doesn't build it. Destroyed assets stay in
   `world.json`, are skipped by `resolveWorld`, and show up under `destroyed`
   in `/api/describe` so Hermes knows about them. Seed-world assets are
@@ -230,6 +239,9 @@ clients only report hits.
 | `WORLD_GC_DAYS` | `7` | archive destroyed assets older than this (fractions allowed) |
 | `WORLD_GC_MAX_BYTES` | `1000000` | archive oldest destroyed while world.json is bigger |
 | `WORLD_GC_INTERVAL_S` | `3600` | how often GC runs (also at startup and after each destroy) |
+| `WORLD_BLOB_GRACE_S` | `3600` | an unreferenced [blob](#storage-blobs) younger than this survives GC |
+| `WORLD_MAX_BODY_BYTES` | `4194304` | spec / blob request body limit |
+| `WORLD_MAX_TRIANGLES` / `_INSTANCES` / `_DRAWN` | `400000` / `20000` / `2000000` | [world budgets](#budgets) |
 
 **Threat model of the open hit endpoint.** Phones walking the world don't
 have `WORLD_TOKEN`, so `/hit` is the one write without it. It can only
@@ -478,7 +490,8 @@ centre of its footprint at ground level.
 | `placement.at` | `[x, z]` instead of `near` |
 | `placement.offset` | `[x, y, z]` added to the landmark or `at`. `y` > 0 drops an object from the sky |
 | `placement.rotate_y` | degrees, turns the whole asset |
-| `parts[].shape` | `box` (`size: [x,y,z]`), `sphere` (`radius`), `cylinder` / `cone` (`radius`, `height`). Max 64 parts; any dimension 0.02–60 m |
+| `parts[].shape` | `box` (`size: [x,y,z]`), `sphere` (`radius`), `cylinder` / `cone` (`radius`, `height`). Any dimension 0.02–60 m. v2 adds `mesh`, `extrude`, `lathe`, `tube`, `instances` ([Spec v2](#spec-v2-generated-geometry)). Max 256 parts (v1: 64) within the [budgets](#budgets) |
+| `parts[].repeat` | v2: many copies of this part in one draw call ([repeat](#repeat)) |
 | `parts[].scale` | `[x, y, z]`, stretches the part (a squashed sphere for a mushroom cap) |
 | `parts[].rotation` | `[x, y, z]` degrees. Attachment ignores it: a rotated part attaches as if unrotated |
 | `parts[].color` | `#rrggbb` |
@@ -493,12 +506,264 @@ centre of its footprint at ground level.
 **Colliders:** the part's own primitive (cuboid, ball, cylinder, cone). When a
 non-uniform `scale` turns it into an ellipsoid or an oval, the collider is a
 convex hull of the rendered vertices. Dynamic bodies have CCD on, so small
-fast objects don't tunnel through thin parts.
+fast objects don't tunnel through thin parts. Generated parts: see
+[Spec v2](#physics-and-shooting).
 
 **World document:** `{ name, spawn: {at: [x,y,z], yaw}, landmarks: {name:
 {at: [x,z], radius?, kind}}, assets: [spec…] }`. Landmark kinds that draw
 something: `pond`, `plaza`, `path` (discs of `radius`). `marker` is a named
 point only.
+
+## Spec v2: generated geometry
+
+v1 parts are four primitives placed one by one, which is fine for a
+mushroom house and hopeless for a maze (150+ walls, past the part cap and
+past what a model writes reliably) or anything mathematical. v2 adds
+parts that carry **generated geometry**, and is designed as a compilation
+target for code: a short script (see `stacks/world/examples/gen/`) computes
+vertices, a grid or a list of copies and emits one spec. Hand-written specs
+get expressive shortcuts too (`repeat`, named curves, ASCII grids).
+
+Every v1 spec is a valid v2 spec and resolves to exactly the same numbers.
+All of it is validated by `spec.js` with fix-it errors, and generated by
+`public/geom.js` (pure, deterministic, no three.js), so the server counts
+triangles and computes bounds and volume from exactly the triangles the
+browser draws. **No expression strings anywhere**: curves are named with
+numeric parameters, or explicit points. A formula becomes points in the
+generating script, never `eval` in the browser or server.
+
+**Placement of generated parts.** Their coordinates are part-local. `at`
+puts the part's origin (copy 0's origin for `repeat`) exactly there. With
+neither `at` nor `attach`, the part keeps its x/z and is lifted so its lowest
+point rests on y=0. `attach` works by the part's bounding box, both ways (a
+box on top of a lathe, a tube on the side of a box). `rotation` turns the
+part about its origin; `scale` stretches it (not on `instances` / grids:
+give each copy a scale instead). `color` is the fallback colour.
+
+### mesh
+
+The universal target: any surface. `vertices` `[[x,y,z],...]` (≤ 30 000,
+|coord| ≤ 100 m), `faces` `[[i,j,k],...]` or quads `[[i,j,k,l],...]`
+indexing from 0. Optional `colors` (one `#rrggbb` per vertex) or
+`face_colors` (one per face). Max 20 000 triangles per part.
+
+```json
+{ "id": "tri", "shape": "mesh", "at": [0, 0, 0],
+  "vertices": [[0,0,0], [1,0,0], [0,1,0], [0,0,1]],
+  "faces": [[0,2,1], [0,1,3], [0,3,2], [1,2,3]],
+  "colors": ["#ff0000", "#00ff00", "#0000ff", "#ffffff"] }
+```
+
+Winding: counter-clockwise seen from outside is "right", but generated
+surfaces are drawn double-sided, so a backwards face still shows. Round
+coordinates to ~3 decimals: it halves the JSON.
+
+### extrude
+
+Two forms. **Polygon:** a footprint `[[x, z], ...]` (3–200 points, any
+winding, concave fine, must not cross itself) pulled up from y=0 to
+`height`. **ASCII grid:** walls from a picture.
+
+```json
+{ "id": "walls", "shape": "extrude", "cell": 1.6, "height": 2.2,
+  "grid": ["o#o#o", "#   #", "o o#o", "#   #", "o#o#o"],
+  "colors": {"#": "#3f7d4a", "o": "#d8c9a3"}, "heights": {"o": 2.6} }
+```
+
+Rows run back (−Z) to front (+Z), columns left (−X) to right (+X), centred
+on the part origin; up to 128×128. Solid characters are `#`, or the keys of
+`colors` / `heights` when given (per-character colour and height: towers,
+voxel art). Runs of the same character are merged into boxes (a 31×31 maze
+→ 510 boxes), rendered as one InstancedMesh with one cuboid collider each.
+
+### lathe
+
+A profile `[[radius, y], ...]` (2–200 points, bottom to top) revolved
+around +Y with `segments` (3–64, default 12) and optional `angle` (< 360
+leaves a wedge open). A point with radius 0 sits on the axis: that is how
+you close a bottom or a top (no automatic caps, so a vase stays open).
+`gradient: ["#a", "#b"]` colours along the profile.
+
+```json
+{ "id": "vase", "shape": "lathe", "segments": 16, "gradient": ["#e8d8b8", "#a0704a"],
+  "profile": [[0,0], [0.6,0], [0.9,0.8], [0.4,1.6], [0.5,2]] }
+```
+
+### tube
+
+A ring of `segments` (3–32, default 8) swept along a curve with `radius`
+(optional `radius_end` tapers, `gradient` colours along the length).
+Parallel-transport frames, so no sudden twists; closed curves join without
+a seam and have no caps, open ones get flat caps. `samples` (2–2000) sets
+how finely a named curve is sampled.
+
+```json
+{ "id": "knot", "shape": "tube", "radius": 0.32, "segments": 8, "samples": 600,
+  "curve": { "type": "torus_knot", "p": 3, "q": 7, "radius": 2.4, "minor": 0.9 },
+  "gradient": ["#ff3cac", "#2b86c5"] }
+```
+
+**Curves** (used by `tube` and `repeat: curve`):
+
+| `curve` | Params | Shape |
+|---|---|---|
+| `{"points": [[x,y,z], ...], "closed"?: bool}` | 2–2000 points | your own polyline |
+| `circle` | `radius` | flat ring in the XZ plane |
+| `helix` | `radius`, `height`, `turns` (3) | coil up +Y from y=0 |
+| `spiral` | `radius`, `turns` (3), `height` (0) | Archimedean spiral, radius 0 → `radius` |
+| `torus_knot` | `radius`, `minor` (0.4 × radius), `p` (2), `q` (3) | (p, q) knot standing in the XY plane, facing front |
+| `lissajous` | `size` [x,y,z], `a` `b` `c` (3, 2, 5), `phase` (90°) | 3D Lissajous figure |
+
+### instances
+
+One shape, many copies, one draw call. `of` is the shape (any primitive,
+`mesh`, `lathe`, `tube` or polygon `extrude`, without position fields),
+`items` the copies (1–5000): `{at, rotation?, scale? (number or [x,y,z]),
+color?}`, in part coordinates.
+
+```json
+{ "id": "voxels", "shape": "instances", "of": {"shape": "box", "size": [0.36, 0.36, 0.36]},
+  "items": [{"at": [0, 0.2, 0], "color": "#ff0055"}, {"at": [0.4, 0.2, 0], "scale": 0.5}] }
+```
+
+Copies cost no unique triangles (only drawn ones), and each gets its own
+collider (a cuboid for boxes; a convex hull for generated shapes).
+
+### repeat
+
+Any primitive or generated part (not `instances` / grids) can carry
+`repeat`; it becomes an InstancedMesh of copies of that part.
+
+| `mode` | Fields | Copies |
+|---|---|---|
+| `linear` | `count`, `step` [x,y,z] | copy k at k × step (copy 0 where the part would be) |
+| `grid` | `count` [nx, ny, nz], `step` [x,y,z] | a block of copies from copy 0 |
+| `radial` | `count`, `radius`, `axis` (y), `start`/`end` (0 / +360°), `face` (true) | around the part's position; `face` turns each copy so its front faces out |
+| `curve` | `count`, `curve`, `align` (false) | evenly along a curve (explicit points: by arc length); `align` turns each copy's +Y along the curve |
+
+All modes take `rotate_step` [x,y,z] (degrees added per copy, about the
+copy's own origin), `scale_step` (each copy = previous × it, 0.5–2), and
+`colors` (cycled) or `gradient` [start, end]. Copies multiply: a polygon
+step with `rotate_step` turns about its own origin, so a wedge whose
+footprint starts 0.55 m out from the origin makes a spiral staircase
+(`examples/staircase.json`). With `attach`, the whole set is attached as one
+block.
+
+### Budgets
+
+v1 capped parts at 64. v2 caps what actually costs a phone, per asset
+(`LIMITS` in `spec.js`, shared by browser and server):
+
+| | Per asset | Why |
+|---|---|---|
+| parts | 256 | (v1: 64) one Object3D and at least one collider each |
+| unique triangles | 50 000 (20 000 per generated part) | memory, upload, trimesh colliders |
+| instance copies | 5 000 (instances + repeat + grid boxes) | colliders, matrices |
+| drawn triangles | 300 000 (copies × their shape) | per-frame vertex work |
+| dynamic colliders | 256 | a `dynamic` body with thousands of colliders is slow to simulate |
+
+World-wide soft caps (env, see [Shooting](#shooting) table): 400 000 unique
+triangles, 20 000 instances, 2 000 000 drawn triangles across everything
+standing. A write that would cross one is refused with the numbers; the
+world itself still loads. `/api/validate`, the write responses and
+`/api/describe` report `triangles`, `instances` and `drawn_triangles`, and
+describe has `limits` and `totals`.
+
+### Storage: blobs
+
+A 20 000-triangle mesh is ~1 MB of JSON. Inlined into `world.json` that
+would be re-read, re-validated and re-sent to every client on every world
+change, push the file into GC-by-size territory, and make each reload
+stringify megabytes. So:
+
+- Spec bodies may be up to **4 MB**.
+- On write, any part whose bulk fields (`vertices`, `faces`, `colors`,
+  `face_colors`, `items`, `of`, `grid`, `polygon`, `profile`, `curve`)
+  together exceed 1 KB has them moved into a **content-addressed blob**,
+  `data/blobs/<sha256>.json`, and the stored part says `"blob": "<hash>"`
+  (merged back in on read; the part's own fields win). `world.json` stays a
+  few KB per asset; the same data is stored once however many assets use it.
+- `GET /api/blobs/:hash` serves it with `Cache-Control: immutable`: a client
+  fetches each blob once, ever. The incremental reload keys on the hash, so
+  an unchanged 20k-triangle asset costs nothing on reload.
+- `POST /api/blobs` uploads one ahead of time (optional);
+  `GET /api/assets/:name?inline=1` gives the spec back with data inline, to
+  edit and PUT. A PUT with blob refs works as long as the blobs exist.
+- **GC:** the existing GC also deletes blob files that nothing in
+  `world.json` references (destroyed assets count) once they are older than
+  `WORLD_BLOB_GRACE_S` (1 h, so an uploaded-but-not-yet-used blob survives).
+  Graveyard lines store the data **inline**, so the graveyard stays
+  self-contained and blob GC never looks into it; restore from the
+  graveyard re-creates the blob.
+- Previews: the server inlines blobs before sending a spec to the renderer
+  (the preview page has no blob store).
+
+Why not just raise the limits and keep everything inline: the world file
+is the hand-editable, watched source of truth, and every client refetches
+it on every change. Big immutable data belongs next to it, not in it.
+
+### Physics and shooting
+
+- **Colliders:** a generated mesh is a **trimesh when static** (exact: you
+  walk into a vase's mouth, under a knot's loops, up a staircase) and a
+  **convex hull when dynamic** (Rapier can't simulate a moving trimesh
+  well; hull input is subsampled to ≤ 600 points). Instance copies get their
+  primitive (a cuboid per maze wall) or a convex hull of their shape,
+  shared between same-scale copies. Static assets are the sweet spot; a
+  `dynamic` one is limited to 256 colliders.
+- **HP / mass:** volume of a generated part = |signed volume| of its mesh,
+  clamped to its bounding box (exact for closed surfaces; open sheets just
+  get something smaller). Instances = sum of their copies. `mass` sets
+  density from that volume as before.
+- **Explosions** degrade gracefully: up to 24 sampled copies per instances
+  part fly as debris (sharing one ref-counted geometry), the rest vanish in
+  the blast; a generated mesh splits into 6 slabs along its longest axis,
+  each with a small hull.
+
+### Performance
+
+- One InstancedMesh per instances / repeat / grid part (one draw call
+  whatever the count), merged grid walls, no per-frame allocations added.
+- The client resolves the world first **without** geometry (keys only) and
+  generates vertex arrays only for assets that actually rebuild; `spec.js`
+  also caches generated geometry by content (48 entries). The server never
+  keeps vertex arrays (`geometry: false`), only counts and bounds.
+- Measured in headless Edge on SwiftShader (a CPU renderer, so absolute
+  numbers are far below any phone GPU; the ratios are what matter), 1280×720,
+  all six showcase assets placed next to the seed world: ~11 fps looking at
+  the empty meadow, ~11 fps looking at the maze or the 1 862-cube gyroid,
+  11.5 fps with everything in view. A 5 000-instance stress asset (5 000
+  cuboid colliders) built in ~130 ms after the POST returned; physics step
+  1.1 ms; framed full-screen it took SwiftShader from 10.9 to 6.2 fps
+  (7.1 without its shadow pass) — that is CPU vertex work, which a phone GPU
+  does in hardware. Not measured on a real phone yet.
+
+### Examples and generators
+
+`stacks/world/examples/` holds six showcase specs (not in the seed world):
+
+| File | Shows | Made by |
+|---|---|---|
+| `maze.json` | 15×15 maze, `extrude` grid with pillars (510 boxes) | `gen/maze.py` (recursive backtracker, seeded) |
+| `gyroid.json` | gyroid voxel sculpture, `instances` (1 862 cubes, height rainbow) | `gen/gyroid.py` |
+| `klein.json` | figure-8 Klein bottle, `mesh` with per-vertex colours (6 144 triangles) | `gen/klein.py` |
+| `knot.json` | (3, 7) torus-knot `tube` on a star `extrude` plinth | hand-written |
+| `minaret.json` | `lathe` tower + `repeat: radial` merlons and windows | hand-written |
+| `staircase.json` | walkable spiral stair: wedge `extrude` × `repeat` with `rotate_step`, `tube` helix rail | hand-written |
+
+```bash
+cd stacks/world/examples
+python gen/maze.py maze.json        # regenerate (deterministic)
+curl -s -XPOST -H "$T" $B/api/assets --data-binary @maze.json
+```
+
+The generators are deliberately short, dependency-free Python that prints
+one spec: they are the prototypes for the next step, where the Hermes agent
+writes this kind of script in its sandbox and posts the result. What such
+code should target: `mesh` for any f(u, v) surface, `instances` for voxels,
+swarms and scatter, an `extrude` grid for anything maze- or floor-plan-like,
+`tube` with explicit `points` for any space curve; keep within the budgets
+above and let the server do the blob storage.
 
 ## Deploy
 
@@ -581,7 +846,24 @@ root of a port, not under a sub-path.
   age / by size / periodically into `graveyard.jsonl`, restore from the
   graveyard, `WORLD_SHOOTING=off`. Timings come from the env vars above, so
   regen and GC run in milliseconds. No browser or npm install needed. Runs
-  in CI as **world tests**.
+  in CI as **world tests**. Spec v2 (`test/spec-v2.test.mjs` + the blob
+  tests at the end of `server.test.mjs`): every example validates and
+  resolves under budget, v1 parts resolve with no new fields, each new type's
+  geometry, counts (counted = generated), volume, bounds and fix-it errors,
+  repeat modes, budgets, blob merge / missing blob, `resolvedKey`; server:
+  inline data → blob + ref in `world.json`, immutable GET + 304, `?inline=1`,
+  dedupe, POST `/api/blobs`, blob GC (unreferenced removed, referenced kept),
+  graveyard keeps data inline and restore re-creates the blob, world budget
+  refusal. The two GC timing tests ("GC by size", "GC also runs
+  periodically") are flaky on Windows only, on master too.
+- **Spec v2 in the browser (manual, done for the spec-v2 PR):** the six
+  examples POSTed to a local server and walked in headless Edge: zero
+  console errors; maze walls block the player (inside and outside), the
+  entrance lets them in; the spiral stair climbs ~8 m; incremental reload
+  keeps the maze's meshes when another asset changes; the Klein bottle and
+  the gyroid shot to pieces (slabs / sampled cubes, debris faded to 0);
+  previews of every new type rendered by the unmodified preview camera, and
+  `preview.html?name=` on blob-backed assets.
 - `python -m pytest stacks/world/worldsmith`: the MCP tools against a fake
   world API and a fake vision model (needs `mcp>=2`, `httpx`, `pytest`):
   JSON-string specs, validate/place/409, the create budget, ownership and
@@ -644,6 +926,11 @@ root of a port, not under a sub-path.
    remove, restore) and the `world-builder` skill (role and placement →
    geometry → physics → preview → place). Two world cases joined the nightly
    eval.
+   - **Spec v2** (done): `mesh`, `extrude` (polygon + ASCII grid),
+     `lathe`, `tube` along named curves, `instances`, `repeat`; cost budgets
+     instead of a part cap; content-addressed blob storage.
+   - **Next: code mode.** Hermes writes a short generator script (like
+     `examples/gen/`) in its docker sandbox and posts the spec it prints.
 4. **Later:** a Blender bake renderer, simple behaviours (`spin`, `bob`,
    `door`), low-poly recreations of the cars Frigate sees (VLM caption →
    parametric car), neural mesh parts on snibbly as overnight batch jobs (they
