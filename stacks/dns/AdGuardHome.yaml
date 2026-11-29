@@ -216,7 +216,15 @@ whitelist_filters: []
 # Syntax is AdGuard rule syntax: @@||example.com^ unblocks a domain and its
 # subdomains. Pi-hole allowlist entries port over as one @@||domain^ line each —
 # see docs/dns.md -> Migrating from Pi-hole.
-user_rules: []
+#
+# The indoor SimpliCam (192.168.0.26) gets no internet names at all: every
+# lookup it makes is blocked except NTP, which is rewritten to ladybird's
+# chrony. This is a tripwire and a second layer, not the enforcement (the
+# camera has no default route - docs/cameras.md -> SimpliCam has no internet).
+# `important` lets the NTP rewrite win over the catch-all block below it.
+user_rules:
+  - "||pool.ntp.org^$dnsrewrite=192.168.0.13,client=192.168.0.26,important"
+  - "/.*/$client=192.168.0.26"
 
 # DHCP stays OFF. The router keeps handing out leases; AdGuard only answers
 # DNS. Turning this on means two DHCP servers racing on one LAN unless the
