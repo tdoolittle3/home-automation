@@ -55,6 +55,46 @@ this file applies to it:
   shutter switch does not add to that exposure, but it is the reason the camera should stay off any
   network that guests or untrusted devices use.
 
+#### SimpliCam has no internet
+
+Unlike the island cameras, the SimpliCam sits on the home LAN, where the router is a gateway.
+An audit on 2026-11-27 found the stock app (`ss001_camera`) holding a live TCP connection to
+`cb.simplisafe.com:8890` (AWS), so turning off phone-home settings had not been enough. It is now
+cut off in layers. Step 0 is a prerequisite, then the layers run strongest first:
+
+0. **The stock cloud watchdog is disabled.** `/opt/simplisafe/camera/bin/reboot.sh` reboots the
+   camera after 3 minutes without the SimpliSafe cloud, doubling the wait each time, and after the
+   third reboot it **deletes the Wi-Fi settings**. The camera then drops off the LAN and needs a
+   physical re-setup. Cutting the cloud without this step puts it in that loop (seen 2026-11-28:
+   one reboot about 4 min after the cut). The script is now a no-op; the original is
+   `reboot.sh.orig` next to it. **Never put the original back while the camera is cut off.**
+   If the camera ever resets to stock firmware, this step goes first.
+1. **No default route on the camera.** A loop started from the camera's
+   `/opt/simplisafe/camera/bin/applicationServices.sh` (persistent; lives in the private camera
+   repo, not here) runs `ip route del default` every 10 s, so DHCP renewals and Wi-Fi reconnects
+   cannot bring the route back. Only `192.168.0.0/24` stays reachable. Its kernel has no IPv6.
+2. **AdGuard blocks every name it asks for** (`user_rules` in
+   [AdGuardHome.yaml](../stacks/dns/AdGuardHome.yaml)), except `pool.ntp.org`, which resolves to
+   ladybird.
+3. **Time comes from ladybird's chrony** (`allow 192.168.0.26`, from the `host_files` role).
+
+All three live on ladybird or on the camera itself. Code running as root on the camera could undo
+layer 1. The only off-device guarantee is a gateway-less network, e.g. a Wi-Fi AP on the camera
+island, where `tcpdump -i enp45s0` sees every packet. Until then, verify from the camera's shell:
+
+```sh
+/sbin/ip route                                       # 192.168.0.0/24 only, no "default"
+/bin/busybox awk 'NR>1 && $4=="01" {print $3}' /proc/net/tcp   # peers: 0D00A8C0 (= .13) only
+/bin/ping -c1 -W2 1.1.1.1                            # "Network is unreachable"
+/usr/bin/nslookup cb.simplisafe.com                  # 0.0.0.0
+```
+
+The shell's `PATH` is nearly empty, so use full paths (`/bin/busybox <applet>` when a symlink is
+missing). ladybird has no `nc`; reach the telnet shell with `docker exec -i homeassistant` and pipe
+the commands to busybox `nc 192.168.0.26 23`, as
+[bin/simplicam_shutter.sh](../stacks/home/homeassistant/bin/simplicam_shutter.sh) does. The
+SimpliSafe app and cloud features no longer work for this camera. Home Assistant controls the shutter.
+
 ---
 
 ## Reaching a camera's web UI
