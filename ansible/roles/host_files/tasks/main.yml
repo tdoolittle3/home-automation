@@ -17,6 +17,15 @@
     line: allow 10.10.10.0/24
   notify: restart chrony
 
+# The SimpliCam has no route to the internet, so its NTP comes from here too
+# (AdGuard rewrites pool.ntp.org to ladybird for that one client).
+- name: chrony answers the SimpliCam
+  ansible.builtin.lineinfile:
+    path: /etc/chrony/chrony.conf
+    line: allow 192.168.0.26
+    insertafter: '^allow 10\.10\.10\.0/24$'
+  notify: restart chrony
+
 - name: sysctl drop-ins (panic reboot, tailscale forwarding)
   ansible.builtin.copy:
     src: "{{ repo_root }}/host/etc/sysctl.d/{{ item }}"
