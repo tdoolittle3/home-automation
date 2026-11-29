@@ -11,13 +11,17 @@ The end goal is for the Hermes agent to create the assets. A conversation
 ("a mushroom house by the pond") becomes a spec, the server validates it, and
 the result shows up live for everyone in the world. **Steps 1 and 2 are
 done: the world, the spec, live reload, a validated write API and preview
-thumbnails. There is no AI in it yet** (step 3). See [Roadmap](#roadmap).
+thumbnails, plus [shooting](#shooting) (blow up assets you don't like;
+they're kept on the server and restorable). There is no AI in it yet**
+(step 3). See [Roadmap](#roadmap).
 
 ```
 phone / browser ──http──▶ world container (:8770)
   three.js renders           serves the client + vendored three/rapier
   Rapier simulates           owns data/world.json (seeded from world.seed.json)
   spec.js resolves  ◀─SSE──  validates with the same spec.js, pushes "changed"
+  shots ──/hit (open)──▶     in-memory HP; 0 HP → "destroyed" in world.json
+                             (GC → data/graveyard.jsonl); SSE hit/destroy
                              /api/assets writes (bearer token), /api/describe
 program (later: Hermes) ──▶  /api/preview ──▶ world-preview container
                                               headless Chromium + SwiftShader
@@ -60,11 +64,18 @@ through the subnet route.
 | fly down | Shift or C | ▼ |
 | sprint (walk mode) | Shift | – |
 | walk ⇄ fly | F | FLY / WALK button |
+| shoot | left click (hold = auto-fire) | SHOOT (hold = auto-fire) |
 
 Walk mode is a capsule-shaped character with gravity. It handles steps and
 slopes, and it shoves dynamic objects when you walk into them. Fly mode turns
 gravity off but still collides with things. Fall off the world and you
 respawn.
+
+Shooting fires small fast projectiles along the crosshair (about 6.5 a
+second when held). They knock dynamic props around, and every hit on an
+asset costs it hit points. Shoot one enough and it blows up for everyone and
+is removed from the world (kept on the server, restorable). See
+[Shooting](#shooting).
 
 The HUD shows `live/offline · v<world version> · <asset count>`. A red panel
 lists any assets that failed validation. They are skipped; the rest of the
@@ -94,13 +105,16 @@ model to read and correct).
 
 | Route | Auth | What |
 |---|---|---|
-| `GET /api/describe` | – | compact world summary for a model: landmarks (name, kind, at, radius), assets (name, role, body, parts, `at`, `size` [w,h,d], world `bbox`), `extents`, `limits`, `spawn`, and `invalid` (errors of assets in world.json that fail validation). ~3 KB for the seed world |
+| `GET /api/describe` | – | compact world summary for a model: landmarks (name, kind, at, radius), assets (name, role, body, parts, `at`, `size` [w,h,d], world `bbox`), `extents`, `limits`, `spawn`, `destroyed` (shot-to-pieces assets still in world.json: name, role, at, by) and `invalid` (errors of assets in world.json that fail validation). ~3 KB for the seed world |
 | `POST /api/validate` | – | body = one spec. `{ok, errors, exists, summary}`. Never writes. `exists` = a POST would 409 |
-| `GET /api/assets` | – | `{version, assets: [names]}` |
-| `GET /api/assets/:name` | – | `{ok, spec, errors, summary, version}` |
-| `POST /api/assets` | token | create. 201 `{ok, name, summary, version}`; 400 invalid; 409 name taken |
-| `PUT /api/assets/:name` | token | **full replace** (send the whole spec; `name` may be omitted). 404 if missing, 400 if the body's name differs from the URL (rename = POST new + DELETE old) |
-| `DELETE /api/assets/:name` | token | 200 `{ok, name, version}`; 404 if missing |
+| `GET /api/assets` | – | `{version, assets: [names], destroyed: [names]}`. `assets` = everything in world.json that isn't destroyed |
+| `GET /api/assets/:name` | – | `{ok, spec, errors, summary, version}`, plus `hp: {hp, max}` while damaged or `destroyed: {at, by}`. 404 says so if the asset was archived to the graveyard |
+| `POST /api/assets` | token | create. 201 `{ok, name, summary, version}`; 400 invalid; 409 name taken (including by a destroyed asset — restore, PUT over it or DELETE it) |
+| `PUT /api/assets/:name` | token | **full replace** (send the whole spec; `name` may be omitted). 404 if missing, 400 if the body's name differs from the URL (rename = POST new + DELETE old). A body without `destroyed` brings a destroyed asset back |
+| `DELETE /api/assets/:name` | token | 200 `{ok, name, version}`; 404 if missing. Removes for good (no graveyard) |
+| `POST /api/assets/:name/hit` | **none** | a player's shots: body `{"hits": n, "client": "<id>"}`. `{ok, applied, hp, max, destroyed}`. Never writes world.json until 0 HP. 429 rate-limited, 410 already destroyed, 403 shooting off ([Shooting](#shooting)) |
+| `POST /api/assets/:name/restore` | token | un-destroy: clears `destroyed`, or brings the newest copy back from the graveyard. `{ok, restored, from: "world"\|"graveyard"}`; a standing asset just gets its HP reset (`restored: false`, no write); 400 if the spec no longer validates (e.g. its landmark is gone: PUT a fixed spec instead) |
+| `GET /api/graveyard` | – | `{total, entries: [{name, destroyed, archived, reason}]}`, newest 100 first |
 | `GET /api/preview/:name?size=512` | – | PNG of a stored asset ([Preview thumbnails](#preview-thumbnails)) |
 | `POST /api/preview?size=512` | token | PNG of an **unsaved** spec — check it before placing it |
 
@@ -129,6 +143,13 @@ curl -s -XPOST -H "$T" "$B/api/preview?size=384" --data-binary @tower.json -o to
 curl -s -XPOST -H "$T" $B/api/assets --data-binary @tower.json       # 201, live in every open client
 curl -s -XPUT  -H "$T" $B/api/assets/red_tower --data-binary @tower.json
 curl -s -XDELETE -H "$T" $B/api/assets/red_tower
+
+# shooting (no token) and restoring (token)
+curl -s -XPOST $B/api/assets/lamp_post/hit -d '{"hits":3,"client":"curl"}'   # {"ok":true,"applied":3,"hp":2,"max":5,"destroyed":false}
+curl -s -XPOST $B/api/assets/lamp_post/hit -d '{"hits":3,"client":"curl"}'   # {...,"hp":0,"destroyed":true,"version":…}
+curl -s $B/api/describe | jq .destroyed       # [{"name":"lamp_post","role":"decoration","at":"…","by":"curl"}]
+curl -s -XPOST -H "$T" $B/api/assets/lamp_post/restore   # {"ok":true,"restored":true,"from":"world",...}
+curl -s $B/api/graveyard | jq '.entries[].name'
 ```
 
 **How writes stay safe.** Every write runs in one in-process queue: re-read
@@ -144,9 +165,82 @@ identical, so it's a no-op and the version is bumped exactly once per write
 (the tests check this). That's simpler and sturdier than trying to ignore
 "our own" fs events by timing, which differ between Linux and Windows.
 
-Known limitation: each change makes clients rebuild every asset, so dynamic
-objects (crates, the ball) reset to their start positions on every write.
-Incremental rebuilds are a later improvement.
+**Incremental reload.** On every `world` event a client refetches the
+document and diffs it against what it has built, by asset name and a key
+(the resolved asset serialized: `resolveSpec` output is built in a fixed key
+order from the spec and the landmarks it references, so an unchanged asset
+always yields the same string). Unchanged assets are left alone, so a crate
+someone knocked over stays where it lies when another asset is added or
+destroyed; changed ones are rebuilt; removed ones are dropped. Landmarks are
+rebuilt only when they change. Reloads run one at a time. Physics is still
+per client: each phone simulates its own crates, so a crate you pushed is
+only moved on your screen.
+
+## Shooting
+
+Shooting is a game layer on top of the world. The server owns hit points;
+clients only report hits.
+
+- **Hit points** live in the server's memory, shared by everyone, never in
+  `world.json`: `maxHP = 5 + solid volume in m³`, rounded and capped at 100
+  (`maxHp()` in `spec.js`). A 1 m crate has 6, a pine 11–17, the mushroom
+  house 41, anything over ~95 m³ 100. One projectile = 1 damage. An asset
+  that isn't hit for `WORLD_HP_REGEN_S` (default 180 s) is back to full. A
+  server restart heals everything.
+- **Hits** go to `POST /api/assets/:name/hit`. Clients batch them (one request
+  per asset per 250 ms). The server broadcasts a `hit` SSE event
+  (`{name, hp, max, by}`) so every client flashes the asset, and it does
+  **not** bump the world version or touch the file.
+- **At 0 HP** the server soft-deletes the asset: it writes
+  `"destroyed": {"at": "<ISO time>", "by": "<client id>"}` into its spec
+  through the normal serialized, atomic write path (this bumps the version),
+  then broadcasts `destroy` (`{name, by, version}`) just before the usual
+  `world` event. Clients explode it on `destroy`: every part becomes a
+  short-lived dynamic body flung outward, fading out after ~3.5 s. A client
+  that connects later simply doesn't build it. Destroyed assets stay in
+  `world.json`, are skipped by `resolveWorld`, and show up under `destroyed`
+  in `/api/describe` so Hermes knows about them. Seed-world assets are
+  destroyable too.
+- **Restore** with `POST /api/assets/:name/restore` (token). It clears
+  `destroyed` (or brings the asset back from the graveyard, below) and resets
+  its HP. Deleting the `destroyed` field by hand works too.
+- **Garbage collection** moves destroyed assets out of `world.json` into
+  `data/graveyard.jsonl` (append-only, one line per asset:
+  `{"archived", "reason": "age"|"size", "spec": {...with destroyed}}`) when
+  they are older than `WORLD_GC_DAYS` (default 7), or, while `world.json` is
+  bigger than `WORLD_GC_MAX_BYTES` (default 1 MB), oldest destroyed first
+  until it fits. It runs at startup, every `WORLD_GC_INTERVAL_S` (default 1
+  h) and after every destroy. The graveyard line is fsynced before
+  `world.json` is replaced, so a crash in between duplicates an entry rather
+  than losing one. Restore looks in the graveyard (newest copy of that name)
+  when the asset is no longer in `world.json`. The graveyard is never
+  trimmed; at ~1–10 KB per asset that takes a long time to matter. To clear
+  it, delete the file.
+
+| Env (`.env`, all optional) | Default | |
+|---|---|---|
+| `WORLD_SHOOTING` | `on` | `off` = the hit endpoint answers 403 (clients still fire, nothing takes damage) |
+| `WORLD_HP_REGEN_S` | `180` | seconds without hits until an asset is back to full HP |
+| `WORLD_HIT_RATE` | `10` | damage/s per client id, burst 2 s worth (the client fires ~6.5/s) |
+| `WORLD_HIT_RATE_GLOBAL` | `60` | damage/s across all clients, burst 2 s worth |
+| `WORLD_GC_DAYS` | `7` | archive destroyed assets older than this (fractions allowed) |
+| `WORLD_GC_MAX_BYTES` | `1000000` | archive oldest destroyed while world.json is bigger |
+| `WORLD_GC_INTERVAL_S` | `3600` | how often GC runs (also at startup and after each destroy) |
+
+**Threat model of the open hit endpoint.** Phones walking the world don't
+have `WORLD_TOKEN`, so `/hit` is the one write without it. It can only
+subtract HP from a standing asset: at most 10 damage per request, bodies over
+1 KB → 413, a per-client token bucket and a global one. The client id in the
+body is self-chosen (it's a name for "destroyed by", not auth), so the
+global bucket is what actually bounds a script inventing ids: at the
+defaults, 60 damage/s means destroying all 13 seed assets (~180 HP) takes a
+few seconds, and nothing faster. Source IP isn't used, because behind
+Docker's port publishing it can be the bridge gateway for everyone. The
+service is LAN/tailnet-only (no port forward), so the worst an
+unauthenticated caller on the network can do is destroy assets, which are
+soft-deleted and restorable (`/restore`, or the graveyard after GC).
+Creating, changing, restoring and deleting still need the token. If that
+ever stops being acceptable, `WORLD_SHOOTING=off`.
 
 ## Preview thumbnails
 
@@ -238,6 +332,7 @@ centre of its footprint at ground level.
 | `physics.body` | `static` (default) or `dynamic` (falls, can be pushed) |
 | `physics.material` | `wood` `stone` `metal` `rubber` `ice` `default`: density, friction, bounciness |
 | `physics.mass` / `friction` / `bounciness` | overrides. `mass` (kg) sets density from total volume |
+| `destroyed` | `{at: ISO time, by?}`, set by the server when the asset is shot to pieces. The asset stays in the file but isn't built. Remove it (or `/restore`) to bring the asset back |
 
 **Colliders:** the part's own primitive (cuboid, ball, cylinder, cone). When a
 non-uniform `scale` turns it into an ellipsoid or an oval, the collider is a
@@ -311,8 +406,13 @@ root of a port, not under a sub-path.
   validate, create/duplicate/replace/delete, the file on disk after a write,
   exactly one SSE version bump per write, hand edits still picked up, a
   broken `world.json` blocking writes, request limits, previews off without
-  a renderer. No browser or npm install needed. Runs in CI as **world
-  tests**.
+  a renderer, and shooting: hits without a token that never write or bump
+  the version, the per-request clamp and both rate limits, HP regen, the
+  destroy write and its `destroy`-then-`world` event order, restore, GC by
+  age / by size / periodically into `graveyard.jsonl`, restore from the
+  graveyard, `WORLD_SHOOTING=off`. Timings come from the env vars above, so
+  regen and GC run in milliseconds. No browser or npm install needed. Runs
+  in CI as **world tests**.
 - **Preview renderer (manual):** with the server running, start
   `CHROMIUM=<chrome or msedge path> WORLD_URL=http://127.0.0.1:8770 PORT=8771
   node preview/render.mjs`, run the server with
@@ -325,7 +425,13 @@ root of a port, not under a sub-path.
   checking: assets build, dynamic crates settle, walking/jumping/flying move
   the player, an edit to `world.json` shows up live, the error panel names a
   broken asset, and touch controls work at a phone viewport. This was verified
-  for the first PR in headless Edge, desktop and phone-landscape.
+  for the first PR in headless Edge, desktop and phone-landscape. For
+  shooting, `__world.shoot()` fires one projectile from the camera and
+  `__world.shotsFired` / `hitsSent` / `debris` show what happened. The
+  shooting PR checked: projectiles, held mouse auto-fire, a shot crate moves,
+  an asset shot to 0 HP explodes in two open clients at once, a pushed crate
+  stays put across the destroy and restore reloads, restore, and a held
+  SHOOT button (real CDP touch events) at 844×390.
 
 ## Roadmap
 
@@ -334,6 +440,8 @@ root of a port, not under a sub-path.
    bearer token and atomic `world.json` writes, `/api/validate`,
    `/api/describe`, and preview thumbnails rendered by headless Chromium from
    the same client code, so no Blender is needed.
+   - **Shooting** (done): projectiles, server-side HP, destroy = soft delete
+     with explosion, restore, graveyard GC, incremental client reloads.
 3. **Hermes (next):** a `worldsmith` MCP server (`describe_world`, `validate_spec`,
    `render_preview`, `place_asset`, `update_asset`, `remove_asset`) plus a
    skill that walks through role and placement → geometry → physics →

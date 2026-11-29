@@ -14,9 +14,12 @@ export function createControls({ canvas, onToggleFly, onStart }) {
     up: false, // jump / ascend
     down: false, // descend (fly)
     sprint: false,
+    fire: false, // trigger held (left mouse / SHOOT)
     active: false, // started (pointer locked on desktop, tapped on touch)
   };
   let jumpQueued = false; // set on press, consumed by the next grounded step
+  let fireQueued = false; // same idea: a click between two frames still shoots
+  let mouseFire = false;
 
   const touch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
   const keys = new Set();
@@ -49,7 +52,20 @@ export function createControls({ canvas, onToggleFly, onStart }) {
   document.addEventListener('pointerlockchange', () => {
     state.active = document.pointerLockElement === canvas;
     start.hidden = state.active;
-    if (!state.active) keys.clear();
+    if (!state.active) {
+      keys.clear();
+      mouseFire = false;
+    }
+  });
+  // Left button shoots, but only once the mouse is locked: the click that
+  // starts the game (and locks it) doesn't fire.
+  document.addEventListener('mousedown', (e) => {
+    if (document.pointerLockElement !== canvas || e.button !== 0) return;
+    mouseFire = true;
+    fireQueued = true;
+  });
+  document.addEventListener('mouseup', (e) => {
+    if (e.button === 0) mouseFire = false;
   });
   document.addEventListener('mousemove', (e) => {
     if (document.pointerLockElement !== canvas) return;
@@ -82,7 +98,7 @@ export function createControls({ canvas, onToggleFly, onStart }) {
     'pointerdown',
     (e) => {
       if (e.pointerType !== 'touch' || !state.active) return;
-      if (e.target.closest && e.target.closest('#buttons')) return;
+      if (e.target.closest && e.target.closest('#buttons, #btn-shoot')) return;
       if (e.clientX < window.innerWidth * 0.45 && stickId === null) {
         stickId = e.pointerId;
         stickOrigin = { x: e.clientX, y: e.clientY };
@@ -130,13 +146,17 @@ export function createControls({ canvas, onToggleFly, onStart }) {
 
   // Hold-to-act buttons. Pointer capture keeps the press alive if the thumb
   // slides off the button.
-  const hold = { up: false, down: false };
-  for (const [id, key] of [['btn-up', 'up'], ['btn-down', 'down']]) {
+  // SHOOT works the same way: hold = auto-fire (main.js sets the rate).
+  const hold = { up: false, down: false, fire: false };
+  for (const [id, key] of [['btn-up', 'up'], ['btn-down', 'down'], ['btn-shoot', 'fire']]) {
     const b = $(id);
     b.addEventListener('pointerdown', (e) => {
-      b.setPointerCapture(e.pointerId);
+      try {
+        b.setPointerCapture(e.pointerId);
+      } catch {} // synthetic events (tests) have no capturable pointer
       hold[key] = true;
       if (key === 'up') jumpQueued = true;
+      if (key === 'fire') fireQueued = true;
       b.classList.add('held');
     });
     const off = () => {
@@ -174,6 +194,7 @@ export function createControls({ canvas, onToggleFly, onStart }) {
     state.up = keys.has('Space') || hold.up;
     state.down = keys.has('ShiftLeft') || keys.has('ShiftRight') || keys.has('KeyC') || hold.down;
     state.sprint = keys.has('ShiftLeft') || keys.has('ShiftRight');
+    state.fire = mouseFire || hold.fire;
     return state;
   }
 
@@ -181,6 +202,12 @@ export function createControls({ canvas, onToggleFly, onStart }) {
     const j = jumpQueued;
     jumpQueued = false;
     return j;
+  }
+
+  function consumeFire() {
+    const f = fireQueued;
+    fireQueued = false;
+    return f;
   }
 
   function consumeLook() {
@@ -198,5 +225,5 @@ export function createControls({ canvas, onToggleFly, onStart }) {
     $('btn-down').hidden = !fly;
   }
 
-  return { state, read, consumeLook, consumeJump, setFlyUI, touch };
+  return { state, read, consumeLook, consumeJump, consumeFire, setFlyUI, touch };
 }

@@ -29,10 +29,12 @@
     <div id="errors" hidden></div>
   </div>
   <div id="crosshair"></div>
+  <div id="hitbar" hidden><div id="hitbar-name"></div><div id="hitbar-track"><div id="hitbar-fill"></div></div></div>
 
   <!-- touch controls (shown only on touch devices) -->
   <div id="touch" hidden>
     <div id="stick"><div id="knob"></div></div>
+    <button id="btn-shoot" type="button">SHOOT</button>
     <div id="buttons">
       <button id="btn-fly" type="button">FLY</button>
       <button id="btn-down" type="button" hidden>▼</button>
@@ -43,9 +45,9 @@
   <div id="start">
     <div class="card">
       <h1>World</h1>
-      <p id="start-help-desktop">Click to start · WASD move · mouse look<br />
+      <p id="start-help-desktop">Click to start · WASD move · mouse look · click shoot<br />
         Space jump / up · Shift sprint / down · F walk ⇄ fly · Esc release</p>
-      <p id="start-help-touch" hidden>Left thumb move · right thumb look<br />FLY toggles drone mode</p>
+      <p id="start-help-touch" hidden>Left thumb move · right thumb look<br />SHOOT (hold for auto) · FLY toggles drone mode</p>
       <p id="start-loading">loading physics…</p>
     </div>
   </div>

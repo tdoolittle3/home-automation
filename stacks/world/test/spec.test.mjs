@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { validateSpec, resolveSpec, resolveWorld, halfExtents, assetBounds } from '../public/spec.js';
+import { validateSpec, resolveSpec, resolveWorld, halfExtents, assetBounds, maxHp } from '../public/spec.js';
 
 const landmarks = { pond: { at: [10, -5], radius: 4, kind: 'pond' } };
 const close = (a, b, eps = 1e-9) => a.every((v, i) => Math.abs(v - b[i]) < eps);
@@ -138,4 +138,32 @@ test('assetBounds: local box, rotate_y footprint, placement offset', () => {
 test('halfExtents for each shape', () => {
   assert.deepEqual(halfExtents({ shape: 'box', size: [2, 4, 6] }), [1, 2, 3]);
   assert.deepEqual(halfExtents({ shape: 'cone', radius: 1, height: 3, scale: [2, 1, 1] }), [2, 1.5, 1]);
+});
+
+test('destroyed: accepted when well-formed, skipped by resolveWorld and listed separately', () => {
+  const dead = { ...house(), name: 'ruin', destroyed: { at: '2026-11-28T17:00:00.000Z', by: 'k3x9qa' } };
+  assert.deepEqual(validateSpec(dead, landmarks), []);
+  const { assets, errors, destroyed } = resolveWorld({ landmarks, assets: [house(), dead] });
+  assert.deepEqual(errors, []);
+  assert.deepEqual(assets.map((a) => a.name), ['house']);
+  assert.deepEqual(destroyed, [{ name: 'ruin', role: null, at: '2026-11-28T17:00:00.000Z', by: 'k3x9qa' }]);
+});
+
+test('destroyed: malformed values get fix-it errors; names still count as duplicates', () => {
+  const errs = (d) => validateSpec({ ...house(), destroyed: d }, landmarks).join('\n');
+  assert.match(errs(true), /destroyed must be an object/);
+  assert.match(errs([]), /destroyed must be an object/);
+  assert.match(errs({ at: 'yesterday-ish' }), /destroyed.at must be an ISO timestamp/);
+  assert.match(errs({ at: '2026-11-28T17:00:00Z', by: 'x'.repeat(41) }), /destroyed.by/);
+  const dup = resolveWorld({ landmarks, assets: [{ ...house(), destroyed: { at: '2026-11-28T17:00:00Z' } }, house()] });
+  assert.equal(dup.assets.length, 0);
+  assert.ok(dup.errors[0].includes('duplicate asset name'));
+});
+
+test('maxHp: 5 + solid volume, clamped to 5..100', () => {
+  const box = (s) => ({ parts: [{ id: 'b', shape: 'box', size: [s, s, s] }] });
+  assert.equal(maxHp(box(1)), 6); // 1 m crate
+  assert.equal(maxHp(box(0.1)), 5); // tiny things still take a few shots
+  assert.equal(maxHp(box(10)), 100); // 1000 m³ caps at 100
+  assert.equal(maxHp(box(3)), 32);
 });

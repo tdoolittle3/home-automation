@@ -12,8 +12,10 @@ const SERVER = new URL('../server.mjs', import.meta.url).pathname.replace(/^\/([
 const TOKEN = 'test-token-123';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function startServer(env) {
+// `world` (optional) = a world.json to start from instead of the seed.
+async function startServer(env, world) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'world-test-'));
+  if (world) fs.writeFileSync(path.join(dir, 'world.json'), worldText(world));
   const proc = spawn(process.execPath, [SERVER], {
     env: { ...process.env, PORT: '0', HOST: '127.0.0.1', WORLD_DIR: dir, WORLD_TOKEN: '', PREVIEW_URL: '', ...env },
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -41,6 +43,10 @@ function stop(s) {
   fs.rmSync(s.dir, { recursive: true, force: true });
 }
 
+// Same formatting as the server's writes, so byte sizes line up in GC tests.
+const worldText = (w) => JSON.stringify(w, null, 2) + '\n';
+const SEED = JSON.parse(fs.readFileSync(new URL('../world.seed.json', import.meta.url), 'utf8'));
+
 const auth = { Authorization: `Bearer ${TOKEN}`, 'Content-Type': 'application/json' };
 const json = (obj) => JSON.stringify(obj);
 
@@ -52,11 +58,13 @@ const crate = (name = 'test_crate') => ({
   physics: { body: 'dynamic', material: 'wood' },
 });
 
-// SSE reader: collects `event: world` versions as they arrive.
+// SSE reader: collects `event: world` versions as they arrive, and every
+// event in order as {type, data}.
 async function openEvents(base) {
   const ctrl = new AbortController();
   const res = await fetch(`${base}/api/events`, { signal: ctrl.signal });
   const versions = [];
+  const events = [];
   const reader = res.body.getReader();
   const dec = new TextDecoder();
   let buf = '';
@@ -71,12 +79,14 @@ async function openEvents(base) {
           const block = buf.slice(0, i);
           buf = buf.slice(i + 2);
           const m = /^data: (.*)$/m.exec(block);
+          const t = /^event: (\w+)$/m.exec(block);
+          if (t && m) events.push({ type: t[1], data: JSON.parse(m[1]) });
           if (/^event: world$/m.test(block) && m) versions.push(JSON.parse(m[1]).version);
         }
       }
     } catch {}
   })();
-  return { versions, close: () => ctrl.abort() };
+  return { versions, events, close: () => ctrl.abort() };
 }
 
 async function waitFor(fn, ms = 3000) {
@@ -275,6 +285,210 @@ test('without WORLD_TOKEN writes are disabled (503), reads still work', async ()
     assert.match((await r.json()).error, /WORLD_TOKEN is not set/);
     assert.equal((await fetch(`${s.base}/api/describe`)).status, 200);
     assert.equal((await (await fetch(`${s.base}/healthz`)).json()).writes.startsWith('disabled'), true);
+  } finally {
+    stop(s);
+  }
+});
+
+// ---- shooting ---------------------------------------------------------------
+
+const hitReq = (base, name, body) =>
+  fetch(`${base}/api/assets/${name}/hit`, { method: 'POST', body: typeof body === 'string' ? body : json(body), headers: { 'Content-Type': 'application/json' } });
+const version = async (base) => (await (await fetch(`${base}/healthz`)).json()).version;
+const daysAgo = (d) => new Date(Date.now() - d * 86400000).toISOString();
+// A destroyed asset padded with parts so it is big enough to matter for GC-by-size.
+const ruin = (name, at, nparts = 20) => ({
+  name,
+  role: 'prop',
+  placement: { at: [30, 30] },
+  parts: Array.from({ length: nparts }, (_, i) => ({ id: `p${i}`, shape: 'box', size: [1, 1, 1], at: [0, 0.5 + i, 0], color: '#777777' })),
+  destroyed: { at, by: 'test' },
+});
+
+test('shooting: hits need no token and never write; 0 HP soft-deletes atomically with destroy-then-world events; restore needs the token', async () => {
+  const s = await startServer({ WORLD_TOKEN: TOKEN, WORLD_HIT_RATE: '1000', WORLD_HIT_RATE_GLOBAL: '1000' }, { ...SEED, assets: [...SEED.assets, crate()] });
+  try {
+    const ev = await openEvents(s.base);
+    assert.ok(await waitFor(() => ev.versions.length === 1));
+    const v0 = ev.versions[0];
+    const file = path.join(s.dir, 'world.json');
+    const before = fs.readFileSync(file, 'utf8');
+
+    // 1 m wooden crate = 6 HP. No Authorization header anywhere below.
+    let r = await hitReq(s.base, 'test_crate', { hits: 2, client: 'abc123' });
+    assert.equal(r.status, 200);
+    let body = await r.json();
+    assert.deepEqual([body.hp, body.max, body.destroyed], [4, 6, false]);
+    assert.ok(await waitFor(() => ev.events.some((e) => e.type === 'hit' && e.data.hp === 4)), 'hit event broadcast');
+    assert.deepEqual(ev.events.find((e) => e.type === 'hit').data, { name: 'test_crate', hp: 4, max: 6, by: 'abc123' });
+    assert.equal(await version(s.base), v0, 'hits do not bump the world version');
+    assert.equal(fs.readFileSync(file, 'utf8'), before, 'hits do not touch world.json');
+    assert.deepEqual((await (await fetch(`${s.base}/api/assets/test_crate`)).json()).hp, { hp: 4, max: 6 });
+
+    // the killing blow
+    r = await hitReq(s.base, 'test_crate', { hits: 4, client: 'abc123' });
+    body = await r.json();
+    assert.equal(body.destroyed, true);
+    assert.equal(body.version, v0 + 1);
+    const disk = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const dead = disk.assets.find((a) => a.name === 'test_crate');
+    assert.equal(dead.destroyed.by, 'abc123');
+    assert.ok(Number.isFinite(Date.parse(dead.destroyed.at)));
+    assert.deepEqual(fs.readdirSync(s.dir).filter((f) => f !== 'world.json'), [], 'no temp file left, nothing archived yet');
+    assert.ok(await waitFor(() => ev.versions.includes(v0 + 1)));
+    const order = ev.events.filter((e) => e.type !== 'hit').map((e) => `${e.type}:${e.data.version}`);
+    assert.deepEqual(order, [`world:${v0}`, `destroy:${v0 + 1}`, `world:${v0 + 1}`], 'destroy arrives just before its world event');
+    assert.equal(ev.events.find((e) => e.type === 'destroy').data.name, 'test_crate');
+
+    // destroyed: not standing, listed separately, can't be shot or re-created
+    const d = await (await fetch(`${s.base}/api/describe`)).json();
+    assert.ok(!d.assets.some((a) => a.name === 'test_crate'));
+    assert.deepEqual(d.destroyed.map((x) => [x.name, x.role, x.by]), [['test_crate', 'prop', 'abc123']]);
+    const list = await (await fetch(`${s.base}/api/assets`)).json();
+    assert.deepEqual(list.destroyed, ['test_crate']);
+    assert.ok(!list.assets.includes('test_crate') && list.assets.includes('mushroom_house'));
+    assert.equal((await (await fetch(`${s.base}/api/assets/test_crate`)).json()).destroyed.by, 'abc123');
+    assert.equal((await hitReq(s.base, 'test_crate', { hits: 1 })).status, 410);
+    r = await fetch(`${s.base}/api/assets`, { method: 'POST', body: json(crate()), headers: auth });
+    assert.equal(r.status, 409);
+    assert.match((await r.json()).error, /destroyed.*restore/);
+
+    // restore: token-gated, clears the field, HP back to full
+    assert.equal((await fetch(`${s.base}/api/assets/test_crate/restore`, { method: 'POST' })).status, 401);
+    r = await fetch(`${s.base}/api/assets/test_crate/restore`, { method: 'POST', headers: auth });
+    body = await r.json();
+    assert.deepEqual([r.status, body.restored, body.from, body.version], [200, true, 'world', v0 + 2]);
+    assert.ok(!('destroyed' in JSON.parse(fs.readFileSync(file, 'utf8')).assets.find((a) => a.name === 'test_crate')));
+    assert.ok((await (await fetch(`${s.base}/api/describe`)).json()).assets.some((a) => a.name === 'test_crate'));
+    assert.equal((await (await hitReq(s.base, 'test_crate', { hits: 1 })).json()).hp, 5);
+    // restoring something that stands is a no-op (no write)
+    body = await (await fetch(`${s.base}/api/assets/test_crate/restore`, { method: 'POST', headers: auth })).json();
+    assert.deepEqual([body.restored, body.version], [false, v0 + 2]);
+
+    // seed assets are destroyable too (lamp post: small, 5 HP)
+    body = await (await hitReq(s.base, 'lamp_post', { hits: 10 })).json();
+    assert.deepEqual([body.destroyed, body.max], [true, 5]);
+    ev.close();
+  } finally {
+    stop(s);
+  }
+});
+
+test('shooting: per-request damage clamp, per-client and global rate limits, small body limit', async () => {
+  const big = { ...crate('big'), physics: { body: 'static' }, parts: [{ id: 'b', shape: 'box', size: [10, 10, 10] }] };
+  // per client 5/s (burst 10), global 12/s (burst 24)
+  const s = await startServer({ WORLD_HIT_RATE: '5', WORLD_HIT_RATE_GLOBAL: '12' }, { ...SEED, assets: [...SEED.assets, big] });
+  try {
+    let body = await (await hitReq(s.base, 'big', { hits: 50, client: 'a' })).json();
+    assert.deepEqual([body.applied, body.hp, body.max], [10, 90, 100], 'clamped to 10 per request');
+    let r = await hitReq(s.base, 'big', { hits: 5, client: 'a' });
+    assert.equal(r.status, 429, 'client a used its burst');
+    assert.match((await r.json()).error, /slow down/);
+    body = await (await hitReq(s.base, 'big', { hits: 10, client: 'b' })).json();
+    assert.equal(body.applied, 10, 'another client has its own bucket');
+    body = await (await hitReq(s.base, 'big', { hits: 10, client: 'c' })).json();
+    assert.ok(body.applied >= 4 && body.applied <= 6, `global bucket nearly empty, applied ${body.applied}`);
+    // inventing new client ids doesn't get past the global bucket
+    let limited = 0;
+    for (const c of ['d', 'e', 'f']) if ((await hitReq(s.base, 'big', { hits: 10, client: c })).status === 429) limited++;
+    assert.ok(limited >= 2, `global limit held (${limited}/3 refused)`);
+
+    assert.equal((await hitReq(s.base, 'big', 'x'.repeat(2048))).status, 413);
+    assert.equal((await hitReq(s.base, 'big', { hits: 0 })).status, 400);
+    assert.equal((await hitReq(s.base, 'big', '{nope')).status, 400);
+    assert.equal((await hitReq(s.base, 'nothing_here', { hits: 1 })).status, 404);
+    assert.equal((await fetch(`${s.base}/api/assets/big/hit`)).status, 405);
+  } finally {
+    stop(s);
+  }
+});
+
+test('shooting: HP regenerates after a quiet spell; WORLD_SHOOTING=off refuses hits', async () => {
+  const s = await startServer({ WORLD_HP_REGEN_S: '0.3' }, { ...SEED, assets: [...SEED.assets, crate()] });
+  try {
+    assert.equal((await (await hitReq(s.base, 'test_crate', { hits: 3 })).json()).hp, 3);
+    await sleep(150);
+    assert.equal((await (await hitReq(s.base, 'test_crate', { hits: 1 })).json()).hp, 2, 'a hit inside the window keeps the damage');
+    await sleep(450);
+    assert.equal((await (await hitReq(s.base, 'test_crate', { hits: 1 })).json()).hp, 5, 'regenerated to 6, then hit once');
+  } finally {
+    stop(s);
+  }
+  const off = await startServer({ WORLD_SHOOTING: 'off' });
+  try {
+    const r = await hitReq(off.base, 'lamp_post', { hits: 1 });
+    assert.equal(r.status, 403);
+    assert.match((await r.json()).error, /WORLD_SHOOTING/);
+    assert.match((await (await fetch(`${off.base}/healthz`)).json()).shooting, /^off/);
+  } finally {
+    stop(off);
+  }
+});
+
+test('GC by age on startup -> graveyard.jsonl; restore works from the graveyard', async () => {
+  const s = await startServer({ WORLD_TOKEN: TOKEN }, { ...SEED, assets: [...SEED.assets, ruin('old_ruin', daysAgo(30), 2), ruin('new_ruin', daysAgo(1), 2)] });
+  try {
+    const disk = JSON.parse(fs.readFileSync(path.join(s.dir, 'world.json'), 'utf8'));
+    assert.ok(!disk.assets.some((a) => a.name === 'old_ruin'), 'older than 7 days: archived');
+    assert.ok(disk.assets.some((a) => a.name === 'new_ruin'), 'one day old: kept');
+    const lines = fs.readFileSync(path.join(s.dir, 'graveyard.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    assert.equal(lines.length, 1);
+    assert.equal(lines[0].reason, 'age');
+    assert.equal(lines[0].spec.name, 'old_ruin');
+    assert.equal(lines[0].spec.destroyed.by, 'test');
+    assert.ok(Number.isFinite(Date.parse(lines[0].archived)));
+
+    const g = await (await fetch(`${s.base}/api/graveyard`)).json();
+    assert.deepEqual([g.total, g.entries[0].name, g.entries[0].reason], [1, 'old_ruin', 'age']);
+    let r = await fetch(`${s.base}/api/assets/old_ruin`);
+    assert.equal(r.status, 404);
+    assert.match((await r.json()).error, /graveyard.*restore/);
+
+    r = await fetch(`${s.base}/api/assets/old_ruin/restore`, { method: 'POST', headers: auth });
+    const body = await r.json();
+    assert.deepEqual([r.status, body.from], [200, 'graveyard']);
+    assert.ok((await (await fetch(`${s.base}/api/describe`)).json()).assets.some((a) => a.name === 'old_ruin'));
+    assert.equal((await fetch(`${s.base}/api/assets/nobody/restore`, { method: 'POST', headers: auth })).status, 404);
+  } finally {
+    stop(s);
+  }
+});
+
+test('GC by size: oldest destroyed first, only as many as needed, and again after a destroy', async () => {
+  const base = { ...SEED, assets: [...SEED.assets, crate()] };
+  const a = ruin('ruin_a', daysAgo(3));
+  const b = ruin('ruin_b', daysAgo(2));
+  const limit = Buffer.byteLength(worldText({ ...base, assets: [...base.assets, b] }));
+  const s = await startServer({ WORLD_GC_MAX_BYTES: String(limit), WORLD_HIT_RATE: '1000' }, { ...base, assets: [...base.assets, a, b] });
+  try {
+    const names = () => JSON.parse(fs.readFileSync(path.join(s.dir, 'world.json'), 'utf8')).assets.map((x) => x.name);
+    const grave = () => fs.readFileSync(path.join(s.dir, 'graveyard.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    assert.ok(!names().includes('ruin_a') && names().includes('ruin_b'), 'removing the oldest was enough');
+    assert.deepEqual(grave().map((l) => [l.spec.name, l.reason]), [['ruin_a', 'size']]);
+
+    // destroying the crate adds a `destroyed` field -> over the limit again ->
+    // the next-oldest destroyed asset (ruin_b, not the fresh crate) goes
+    const v = await version(s.base);
+    assert.equal((await (await hitReq(s.base, 'test_crate', { hits: 6 })).json()).destroyed, true);
+    assert.ok(await waitFor(() => grave().length === 2), 'GC ran after the destroy');
+    assert.deepEqual(grave()[1].spec.name, 'ruin_b');
+    // (the graveyard append lands just before the world.json rename)
+    assert.ok(await waitFor(() => !names().includes('ruin_b')));
+    assert.ok(names().includes('test_crate'));
+    assert.equal(await version(s.base), v + 2, 'destroy write + GC write');
+  } finally {
+    stop(s);
+  }
+});
+
+test('GC also runs periodically (WORLD_GC_INTERVAL_S)', async () => {
+  const s = await startServer({ WORLD_GC_DAYS: String(0.5 / 86400), WORLD_GC_INTERVAL_S: '0.2' }, { ...SEED, assets: [...SEED.assets, crate()] });
+  try {
+    assert.equal((await (await hitReq(s.base, 'test_crate', { hits: 6 })).json()).destroyed, true);
+    const gy = path.join(s.dir, 'graveyard.jsonl');
+    assert.ok(await waitFor(() => fs.existsSync(gy), 3000), 'archived by the periodic sweep once 0.5 s old');
+    assert.equal(JSON.parse(fs.readFileSync(gy, 'utf8').trim()).reason, 'age');
+    assert.deepEqual((await (await fetch(`${s.base}/api/describe`)).json()).destroyed, []);
   } finally {
     stop(s);
   }
