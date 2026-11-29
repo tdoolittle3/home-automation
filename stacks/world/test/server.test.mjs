@@ -119,6 +119,17 @@ test('reads are open: healthz, world, describe', async () => {
   assert.ok(JSON.stringify(d).length < 8000, `describe is ${JSON.stringify(d).length} bytes`);
 });
 
+test('created_by: stored, shown in describe, validated', async () => {
+  let r = await fetch(`${S.base}/api/assets`, { method: 'POST', body: json({ ...crate('by_crate'), created_by: 'hermes' }), headers: auth });
+  assert.equal(r.status, 201);
+  const d = await (await fetch(`${S.base}/api/describe`)).json();
+  assert.equal(d.assets.find((a) => a.name === 'by_crate').created_by, 'hermes');
+  assert.ok(!('created_by' in d.assets.find((a) => a.name === 'mushroom_house')), 'seed assets have no creator');
+  r = await fetch(`${S.base}/api/validate`, { method: 'POST', body: json({ ...crate('x'), created_by: 'Hermes Bot' }) });
+  assert.match((await r.json()).errors.join(' '), /created_by must be a short id/);
+  assert.equal((await fetch(`${S.base}/api/assets/by_crate`, { method: 'DELETE', headers: auth })).status, 200);
+});
+
 test('writes need the bearer token', async () => {
   let r = await fetch(`${S.base}/api/assets`, { method: 'POST', body: json(crate()), headers: { 'Content-Type': 'application/json' } });
   assert.equal(r.status, 401);

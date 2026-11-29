@@ -26,7 +26,7 @@ plan for what runs.
 | 📺 **Puts alerts on the TVs** | Fire TVs run the Ladybird screensaver app and show banners for people in the driveway, leaks and overnight doors, through a LAN ntfy; a watchdog keeps them provisioned ([tv-fleet.md](docs/tv-fleet.md)). |
 | 🎙 **Listens** | The dashboard's mic goes through whisper.cpp on ladybird to the assistant ([stt.md](docs/stt.md)). |
 | 💻 **Herds coding agents** | A devbox container runs Pi coding agents in Herdr terminal workspaces against snibbly's LLMs, driven from the phone over Tailscale ([devbox.md](docs/devbox.md)). |
-| 🧊 **Hosts a tiny 3D world** | A low-poly world you walk or fly through from a phone, built from JSON asset specs with real physics. The groundwork for the Hermes agent building things in it ([world.md](docs/world.md)). |
+| 🧊 **Hosts a tiny 3D world** | A low-poly world you walk or fly through from a phone, built from JSON asset specs with real physics. Ask the Hermes agent in Telegram to build something and it shows a preview, then places it ([world.md](docs/world.md)). |
 | 🍿 **Serves the media** | Jellyfin for films and TV, with a live-TV guide rebuilt nightly. |
 | 🖼️ **Keeps the photos** | Immich — a self-hosted photo library that replaces the cloud one. |
 | 🛡️ **Filters the ads** | AdGuard Home answers DNS for the whole house, so ads are gone on every device without installing anything on them. |
@@ -135,7 +135,7 @@ Full notes, the hardware inventory and what is still unconfirmed: [system atlas]
 | voice input for the assistant | [stt.md](docs/stt.md) |
 | the LoRa mesh node | [meshtastic.md](docs/meshtastic.md) |
 | run coding agents on the server | [devbox.md](docs/devbox.md) — herdr, pi, collie, the phone workflow |
-| build things in the 3D world | [world.md](docs/world.md) — asset spec, controls, roadmap to Hermes-built assets |
+| build things in the 3D world | [world.md](docs/world.md) — asset spec, controls, worldsmith (Hermes builds from Telegram) |
 | add a TV, or change what the TVs show | [tv-fleet.md](docs/tv-fleet.md) — inventory, provisioning, watchdog, ntfy topics + priorities |
 
 ## The machines

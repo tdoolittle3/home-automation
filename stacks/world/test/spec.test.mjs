@@ -160,6 +160,12 @@ test('destroyed: malformed values get fix-it errors; names still count as duplic
   assert.ok(dup.errors[0].includes('duplicate asset name'));
 });
 
+test('created_by: optional short id', () => {
+  assert.deepEqual(validateSpec({ ...house(), created_by: 'hermes' }, landmarks), []);
+  for (const bad of ['', 'Hermes', 42, 'x'.repeat(41)])
+    assert.match(validateSpec({ ...house(), created_by: bad }, landmarks).join(' '), /created_by must be a short id/);
+});
+
 test('maxHp: 5 + solid volume, clamped to 5..100', () => {
   const box = (s) => ({ parts: [{ id: 'b', shape: 'box', size: [s, s, s] }] });
   assert.equal(maxHp(box(1)), 6); // 1 m crate

@@ -179,6 +179,41 @@ check it out in the `~/src/hermes-agent` clone, rebuild the image, `up -d`, then
   descriptions/instructions and in the `camera-archive` skill
   (`skills/homelab/camera-archive/`, installed to `data/skills/homelab/` like
   radio-logs). If routing regresses, sharpen those, not the prompt.
+- **World builder** (MCP): `worldsmith` on ladybird `:8772` (world stack,
+  [docs/world.md "Hermes: worldsmith"](world.md#hermes-worldsmith)) exposes
+  `mcp_worldsmith_*` — describe_world, list_assets, get_asset, spec_reference,
+  validate_spec, render_preview, place_asset, update_asset, remove_asset,
+  restore_asset — and the `world-builder` skill walks the agent through
+  placement → geometry → physics → validate → preview → confirm → place.
+  **Why this is an Operator tool:** it writes only to a toy world, through a
+  validated API, with no shell, no code execution and no path to anything
+  else on the box; the world token stays inside the worldsmith container.
+  Every write is undoable (removes are soft deletes that land in the
+  graveyard, updates can be updated back), creates are capped per hour, and
+  update/remove refuse assets the agent didn't build unless it passes
+  `force` (the skill limits that to an asset the user named). Worst case for
+  a confused or injected agent: junk in the 3D world, cleaned up by hand.
+  Previews reach Telegram as a `MEDIA:/opt/data/reports/world/<file>.png`
+  line in the reply (the gateway attaches local files named that way); the
+  critique comes from vlm-8b, which loads beside coder-30b instead of
+  evicting it.
+  **Day-two apply after the PR merges** (converge syncs the skill, SOUL.md
+  and the world stack; the live `data/config.yaml` is not synced):
+  1. world stack: `VLM_API_KEY` in `/opt/stacks/world/.env`, then
+     `cd /opt/stacks/world && docker compose up -d --build` (docs/world.md "Deploy").
+  2. add the `worldsmith:` entry from `config.yaml.example`'s `mcp_servers:`
+     block to `data/config.yaml` (back it up first), then
+     `docker compose restart gateway` in `/opt/stacks/hermes`.
+  3. `docker exec hermes hermes tools list` should show
+     `worldsmith` with its tools enabled.
+  4. test in a **fresh** Telegram topic (`/topic`, or `/new`) — a long
+     session anchors on the tools it has already used and may never reach for
+     the new ones: "build a small stone well by the pond". Expect a photo and
+     a critique, then "Place it?".
+  5. nightly eval: the cron runs `data/scripts/hermes_eval.py`, which converge
+     does not install — `cp scripts/hermes_eval.py scripts/hermes_eval_questions.json data/scripts/`
+     (then `docker exec -u 1000 -e EVAL_ONLY=world_landmarks,world_build hermes python3 /opt/data/scripts/hermes_eval.py`
+     once with `REPORT_DIR=/tmp/evaltest` to see both pass).
 - **Service restart**: a narrow tool/skill with a fixed allowlist of unit names,
   not raw shell. Services on ladybird restart locally; snibbly services
   (llama-swap, vision) restart over SSH — the tool must know which host owns each.
@@ -301,8 +336,18 @@ every night and grades the answers against ground truth fetched at eval time.
   `data/skills` read-only at `/opt/data/skills` (`terminal.docker_volumes`). The first one is
   `radio-logs/scripts/adsb_summary.py N` (last N minutes, midnight-safe).
 - **Questions cover:** camera history (tags, captions, named days, an honest "no"),
-  role knowledge (vision worker vs Frigate), and routing (garage state → HA,
-  aircraft → radio logs, never the cameras). Each has a `why` saying what a failure means.
+  role knowledge (vision worker vs Frigate), routing (garage state → HA,
+  aircraft → radio logs, never the cameras), and the world builder: "what
+  landmarks are in the 3D world?" (worldsmith, names a real landmark) and
+  "build a small red mailbox … name it eval_mailbox, just build it" (must call
+  `validate_spec` and `place_asset`; ground truth = the asset is in the world
+  with `created_by: "hermes"`, read from the open world API at
+  `WORLD_URL`). That build really lands in the live world around 03:15 and
+  shows up for everyone for up to an hour: worldsmith deletes `eval_*`
+  assets it built an hour after it first sees them, so the eval needs no
+  token and the name is free the next night. Running the eval twice within
+  that hour makes the second build hit "name taken" (a fail that isn't the
+  agent's fault). Each has a `why` saying what a failure means.
   Add one when a real conversation goes wrong: a failing question is the regression test.
 - **Output:** `reports/hermes-eval/<date>.html` + `.json`, `latest.html` and
   `history.jsonl` (trend), served at

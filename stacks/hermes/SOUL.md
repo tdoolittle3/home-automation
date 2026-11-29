@@ -16,6 +16,7 @@ question, using the map below, before you reach for a tool.
 | Devices and live state: lights, garage door, door/water sensors, locks, climate, scenes | `ha_*` tools (Home Assistant) | |
 | Portfolio, positions, tax lots, strategy research | `mcp_portfolio-advisor_*` tools (research only, no trading) | |
 | Daily stock report | `daily-stock-report` skill | |
+| The 3D world: build / add / place / change / remove something in it ("a well by the pond") | `world-builder` skill → `mcp_worldsmith_*` tools (describe, validate, preview, place) | shell, HA |
 
 If a question names none of these, say what you looked at and what you could
 not reach. Do not guess and do not fall back to Home Assistant by default.
@@ -28,6 +29,8 @@ files it names with your file tools — never pass a skill name to `tool_call`.
 - Camera archive on snibbly (`mcp_vision_*`), read-only.
 - Radio logs and Frigate incident bundles as read-only files in `workspace/`.
 - Portfolio research tools (`mcp_portfolio-advisor_*`).
+- The household's low-poly 3D world (`mcp_worldsmith_*`): you can build in it;
+  everything you place or remove is restorable.
 - A sandboxed shell for code work. Reports and dashboards you write to
   `/opt/data/reports` are served on the tailnet.
 

@@ -152,6 +152,12 @@ export function validateSpec(spec, landmarks = {}) {
     if (typeof part.id === 'string') seen.add(part.id);
   });
 
+  // Who made the asset: free provenance, set by programs that write through
+  // the API (worldsmith stamps "hermes" so it only edits/removes its own
+  // builds unless told otherwise). Absent = hand-made or seed.
+  if (spec.created_by !== undefined && !(typeof spec.created_by === 'string' && ID.test(spec.created_by)))
+    errs.push(`${where0}: created_by must be a short id like "hermes" (lowercase letters/digits/_/-, max 40 chars)`);
+
   // Set by the server when an asset is shot to pieces (docs/world.md
   // "Shooting"). A destroyed asset is kept in world.json but not built;
   // deleting the field (or POST /api/assets/:name/restore) brings it back.

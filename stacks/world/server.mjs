@@ -345,10 +345,13 @@ function describe() {
     if (Array.isArray(lm.at)) grow(lm.at[0] - rad, lm.at[1] - rad, lm.at[0] + rad, lm.at[1] + rad);
     return { name, kind: lm.kind || null, at: lm.at, radius: lm.radius ?? null };
   });
+  // created_by is a top-level spec field resolveSpec doesn't carry, so look
+  // it up in the document (worldsmith uses it to tell its own builds apart).
+  const by = new Map((w.assets || []).filter((a) => a && a.created_by).map((a) => [a.name, a.created_by]));
   const assets = state.assets.map((a) => {
     const s = summarize(a);
     grow(s.bbox.min[0], s.bbox.min[2], s.bbox.max[0], s.bbox.max[2]);
-    return { name: a.name, role: a.role, ...s };
+    return { name: a.name, role: a.role, ...(by.has(a.name) ? { created_by: by.get(a.name) } : {}), ...s };
   });
   const fin = (v) => (Number.isFinite(v) ? r1(v) : 0);
   return {

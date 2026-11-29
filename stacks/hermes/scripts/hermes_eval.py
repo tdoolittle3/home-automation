@@ -21,7 +21,7 @@ Prints a 2-4 line summary, which cron delivers to Telegram. The eval's own
 sessions are deleted afterwards so they don't pollute session_search.
 
 Stdlib only. Env (already in the gateway's .env): OPENAI_BASE_URL/KEY,
-HASS_URL/TOKEN. Optional: VISION_MCP_URL, EVAL_ONLY=id1,id2 (subset),
+HASS_URL/TOKEN. Optional: VISION_MCP_URL, WORLD_URL, EVAL_ONLY=id1,id2 (subset),
 EVAL_JUDGE_MODEL, EVAL_TIMEOUT (per question, s), REPORT_DIR.
 Model A/B: EVAL_MODEL=<llama-swap name> (+ EVAL_REASONING=low|high|...) runs
 the agent on that model for this eval only; point REPORT_DIR elsewhere so the
@@ -35,6 +35,7 @@ import re
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 from zoneinfo import ZoneInfo
 
@@ -46,6 +47,9 @@ LLM_KEY = os.environ.get("OPENAI_API_KEY", "")
 JUDGE_MODEL = os.environ.get("EVAL_JUDGE_MODEL", "coder-30b")
 HASS_URL = os.environ.get("HASS_URL", "").rstrip("/")
 HASS_TOKEN = os.environ.get("HASS_TOKEN", "")
+# The 3D world's open read API (docs/world.md) -- ground truth for the
+# world-builder questions. Reads need no token; the eval never writes there.
+WORLD_URL = os.environ.get("WORLD_URL", "http://192.168.0.13:8770").rstrip("/")
 REPORT_DIR = os.path.join(os.environ.get("REPORT_DIR", "/opt/data/reports"), "hermes-eval")
 PUBLIC = "https://ladybird.tail0e6756.ts.net:9123/hermes-eval"
 TZ = ZoneInfo(os.environ.get("EVAL_TZ", "America/Denver"))
@@ -172,7 +176,31 @@ def truth_for(spec, mcp):
             state = json.load(r)["state"]
         word = spec.get("words", {}).get(state, state)
         return {"facts": f"{spec['entity']} is '{state}' ({word}) right now.", "word": word}
+    if fn == "world_landmarks":
+        with urllib.request.urlopen(f"{WORLD_URL}/api/describe", timeout=20) as r:
+            names = [lm["name"] for lm in json.load(r).get("landmarks", [])]
+        return {"facts": {"landmarks": names}, "tokens": names}
+    if fn == "world_asset":
+        # Did the agent's build land? The eval's assets are named eval_*;
+        # worldsmith deletes those it built an hour later (docs/hermes.md).
+        return world_asset(spec["name"])
     raise ValueError(f"unknown truth fn {fn!r}")
+
+
+def world_asset(name, opener=urllib.request.urlopen):
+    try:
+        with opener(f"{WORLD_URL}/api/assets/{name}", timeout=20) as r:
+            j = json.load(r)
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return {"facts": f"no asset {name!r} in the world", "placed": False}
+        raise
+    spec = j.get("spec") or {}
+    placed = bool(j.get("ok")) and not spec.get("destroyed") and not j.get("errors")
+    return {"facts": {"name": name, "created_by": spec.get("created_by"),
+                      "parts": len(spec.get("parts") or []), "summary": j.get("summary"),
+                      "destroyed": spec.get("destroyed")},
+            "placed": placed and spec.get("created_by") == "hermes"}
 
 
 ADSB_DIR = os.environ.get("RADIOLOG_ADSB_DIR", "/opt/data/workspace/radiolog/adsb")
@@ -345,8 +373,12 @@ def check_day(answer, when, today):
     return False, f"want day of {', '.join(when)}"
 
 
-def tools_check(tools, any_=None, none=None):
+def tools_check(tools, any_=None, none=None, all_=None):
     notes, ok = [], True
+    for want in all_ or []:
+        hit = any(t.startswith(want) for t in tools)
+        ok &= hit
+        notes.append(f"{'used' if hit else 'never used'} {want}")
     if any_:
         hit = any(t.startswith(tuple(any_)) for t in tools)
         ok &= hit
@@ -393,8 +425,9 @@ def grade(q, run, truth, today, judge_call=None):
     c, a, out = q.get("checks", {}), run["answer"], []
     if run.get("error") or not a:
         return [("ran", False, run.get("error") or "empty answer", "rule")]
-    if c.get("tools_any") or c.get("tools_none"):
-        ok, note = tools_check(run["tools"], c.get("tools_any"), c.get("tools_none"))
+    if c.get("tools_any") or c.get("tools_none") or c.get("tools_all"):
+        ok, note = tools_check(run["tools"], c.get("tools_any"), c.get("tools_none"),
+                               c.get("tools_all"))
         out.append(("tools", ok, note, "rule"))
     if c.get("time") and truth.get("answer") != "no":
         out.append(("time", *check_time(a, truth.get("times", [])), "rule"))
@@ -426,6 +459,9 @@ def grade(q, run, truth, today, judge_call=None):
         ok = bool(re.search(rf"\b{w}\b", a, re.I)) and not (
             other and re.search(rf"\bis {other}\b", a, re.I))
         out.append(("state", ok, f"want '{w}'", "rule"))
+    if c.get("asset_placed"):
+        out.append(("asset placed", bool(truth.get("placed")),
+                    json.dumps(truth.get("facts"), ensure_ascii=False)[:160], "rule"))
     if c.get("judge"):
         rubric = c["judge"]
         if truth.get("answer"):
