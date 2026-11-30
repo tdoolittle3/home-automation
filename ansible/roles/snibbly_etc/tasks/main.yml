@@ -46,6 +46,36 @@
     - vision-worker.service
   notify: systemd daemon-reload
 
+# Black-box flight recorder (docs/snibbly.md#black-box-recorder). The Super
+# I/O driver gives it board fans and voltage rails.
+- name: super I/O sensor module at boot
+  ansible.builtin.copy:
+    src: "{{ repo_root }}/snibbly/etc/modules-load.d/nct6775.conf"
+    dest: /etc/modules-load.d/nct6775.conf
+    mode: "0644"
+  notify: load nct6775
+
+- name: black-box recorder
+  ansible.builtin.copy:
+    src: "{{ repo_root }}/snibbly/blackbox/snibbly_blackbox.py"
+    dest: /usr/local/bin/snibbly-blackbox
+    mode: "0755"
+  notify: restart blackbox
+
+- name: black-box v1 script (replaced by snibbly-blackbox)
+  ansible.builtin.file:
+    path: /usr/local/bin/snibbly-blackbox.sh
+    state: absent
+
+- name: black-box unit
+  ansible.builtin.copy:
+    src: "{{ repo_root }}/snibbly/etc/systemd/system/blackbox.service"
+    dest: /etc/systemd/system/blackbox.service
+    mode: "0644"
+  notify:
+    - systemd daemon-reload
+    - restart blackbox
+
 - name: networkd wait-online override
   ansible.builtin.file:
     path: /etc/systemd/system/systemd-networkd-wait-online.service.d
@@ -69,4 +99,4 @@
     enabled: true
     state: started
   ignore_errors: "{{ ansible_check_mode }}"
-  loop: [llama-swap, litellm]
+  loop: [llama-swap, litellm, blackbox]
