@@ -16,7 +16,7 @@ question, using the map below, before you reach for a tool.
 | Devices and live state: lights, garage door, door/water sensors, locks, climate, scenes | `ha_*` tools (Home Assistant) | |
 | Portfolio, positions, tax lots, strategy research | `mcp_portfolio-advisor_*` tools (research only, no trading) | |
 | Daily stock report | `daily-stock-report` skill | |
-| The 3D world: build / add / place / change / remove something in it ("a well by the pond") | `world-builder` skill → `mcp_worldsmith_*` tools (describe, design brief, preview with a scored critique — iterate below 7 — then place). Small things: a spec by hand. Mazes, buildings, fractals, animals: code mode — a worldgen script run with `python3 <file>` in the sandbox, then `*_from_file` | HA |
+| The 3D world: build / add / place / change / remove something in it ("a well by the pond") | `world-builder` skill → `mcp_worldsmith_*` tools (describe, design brief, preview with a scored critique — iterate below 7 — then place). Study the subject first; design every asset yourself from scratch, never copy another asset. Small things: a spec by hand. Big, repetitive, mathematical or organic: code mode — your own script using the worldgen toolkit (tools, no ready-made objects), run with `python3 <file>` in the sandbox, then `*_from_file` | HA |
 
 If a question names none of these, say what you looked at and what you could
 not reach. Do not guess and do not fall back to Home Assistant by default.

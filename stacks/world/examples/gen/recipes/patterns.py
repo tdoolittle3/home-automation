@@ -2,7 +2,8 @@
 call, up to 5000 copies; mind drawn triangles = copies x shape, max 300 000:
 a box is 12, a sphere 120).
 
-    from worldgen import patterns as P, spec as S
+    from recipes import patterns as P
+    from worldgen import spec as S
     items = P.phyllotaxis(600, spacing=0.12)
     S.write(S.asset("sunflower", [S.instances("seeds", {"shape": "sphere", "radius": 0.06}, items)],
                     near="plaza"))
@@ -18,9 +19,12 @@ if __name__ == "__main__" and not __package__:
     import sys
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import recipes  # noqa: E402,F401  puts the toolkit (the skill's worldgen) on sys.path
+
 import math
 import random
 
+from worldgen import geometry as G
 from worldgen import spec as S
 
 TAU = 2 * math.pi
@@ -72,27 +76,8 @@ def galaxy(n=2500, arms=2, radius=8.0, twist=0.85, thickness=0.5, seed=3):
     return out
 
 
-def ring(n, radius, y=0.0, face=True):
-    """n copies evenly round a circle, optionally turned to face outward."""
-    return [S.item([radius * math.sin(TAU * k / n), y, radius * math.cos(TAU * k / n)],
-                   rotation=[0, math.degrees(TAU * k / n), 0] if face else None) for k in range(n)]
-
-
-def scatter(n, radius, seed=1, min_gap=0.0, scale=(0.6, 1.4), colors=None):
-    """Seeded random copies on the ground inside a disc (rocks, flowers,
-    trees), optionally at least min_gap apart."""
-    rnd = random.Random(seed)
-    out, pts, tries = [], [], 0
-    while len(out) < n and tries < n * 50:
-        tries += 1
-        r, a = radius * math.sqrt(rnd.random()), rnd.uniform(0, TAU)
-        p = (r * math.cos(a), r * math.sin(a))
-        if min_gap and any(math.dist(p, q) < min_gap for q in pts):
-            continue
-        pts.append(p)
-        out.append(S.item([p[0], 0, p[1]], rotation=[0, rnd.uniform(0, 360), 0], scale=rnd.uniform(*scale),
-                          color=rnd.choice(colors) if colors else None))
-    return out
+ring = G.ring  # moved to the toolkit (generic)
+scatter = G.scatter
 
 
 def pattern_spec(name, kind="galaxy", **place):

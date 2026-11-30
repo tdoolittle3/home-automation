@@ -21,7 +21,7 @@ Prints a 2-4 line summary, which cron delivers to Telegram. The eval's own
 sessions are deleted afterwards so they don't pollute session_search.
 
 Stdlib only. Env (already in the gateway's .env): OPENAI_BASE_URL/KEY,
-HASS_URL/TOKEN. Optional: VISION_MCP_URL, WORLD_URL, WORLD_GALLERY, EVAL_ONLY=id1,id2 (subset),
+HASS_URL/TOKEN. Optional: VISION_MCP_URL, WORLD_URL, WORLD_GALLERY, WORLD_REPORTS, EVAL_ONLY=id1,id2 (subset),
 EVAL_JUDGE_MODEL, EVAL_TIMEOUT (per question, s), REPORT_DIR.
 Model A/B: EVAL_MODEL=<llama-swap name> (+ EVAL_REASONING=low|high|...) runs
 the agent on that model for this eval only; point REPORT_DIR elsewhere so the
@@ -191,7 +191,7 @@ def truth_for(spec, mcp):
     raise ValueError(f"unknown truth fn {fn!r}")
 
 
-def world_asset(name, opener=urllib.request.urlopen, gallery=None):
+def world_asset(name, opener=urllib.request.urlopen, gallery=None, reports=None):
     try:
         with opener(f"{WORLD_URL}/api/assets/{name}", timeout=20) as r:
             j = json.load(r)
@@ -207,7 +207,99 @@ def world_asset(name, opener=urllib.request.urlopen, gallery=None):
             "placed": placed and spec.get("created_by") == "hermes",
             "parts": len(spec.get("parts") or []),
             "shapes": sorted({p.get("shape") for p in spec.get("parts") or [] if isinstance(p, dict) and p.get("shape")}),
-            "gallery": world_gallery_entry(name, gallery)}
+            "gallery": world_gallery_entry(name, gallery),
+            "copied": copied_geometry(spec, world_doc_assets(opener)),
+            "source": generator_source(name, reports)}
+
+
+# ---------------- originality (docs/world.md "Code mode: tools, not templates")
+#
+# The agent must design its own assets: no copying another asset's stored
+# geometry, no calling the reference recipes (ready-made mazes, animals,
+# buildings, named surfaces) that used to ship in its skill. They were moved
+# out of the sandbox, so an import of them can only fail -- the check still
+# looks, so a regression (someone copying them back) shows up as a failure.
+
+PRESET_MODULES = ("creatures", "architecture", "maze", "fractals", "surfaces", "curves", "patterns")
+# "from worldgen import a, b" (or a parenthesised list over several lines;
+# a ";" ends it too, for one-line scripts), "from worldgen.x import",
+# "import worldgen.x", and anything from the recipes package
+PRESET_RE = re.compile(
+    r"(?:^|;)\s*(?:from\s+worldgen\s+import\s+(?P<names>\([^)]*\)|[^\n#;]+)"
+    r"|from\s+worldgen\.(?P<sub>\w+)\s+import"
+    r"|import\s+worldgen\.(?P<mod>\w+)"
+    r"|(?:from|import)\s+(?P<rec>recipes)\b)", re.M)
+
+
+def world_doc_assets(opener=urllib.request.urlopen):
+    """Every asset in the stored world document (open read API), or []."""
+    try:
+        with opener(f"{WORLD_URL}/api/world", timeout=20) as r:
+            return ((json.load(r) or {}).get("world") or {}).get("assets") or []
+    except (OSError, ValueError, AttributeError):
+        return []
+
+
+def copied_geometry(spec, assets):
+    """[(part id, source asset)] for parts whose stored geometry (blob ref)
+    belongs to an asset the agent didn't build."""
+    foreign = {}
+    for a in assets:
+        if isinstance(a, dict) and a.get("created_by") != "hermes" and a.get("name") != spec.get("name"):
+            for p in a.get("parts") or []:
+                if isinstance(p, dict) and isinstance(p.get("blob"), str):
+                    foreign[p["blob"]] = a.get("name")
+    return [(p.get("id"), foreign[p["blob"]]) for p in spec.get("parts") or []
+            if isinstance(p, dict) and isinstance(p.get("blob"), str) and p["blob"] in foreign]
+
+
+def generator_source(name, reports=None):
+    d = reports or WORLD_REPORTS
+    for f in (os.path.join(d, "gen", f"{name}.py"), os.path.join(d, f"{name}.gen.py.txt")):
+        try:
+            with open(f, encoding="utf-8", errors="replace") as fh:
+                return fh.read()
+        except OSError:
+            continue
+    return None
+
+
+def preset_imports(src):
+    """Names of reference-recipe / removed preset modules a script imports."""
+    found = []
+    for m in PRESET_RE.finditer(src or ""):
+        if m.group("rec"):
+            found.append("recipes")
+        for n in (m.group("sub"), m.group("mod")):
+            if n in PRESET_MODULES:
+                found.append(n)
+        if m.group("names"):
+            for part in re.split(r"[,()\s]+", m.group("names")):
+                if part in PRESET_MODULES:
+                    found.append(part)
+    return sorted(set(found))
+
+
+def check_original(truth):
+    copied, presets = truth.get("copied") or [], preset_imports(truth.get("source"))
+    if copied:
+        return False, f"reuses stored geometry of {sorted({a for _, a in copied})} (parts {[p for p, _ in copied][:4]})"
+    if presets:
+        return False, f"generator imports preset modules {presets}"
+    return True, "own geometry" + (", own generator code" if truth.get("source") else "")
+
+
+def check_own_code(truth, patterns=()):
+    src = truth.get("source")
+    if not src:
+        return False, "no generator script found (gen/<name>.py or <name>.gen.py.txt)"
+    presets = preset_imports(src)
+    if presets:
+        return False, f"imports preset modules {presets} instead of writing the algorithm"
+    missing = [p for p in patterns if not re.search(p, src)]
+    if missing:
+        return False, f"generator lacks {missing}"
+    return True, f"{src.count(chr(10)) + 1} lines of its own code"
 
 
 # worldsmith's gallery record of each build (docs/world.md "Hermes:
@@ -215,6 +307,9 @@ def world_asset(name, opener=urllib.request.urlopen, gallery=None):
 # brief. Its own setting, not under REPORT_DIR: a test run or model A/B with
 # REPORT_DIR elsewhere still reads the live gallery worldsmith writes.
 WORLD_GALLERY = os.environ.get("WORLD_GALLERY", "/opt/data/reports/world/gallery.json")
+# worldsmith copies each generator next to the previews (<name>.gen.py.txt);
+# the script itself sits in gen/ until the eval sweep removes it.
+WORLD_REPORTS = os.environ.get("WORLD_REPORTS") or os.path.dirname(WORLD_GALLERY)
 
 
 def world_gallery_entry(name, path=None):
@@ -511,6 +606,10 @@ def grade(q, run, truth, today, judge_call=None):
         out.append((f">= {c['min_parts']} parts", n >= c["min_parts"], f"{n} parts", "rule"))
     if c.get("critiqued"):
         out.append(("critique round", *check_critiqued(truth.get("gallery") or {}), "rule"))
+    if c.get("original"):
+        out.append(("built from scratch", *check_original(truth), "rule"))
+    if c.get("own_code"):
+        out.append(("own generator code", *check_own_code(truth, c.get("code_regex_all", [])), "rule"))
     if c.get("brief"):
         b = ((truth.get("gallery") or {}).get("brief") or "").strip()
         out.append(("design brief", len(b) >= 40,

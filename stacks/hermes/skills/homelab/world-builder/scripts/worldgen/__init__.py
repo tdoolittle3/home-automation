@@ -1,28 +1,33 @@
-"""worldgen -- generator library for the low-poly 3D world (code mode).
+"""worldgen -- a TOOLKIT for the low-poly 3D world's code mode.
 
-Write a short Python script that computes geometry with these helpers and
-writes ONE asset spec to /reports/world/gen/<name>.spec.json; then call
+There are no ready-made objects in here, on purpose: no presets, no
+buildings, no named shapes or famous surfaces. You (the agent) study the
+subject, decide its pieces and proportions, and write the geometry; these
+modules do the maths and bookkeeping (sampling, meshing, budgets,
+transforms, colours). Write a short Python script that builds ONE asset
+spec and writes it to /reports/world/gen/<name>.spec.json, then call
 mcp_worldsmith_preview_from_file(name) / place_from_file(name). The world
-server validates it like any hand-written spec (docs/world.md "Code mode").
+server validates it like any hand-written spec.
 
     import sys; sys.path.insert(0, "/opt/data/skills/homelab/world-builder/scripts")
-    from worldgen import spec, maze
-    s = spec.asset("eval_maze", parts=[...], near="lookout", offset=[0, 0, 12])
-    spec.write(s)
+    from worldgen import spec as S, geometry as G, blob as B
+    parts = [...]                     # your pieces
+    S.write(S.asset("my_name", parts, near="plaza", offset=[6, 0, 0]))
 
-Modules (each has a __main__ example that writes a spec):
-  spec          parts + budgets + write()            (start here)
-  maze          mazes as an extrude ASCII grid
-  fractals      Menger sponge, Sierpinski, L-system trees / ferns
-  surfaces      parametric f(u, v) meshes: torus, Klein, Moebius, seashell,
-                wave terrain; gyroid voxels
-  curves        Lorenz attractor, torus knots, Lissajous -> tube points
-  patterns      spirals, phyllotaxis, galaxy swarms -> instances
-  architecture  towers, castle walls, temples, bridges
-  blob          organic shapes: smooth signed-distance blobs -> low-poly mesh
-  creatures     quadruped / biped / bird / fish templates + presets (cat,
-                horse, dog, giraffe, fox) built on blob
+Modules (each docstring lists its functions):
+  spec      part constructors, asset(), write() + budget checks, colours,
+            rotations (align_y, frame, segment)            (start here)
+  geometry  your f(u, v) surfaces, f(t) curves, arrays -> mesh / tube /
+            lathe / extrude parts; translate/rotate/scale/mirror/merge;
+            ring / grid / scatter positions
+  blob      SDF modelling: sphere ellipsoid capsule box cylinder cone torus
+            + custom fields, smooth union / cut / intersect -> one low-poly
+            mesh with per-piece colours and invisible colliders
+  lsystem   rewriter + 3D turtle for YOUR axiom and rules
+  noise     seeded value / perlin / simplex noise, fbm, ridged
+  grid      2D cell grids your algorithm fills -> extrude part / positions
+  color     palettes from hue maths, gradients, shading
 
 Pure Python everywhere; numpy (and scikit-image for blob meshing) make the
-heavy modules faster and finer when the sandbox image has them.
+heavy parts faster and finer when the sandbox image has them.
 """

@@ -2,7 +2,8 @@
 (windows, merlons, columns, voussoirs, railings) are computed, so a tower
 with 40 windows costs the model one function call.
 
-    from worldgen import architecture as A, spec as S
+    from recipes import architecture as A
+    from worldgen import spec as S
     S.write(S.asset("harbour_light", A.lighthouse(floors=6), near="pond", offset=[-8, 0, 4],
                     role="building", material="stone"))
 
@@ -25,6 +26,8 @@ if __name__ == "__main__" and not __package__:
     import os
     import sys
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import recipes  # noqa: E402,F401  puts the toolkit (the skill's worldgen) on sys.path
 
 import math
 

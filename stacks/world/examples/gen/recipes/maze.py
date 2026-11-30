@@ -1,7 +1,8 @@
 """Mazes as an `extrude` ASCII grid: one part, the server merges runs of wall
 into a few hundred boxes (each its own collider, so you can walk it).
 
-    from worldgen import maze, spec as S
+    from recipes import maze
+    from worldgen import spec as S
     S.write(maze.maze_spec("eval_maze", cols=12, rows=12, near="lookout", offset=[0, 0, 14]))
 
 Grid: (2*cols+1) x (2*rows+1) characters, '#' wall, 'o' pillar where walls
@@ -15,6 +16,8 @@ if __name__ == "__main__" and not __package__:
     import os
     import sys
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import recipes  # noqa: E402,F401  puts the toolkit (the skill's worldgen) on sys.path
 
 import random
 

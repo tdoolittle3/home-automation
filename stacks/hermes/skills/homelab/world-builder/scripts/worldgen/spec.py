@@ -3,10 +3,10 @@ them where worldsmith picks them up.
 
     from worldgen import spec as S
     parts = [S.box("base", [4, 0.5, 4], "#8d8d8d"),
-             S.cylinder("tower", 1.2, 8, "#d8c9a3", attach=S.on("base", "top"))]
-    S.write(S.asset("my_tower", parts, near="plaza", offset=[6, 0, 0]))
-    # -> /reports/world/gen/my_tower.spec.json (+ this script as my_tower.py)
-    # then: mcp_worldsmith_preview_from_file(name="my_tower")
+             S.cylinder("column", 1.2, 8, "#d8c9a3", attach=S.on("base", "top"))]
+    S.write(S.asset("my_column", parts, near="plaza", offset=[6, 0, 0]))
+    # -> /reports/world/gen/my_column.spec.json (+ this script as my_column.py)
+    # then: mcp_worldsmith_preview_from_file(name="my_column")
 
 The world server (spec.js) is the real validator; check() here mirrors its
 budgets so a script fails fast, in the sandbox, with a message saying what
@@ -155,8 +155,8 @@ def mesh(pid, vertices, faces, colors=None, face_colors=None, color=None, **kw):
 
 def split_mesh(pid, vertices, faces, face_colors=None, max_tris=None, **kw):
     """One mesh part per chunk of faces, each under the per-part triangle cap
-    (20 000), re-indexed. For big generated meshes (a level-3 Menger sponge
-    is 36 000 triangles); ids are pid, pid_2, pid_3..."""
+    (20 000), re-indexed. For big generated meshes (36 000 triangles ship
+    as two parts); ids are pid, pid_2, pid_3..."""
     cap = max_tris or LIMITS["part_triangles"]
     parts, chunk, tris = [], [], 0
 
@@ -338,7 +338,7 @@ def check(s):
     errs = []
     L = LIMITS
     if not isinstance(s.get("name"), str) or not NAME_RE.match(s["name"]):
-        errs.append("name: lowercase letters/digits/_/-, max 40 chars, e.g. 'stone_maze'")
+        errs.append("name: lowercase letters/digits/_/-, max 40 chars, e.g. 'stone_arch'")
     parts = s.get("parts") or []
     if not parts:
         errs.append("parts: empty")
@@ -530,7 +530,7 @@ def axis_angle_matrix(axis, angle):
 
 def align_y(d):
     """Euler degrees that turn +Y onto direction d: how to stand a cylinder
-    (or a branch, a leg) along a segment."""
+    (a strut, a rod, a limb) along a segment."""
     n = vlen(d)
     if n == 0:
         return [0.0, 0.0, 0.0]
@@ -547,8 +547,8 @@ def align_y(d):
 
 def frame(y_dir, z_dir):
     """Euler degrees that turn local +Y onto y_dir and local +Z (as near as
-    it can, kept perpendicular) onto z_dir: orient a flat thing (a petal, a
-    leaf, a fin) exactly, where align_y() only fixes one axis."""
+    it can, kept perpendicular) onto z_dir: orient a flat thing (a plate, a
+    blade, a vane) exactly, where align_y() only fixes one axis."""
     n = vlen(y_dir)
     y = [c / n for c in y_dir]
     d = sum(a * b for a, b in zip(z_dir, y))

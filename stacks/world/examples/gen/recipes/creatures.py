@@ -3,7 +3,8 @@ blended body / limbs / head, one mesh with per-face colours, invisible
 primitive colliders. Faces +Z (front), feet on y=0, real size in metres
 (scale=3 for a statue).
 
-    from worldgen import creatures as C, spec as S
+    from recipes import creatures as C
+    from worldgen import spec as S
     S.write(S.asset("eval_cat", C.animal("cat"), near="plaza", offset=[3, 0, 2], role="animal"))
     # or tweak a preset / build your own:
     S.write(S.asset("big_fox", C.quadruped(**dict(C.PRESETS["fox"], scale=2.5)), near="pond", role="animal"))
@@ -30,6 +31,8 @@ if __name__ == "__main__" and not __package__:
     import os
     import sys
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import recipes  # noqa: E402,F401  puts the toolkit (the skill's worldgen) on sys.path
 
 import math
 
@@ -343,6 +346,21 @@ def animal(kind, scale=1.0, budget=None, **overrides):
     if kind in OTHER:
         return OTHER[kind](scale=scale, **({"budget": budget} if budget else {}), **overrides)
     raise S.SpecError(f"unknown animal {kind!r}: one of {', '.join(list(PRESETS) + list(OTHER))}")
+
+
+def snowman():
+    """The SDF demo that used to ship in the toolkit's blob.py."""
+    b = B.Blob(smooth=0.12)
+    b.add(B.sphere([0, 0.55, 0], 0.55), "#f4f6f8")
+    b.add(B.sphere([0, 1.3, 0], 0.4), "#f4f6f8")
+    b.add(B.sphere([0, 1.88, 0], 0.28), "#f4f6f8")
+    b.add(B.capsule([0, 1.88, 0.25], [0, 1.86, 0.5], 0.06, 0.01), "#ef8a17", k=0.02, collider=False)  # carrot
+    b.add(B.box([0, 2.2, 0], [0.22, 0.14, 0.22], round=0.03), "#263238", k=0.02)                    # hat
+    b.add(B.Prim("box", [0, 2.08, 0], half=[0.34, 0.025, 0.34], round=0.01), "#263238", k=0.01, collider=False)
+    b.add(B.torus([0, 1.62, 0], 0.26, 0.07), "#c0392b", k=0.03)                                     # scarf
+    for x in (-0.1, 0.1):
+        b.cut(B.sphere([x, 1.97, 0.25], 0.035), k=0.01)                                               # eyes
+    return b
 
 
 if __name__ == "__main__":

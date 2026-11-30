@@ -79,6 +79,17 @@
     group: "{{ admin_user }}"
   ignore_errors: "{{ ansible_check_mode }}"
 
+# The world-builder skill is tools, not templates (docs/world.md "Code mode:
+# tools, not templates"): its old preset modules moved out of the repo's
+# skill tree, but the copy above never deletes, and the agent must not be
+# able to import a leftover one from the live skills dir.
+- name: hermes world-builder preset modules gone from the live skill
+  ansible.builtin.file:
+    path: "{{ stacks_root }}/hermes/data/skills/homelab/world-builder/scripts/worldgen/{{ item }}"
+    state: absent
+  loop: [creatures.py, architecture.py, maze.py, fractals.py, surfaces.py, curves.py, patterns.py]
+  ignore_errors: "{{ ansible_check_mode }}"
+
 # world: data/world.json is the live world document — runtime state that
 # converge never touches (the server seeds it from world.seed.json on first
 # start). The container runs as the node image's uid 1000; owning the dir as

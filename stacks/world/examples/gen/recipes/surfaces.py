@@ -1,7 +1,8 @@
 """Surfaces: any parametric f(u, v) -> (x, y, z) becomes a `mesh` part, plus
 heightfield terrain and gyroid voxels (`instances`).
 
-    from worldgen import surfaces as F, spec as S
+    from recipes import surfaces as F
+    from worldgen import spec as S
     import math
     def f(u, v):            # u, v run 0..1
         return (math.cos(u * 6.283) * 2, v * 3, math.sin(u * 6.283) * 2)
@@ -20,35 +21,19 @@ if __name__ == "__main__" and not __package__:
     import sys
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import recipes  # noqa: E402,F401  puts the toolkit (the skill's worldgen) on sys.path
+
 import colorsys
 import math
 
+from worldgen import geometry as G
 from worldgen import spec as S
 
 TAU = 2 * math.pi
 
 
-def param_mesh(fn, nu, nv, wrap_u=False, wrap_v=False, color=None):
-    """Sample fn(u, v) for u, v in 0..1 on an nu x nv grid of quads.
-    wrap_u / wrap_v join the seam (a torus wraps both). color(u, v) ->
-    "#rrggbb" gives per-vertex colours. Returns (vertices, faces, colors)."""
-    cu = nu if wrap_u else nu + 1
-    cv = nv if wrap_v else nv + 1
-    verts, cols = [], []
-    for i in range(cu):
-        u = i / nu
-        for j in range(cv):
-            v = j / nv
-            verts.append([round(c, 3) for c in fn(u, v)])
-            if color:
-                cols.append(color(u, v))
-    faces = []
-    for i in range(nu):
-        for j in range(nv):
-            i2 = (i + 1) % cu
-            j2 = (j + 1) % cv
-            faces.append([i * cv + j, i * cv + j2, i2 * cv + j2, i2 * cv + j])
-    return verts, faces, (cols or None)
+param_mesh = G.param_mesh  # moved to the toolkit (generic)
+heightfield = G.heightfield
 
 
 def _hsv_floor(h, s, v):
@@ -107,17 +92,6 @@ def seashell(turns=3.0, height=3.0, width=1.0, nu=24, nv=150, colors=("#f6e2c4",
         c = S.gradient(list(colors), v)
         return S.shade(c, 0.72) if (v * turns * 8) % 1 < 0.22 else c  # growth bands
     return param_mesh(f, nu, nv, True, False, col)
-
-
-def heightfield(h, size=20.0, n=48, color=None):
-    """Terrain: h(x, z) -> y over a size x size square, n x n quads.
-    color(x, y, z) -> hex per vertex."""
-    def f(u, v):
-        x, z = (u - 0.5) * size, (v - 0.5) * size
-        return (x, h(x, z), z)
-    verts, faces, _ = param_mesh(f, n, n)
-    cols = [color(*p) for p in verts] if color else None
-    return verts, faces, cols
 
 
 def terrain_colors(lo, hi):
