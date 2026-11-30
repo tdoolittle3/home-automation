@@ -187,7 +187,7 @@ def test_compose_runner_is_isolated():
     assert r["read_only"] is True and any(t.startswith("/tmp") for t in r["tmpfs"])
     assert r["user"] != "0" and not str(r["user"]).startswith("0:") and r["user"] != "root"
     assert r["cap_drop"] == ["ALL"] and "no-new-privileges:true" in r["security_opt"]
-    assert r["pids_limit"] <= 128
+    assert r["deploy"]["resources"]["limits"]["pids"] <= 128  # compose: not also pids_limit
     lim = r["deploy"]["resources"]["limits"]
     assert lim["memory"] in ("1G", "1g", "1024M") and float(lim["cpus"]) <= 1.0
     # the toolkit, read-only, and nothing else from the host

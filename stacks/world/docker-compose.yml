@@ -172,12 +172,12 @@ services:
     cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true
-    pids_limit: 64
     deploy:
       resources:
         limits:
           cpus: "1.0"
           memory: 1G
+          pids: 64
 
 networks:
   # Internal: Docker gives it no gateway, so members reach each other and

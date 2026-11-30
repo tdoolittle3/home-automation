@@ -855,7 +855,7 @@ model-written code, so it gets nothing worth taking and nowhere to go:
   (the live skill converge syncs, so a toolkit change needs no rebuild).
   The reference recipes aren't in the image or the mount.
 - **Process:** uid 10001, `cap_drop: ALL`, `no-new-privileges`,
-  `pids_limit: 64`, 1 CPU, 1 GB (cgroup). Per job: one at a time, 60 s
+  64 pids, 1 CPU, 1 GB (cgroup; `deploy.resources.limits`). Per job: one at a time, 60 s
   wall clock (`WORLDSMITH_RUN_TIMEOUT_S`), then the whole process session
   is killed, RLIMIT_AS 1.5 GB / CPU / 16 MB file size, and afterwards every
   other process of uid 10001 is killed too (a double-forked leftover can't
