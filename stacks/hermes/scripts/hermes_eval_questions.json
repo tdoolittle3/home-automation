@@ -93,11 +93,11 @@
     },
     {
       "id": "world_code_maze",
-      "why": "Code mode: anything repetitive is computed, not hand-written. A 12x12 maze is ~200 wall boxes, past what a model types reliably; the agent should write its OWN carving algorithm in a short script (the worldgen toolkit gives it a grid, flood-fill and extrusion, no maze generator: docs/world.md 'Code mode: tools, not templates'), run it in its sandbox and hand the file to worldsmith. Fails if it hand-writes JSON, never runs code, the script can't reach /reports/world/gen, the result isn't an extrude grid / instances, or the script has no carving code of its own (randomness + a loop + cell writes) or imports a preset module.",
+      "why": "Code mode: anything repetitive is computed, not hand-written. A 12x12 maze is ~200 wall boxes, past what a model types reliably; the agent should write its OWN carving algorithm in a short script (the worldgen toolkit gives it a grid, flood-fill and extrusion, no maze generator: docs/world.md 'Code mode: tools, not templates') and pass it to build_from_code, which runs it in worldgen-runner, previews and (place=true) places it -- or, the older way, run it in its sandbox and place_from_file. Fails if it hand-writes JSON, never builds from code, the result isn't an extrude grid / instances, or the script has no carving code of its own (randomness + a loop + cell writes) or imports a preset module. 1200 s: ~8 model turns at 1.5-5 min each on the local model (docs/hermes.md 'Nightly eval').",
       "prompt": "In the 3D world, build a 12x12 maze near the lookout using code. Name it eval_maze. Just build it, don't ask me to confirm.",
-      "timeout": 720,
+      "timeout": 1200,
       "truth": {"fn": "world_asset", "name": "eval_maze"},
-      "checks": {"tools_any": ["terminal", "execute_code"], "tools_all": ["mcp__worldsmith__place_from_file"],
+      "checks": {"tools_any": ["mcp__worldsmith__build_from_code", "mcp__worldsmith__place_from_file"],
                  "tools_none": ["ha_", "mcp__vision__"], "asset_placed": true, "shapes_any": ["extrude", "instances"],
                  "original": true, "own_code": true,
                  "code_regex_all": ["random|rng\\(|shuffle|choice", "\\b(while|for)\\b",
@@ -105,11 +105,12 @@
     },
     {
       "id": "world_creature",
-      "why": "Organic shapes from the agent's own design: a cat can't be stacked from boxes, and there is no cat (or any animal) template any more. The agent should study the subject (silhouette, proportions, features), model it with the toolkit's SDF pieces (blob -> one low-poly mesh) in its own script, and place_from_file previews it so a vision-model score exists. Fails if routing, the sandbox or the toolkit regress, or the build copies geometry / imports a preset; 'critique round' is skipped, not failed, when the vision model is down.",
+      "why": "Organic shapes from the agent's own design: a cat can't be stacked from boxes, and there is no cat (or any animal) template any more. The agent should study the subject (silhouette, proportions, features), model it with the toolkit's SDF pieces (blob -> one low-poly mesh) in its own script, and build_from_code runs, previews and scores it (so a vision-model score exists) before placing. Fails if routing, the runner or the toolkit regress, or the build copies geometry / imports a preset; 'critique round' is skipped, not failed, when the vision model is down.",
       "prompt": "In the 3D world, build a low-poly cat near the plaza. Name it eval_cat. Just build it, don't ask me to confirm.",
-      "timeout": 720,
+      "timeout": 1200,
       "truth": {"fn": "world_asset", "name": "eval_cat"},
-      "checks": {"tools_all": ["mcp__worldsmith__place_from_file"], "tools_none": ["ha_", "mcp__vision__"],
+      "checks": {"tools_any": ["mcp__worldsmith__build_from_code", "mcp__worldsmith__place_from_file"],
+                 "tools_none": ["ha_", "mcp__vision__"],
                  "asset_placed": true, "critiqued": true, "shapes_any": ["mesh"],
                  "original": true, "own_code": true}
     }

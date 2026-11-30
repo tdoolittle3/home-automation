@@ -5,9 +5,9 @@ buildings, no named shapes or famous surfaces. You (the agent) study the
 subject, decide its pieces and proportions, and write the geometry; these
 modules do the maths and bookkeeping (sampling, meshing, budgets,
 transforms, colours). Write a short Python script that builds ONE asset
-spec and writes it to /reports/world/gen/<name>.spec.json, then call
-mcp_worldsmith_preview_from_file(name) / place_from_file(name). The world
-server validates it like any hand-written spec.
+spec and ends with spec.write(...), and pass the whole script to
+mcp__worldsmith__build_from_code(name, code, intent, brief): worldsmith runs
+it, and the world server validates the spec like any hand-written one.
 
     import sys; sys.path.insert(0, "/opt/data/skills/homelab/world-builder/scripts")
     from worldgen import spec as S, geometry as G, blob as B

@@ -31,6 +31,9 @@ fallback_providers:
 # --model …`, or ask the agent to pin one.
 cron:
   model: openai/big-30b-thinking
+  # The nightly eval is one cron --script run; the code-mode world cases may
+  # take 1200 s each (docs/hermes.md "Nightly eval"), past the 3600 s default.
+  script_timeout_seconds: 7800
 
 # One bot, several brains: the gateway serves extra profiles and routes by
 # chat. Messages from the "Ladybird Lab" Telegram group go to the `lab`
@@ -104,8 +107,12 @@ mcp_servers:
   portfolio-advisor:
     url: "http://192.168.0.13:8765/mcp"
   # Build tools for the low-poly 3D world (worldsmith, in the world stack on
-  # ladybird; docs/world.md "Hermes: worldsmith") -- mcp_worldsmith_*:
-  # describe / validate / preview / place / update / remove (soft) / restore.
+  # ladybird; docs/world.md "Hermes: worldsmith") -- mcp__worldsmith__*:
+  # describe / build_from_code / validate / preview / place / update / remove
+  # (soft) / restore. With 50+ tools Hermes defers MCP tools behind
+  # tool_search/tool_call; there is no per-server "always load" switch at the
+  # pinned ref, so the skill names the exact tool_call names instead
+  # (docs/hermes.md "Tool deferral").
   # Writes only to the toy world, all restorable, no shell: Operator profile.
   # LAN host, not 127.0.0.1 -- same DNS-rebinding guard as portfolio-advisor
   # (WORLDSMITH_ALLOWED_HOSTS in the world stack's .env).

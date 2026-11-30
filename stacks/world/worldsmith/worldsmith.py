@@ -16,10 +16,14 @@ what an agent needs on top:
     ({score, matches_intent, problems, fixes}), plus best-of-N picking;
   - the model's design brief kept beside each asset, and a gallery page of
     recent builds on the reports nginx;
-  - code mode: the agent's generator scripts (run in its sandbox) write a
-    spec file into the reports dir; *_from_file tools read it from there
-    (strict name + path checks), so big generated specs never pass through
-    the model's context;
+  - code mode: build_from_code takes the agent's generator script as an
+    argument, runs it in the isolated worldgen-runner container (no
+    network, no secrets, time/memory limits), then validates, renders and
+    critiques the result in ONE call -- a big generated spec never passes
+    through the model's context, and a build round costs one model turn,
+    not five. The older *_from_file tools (script run in the agent's own
+    sandbox, spec file in the reports dir, strict name + path checks) still
+    work;
   - guardrails: a create budget per hour, and update/remove only touch
     assets worldsmith built (created_by "hermes") unless force=true;
   - anti-copy: the agent builds from scratch. get_asset shows full specs
@@ -35,6 +39,7 @@ SDK -- FastMCP became MCPServer), httpx (its own pin: mcp 2.3 uses the
 httpx2 fork).
 """
 
+import ast
 import base64
 import collections
 import hashlib
@@ -42,7 +47,9 @@ import html
 import json
 import logging
 import os
+import ipaddress
 import re
+import socket
 import stat
 import threading
 import time
@@ -112,6 +119,23 @@ MAX_FILE_BYTES = int(env("WORLDSMITH_MAX_FILE_BYTES", str(4 * 1024 * 1024)))
 MAX_SOURCE_BYTES = 256 * 1024  # a generator script worth showing on the gallery
 GEN_KEEP = int(env("WORLDSMITH_GEN_KEEP", "100"))  # newest N spec files kept in gen/
 
+# build_from_code (docs/world.md "Code mode: build_from_code"): the script runs
+# in the worldgen-runner container on an internal-only compose network, which
+# stops it after RUN_TIMEOUT_S. place=true places only from PLACE_MIN_SCORE up
+# (or with force=true) -- below GOOD_SCORE, the bar the skill iterates towards,
+# so a build that is fine but not great still lands after its fix rounds.
+RUNNER_URL = env("WORLDSMITH_RUNNER_URL", "http://worldgen-runner:8773").rstrip("/")
+RUN_TIMEOUT_S = int(env("WORLDSMITH_RUN_TIMEOUT_S", "60"))
+PLACE_MIN_SCORE = int(env("WORLDSMITH_PLACE_MIN_SCORE", "5"))
+# What a generator may import from worldgen: the toolkit's own modules. The
+# reference recipes and the preset modules they replaced are refused before
+# anything runs (and aren't in the runner image either).
+TOOLKIT_MODULES = frozenset({"spec", "geometry", "blob", "lsystem", "noise", "grid", "color", "accel"})
+# The MCP port refuses requests from these hosts' addresses: the runner shares
+# a network with worldsmith, and the agent's generator code must not call the
+# build tools itself (it could place things with no preview, no budget sense).
+DENY_HOSTS = [h.strip() for h in env("WORLDSMITH_DENY_HOSTS", "worldgen-runner").split(",") if h.strip()]
+
 MAX_CREATES_PER_HOUR = int(env("WORLDSMITH_MAX_CREATES_PER_HOUR", "30"))
 # Nightly-eval junk: assets named eval_* that worldsmith built are hard-deleted
 # this long after it first saw them (docs/hermes.md "Nightly eval").
@@ -154,8 +178,9 @@ MORE SHAPES (spec v2): mesh, extrude (polygon or ASCII grid), lathe, tube,
   instances (5000 copies), repeat. Anything repetitive, mathematical or
   organic: CODE MODE -- write your own Python generator with the
   world-builder skill's worldgen toolkit (geometry tools; it has no
-  ready-made objects), run it with python3 <file>, then preview_from_file /
-  place_from_file(name).
+  ready-made objects) and pass it to mcp__worldsmith__build_from_code(name,
+  code, intent, brief): it runs, validates, previews and critiques in one
+  call (place=true places it too).
 FROM SCRATCH: design every asset yourself. Never copy another asset's spec
   or geometry: a spec reusing geometry of an asset you didn't build is
   refused."""
@@ -164,16 +189,17 @@ server = MCPServer("worldsmith", instructions=(
     "Builds things in the household's low-poly 3D world "
     f"({WORLD_PUBLIC_URL}). Use these tools whenever the user asks to build, "
     "make, add, place, change, move or remove something in the world / 3D "
-    "world / game world. Flow: describe_world -> a 3-5 line design brief -> "
-    "write a spec -> validate_spec (fix every error) -> render_preview with "
-    "intent + brief (show the image line; the critique has a 1-10 score: fix "
-    "and preview again while it is below 7, at most 2 fix rounds) -> "
-    "place_asset. Code mode for big/repetitive/organic things: your own script "
-    "(worldgen toolkit: tools, no ready-made objects) writes "
-    "/reports/world/gen/<name>.spec.json, then validate_file / preview_from_file "
-    "/ place_from_file / update_from_file take just the name. Build from "
-    "scratch: never copy another asset's spec or geometry. Every write is "
-    "restorable.\n"
+    "world / game world. Exact tool names are mcp__worldsmith__<tool> (if "
+    "they are deferred, call them through tool_call by that exact name; "
+    "tool_search finds them). Flow for anything beyond ~10 simple parts: "
+    "mcp__worldsmith__describe_world -> a short PLAN (technique/algorithm, "
+    "proportions) -> your own Python generator (worldgen toolkit: tools, no "
+    "ready-made objects) -> mcp__worldsmith__build_from_code(name, code, "
+    "intent, brief) runs it, validates, renders and scores it 1-10 in one "
+    "call -> edit the code per the fixes and call it again while below 7 (at "
+    "most 2 fix rounds) -> place=true. Small hand-written specs: "
+    "validate_spec -> render_preview -> place_asset. Build from scratch: "
+    "never copy another asset's spec or geometry. Every write is restorable.\n"
     + CHEATSHEET))
 
 
@@ -1440,6 +1466,246 @@ def update_from_file(name: str, force: bool = False) -> dict:
     return _code_errors(out, n)
 
 
+# ---------------------------------------------------------------- build_from_code
+#
+# One tool call per build round (2026-11 diagnosis, docs/world.md "Code mode:
+# build_from_code"): on the local model every turn costs 1.5-5 minutes and
+# grows with the context, and the file flow (write the script, run it, pass
+# the name on) took 5-6 turns -- the code-mode evals timed out before the
+# first preview, and the model kept writing the script where worldsmith
+# couldn't see it. Now the code is an argument: worldsmith saves it as
+# gen/<name>.py (gallery + eval read it there), runs it in worldgen-runner,
+# and goes on exactly like preview_from_file.
+
+def code_problems(code):
+    """Fix-it errors found WITHOUT running the code: a syntax error, or an
+    import from worldgen of anything that isn't a toolkit module (the
+    reference recipes, the old preset modules). [] = fine."""
+    try:
+        tree = ast.parse(code)
+    except SyntaxError as e:
+        where = f"line {e.lineno}" + (f": {e.text.strip()[:120]}" if e.text and e.text.strip() else "")
+        return [f"syntax error ({e.msg}) at {where}"]
+    bad = []
+
+    def check(mod, line):
+        top, _, sub = mod.partition(".")
+        sub = sub.split(".")[0]
+        if top == "recipes":
+            bad.append(f"line {line}: imports {mod!r}: there are no recipes -- build it yourself with the toolkit")
+        elif top == "worldgen" and sub and sub != "*" and sub not in TOOLKIT_MODULES:
+            bad.append(f"line {line}: worldgen has no module {sub!r} (toolkit: "
+                       f"{', '.join(sorted(TOOLKIT_MODULES - {'accel'}))}); write that part yourself")
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for a in node.names:
+                check(a.name, node.lineno)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            check(node.module, node.lineno)
+            if node.module == "worldgen":
+                for a in node.names:
+                    check(f"worldgen.{a.name}", node.lineno)
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            # importlib.import_module("worldgen.x") / __import__("recipes")
+            if re.fullmatch(r"(worldgen\.\w+|recipes(\.\w+)*)", node.value):
+                check(node.value, node.lineno)
+    return list(dict.fromkeys(bad))
+
+
+def _save_gen(fname, text):
+    """Write gen/<fname> atomically. The tmp name is random and created
+    O_EXCL|O_NOFOLLOW: the agent's sandbox can write gen/ too, and a planted
+    symlink must not redirect this write."""
+    d = _gen_dir()
+    os.makedirs(d, exist_ok=True)
+    tmp = os.path.join(d, f".{fname}.{os.urandom(6).hex()}.tmp")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    fd = os.open(tmp, flags, 0o644)
+    with os.fdopen(fd, "wb") as f:
+        f.write(text.encode("utf-8") if isinstance(text, str) else text)
+    os.replace(tmp, os.path.join(d, fname))
+
+
+def _run_code(name, code):
+    """POST the script to worldgen-runner. Returns the runner's dict, or
+    {ok: False, error} when it can't be reached."""
+    try:
+        with _client(RUNNER_URL, RUN_TIMEOUT_S + 30) as c:
+            r = c.post("/run", json={"name": name, "code": code, "timeout_s": RUN_TIMEOUT_S})
+        j = r.json()
+    except (httpx.HTTPError, ValueError) as e:
+        log.warning("runner unreachable at %s: %s", RUNNER_URL, e)
+        return {"ok": False, "runner_down": True,
+                "error": (f"the code runner is unreachable ({type(e).__name__}); nothing ran. Tell the user "
+                          "worldgen-runner is down (owner: docker compose up -d in /opt/stacks/world)")}
+    if not isinstance(j, dict):
+        return {"ok": False, "error": f"the code runner answered HTTP {r.status_code} with no result"}
+    return j
+
+
+def _fix_next(n, line=None):
+    at = f" (line {line})" if line else ""
+    return (f"fix the code{at} and call build_from_code again with the WHOLE corrected script and the same "
+            f'name "{n}"')
+
+
+def _build(name, code, intent="", brief="", place=False, force=False, views=None):
+    """build_from_code's work; returns a dict (the tool turns it into text)."""
+    t0 = time.monotonic()
+    n = _file_name(name)
+    if not n:
+        return _err('name must be the asset name, e.g. "stone_arch" (lowercase a-z 0-9 _ -, max 40)',
+                    stage="check")
+    if not isinstance(code, str) or not code.strip():
+        return _err("code is empty: pass the whole Python script", stage="check")
+    if len(code.encode()) > MAX_SOURCE_BYTES:
+        return _err(f"code is over {MAX_SOURCE_BYTES // 1024} KB: compute the geometry, don't paste it",
+                    stage="check")
+    try:
+        _save_gen(f"{n}.py", code)  # kept even when it fails: the gallery/eval see what was tried
+    except OSError as e:
+        log.warning("generator not saved: %s", e)
+    probs = code_problems(code)
+    if probs:
+        return {"ok": False, "stage": "check", "error": "the code was not run: " + probs[0], "errors": probs,
+                "next": _fix_next(n)}
+    run = _run_code(n, code)
+    t_run = time.monotonic() - t0
+    if not run.get("ok"):
+        out = {"ok": False, "stage": "run", "error": run.get("error") or "the script failed"}
+        for k in ("traceback", "spec_problems", "stdout", "line"):
+            if run.get(k):
+                out[k] = run[k]
+        if not run.get("runner_down"):
+            out["next"] = _fix_next(n, run.get("line"))
+        out["took_s"] = {"run": round(t_run, 1)}
+        return out
+    try:
+        _save_gen(f"{n}.spec.json", run.get("spec_json") or "")
+    except OSError as e:
+        return _err(f"could not keep the spec: {e}", stage="spec")
+    spec, err = _load_file(n)
+    if err:
+        return {**err, "stage": "spec", "next": _fix_next(n)}
+    v = validate_spec(spec)
+    if not v.get("ok"):
+        out = {"ok": False, "stage": "validate", "error": v.get("error") or "the world server rejected the spec",
+               "errors": v.get("errors") or [], "next": (v.get("next") if v.get("copied") else _fix_next(n))}
+        if v.get("copied"):
+            out["copied"] = True
+        return out
+    pre = render_preview(spec=spec, intent=intent, brief=brief, views=views)
+    if not pre.get("ok"):
+        return {**pre, "stage": "preview"}
+    src = _keep_source(n)
+    if src:
+        gallery_record(n, source=src)
+    _prune_gen()
+    score, rounds = pre.get("score"), pre.get("preview_round") or 1
+    out = {"ok": True, "stage": "built", "name": n, "parts": pre.get("parts"), "size_m": pre.get("size_m"),
+           "placed": False}
+    for k in ("image", "url", "critique", "score", "critique_note", "note"):
+        if pre.get(k) is not None:
+            out[k] = pre[k]
+    out["preview_round"] = rounds
+    if run.get("stdout", "").strip():
+        out["stdout"] = run["stdout"][-600:]
+    if src:
+        out["generator"] = f"{PREVIEW_PUBLIC_URL}/{src}"
+    if place:
+        if score is not None and score < PLACE_MIN_SCORE and not force:
+            out["next"] = (f"NOT placed: score {score}/10 is below {PLACE_MIN_SCORE}. Apply the fixes to the code "
+                           "and call build_from_code again with place=true (force=true places it anyway, only "
+                           "if the user wants exactly this)")
+        else:
+            if v.get("name_taken"):
+                p = update_asset(n, spec)
+                if not p.get("ok") and "not built by you" in str(p.get("error")):
+                    p["error"] = f'an asset named "{n}" already exists and is not yours: pick another name'
+            else:
+                p = place_asset(spec)
+            if p.get("ok"):
+                out["placed"] = True
+                gallery_record(n, status="updated" if v.get("name_taken") else "placed")
+                out["next"] = ("show the image line, say it's placed and where" +
+                               (f"; the critique still lists problems (score {score}/10): mention them in a line"
+                                if score is not None and score < GOOD_SCORE else ""))
+            else:
+                out["ok"] = False
+                out["stage"] = "place"
+                out["error"] = p.get("error")
+                if p.get("errors"):
+                    out["errors"] = p["errors"]
+                out["next"] = p.get("next") or "fix the problem and call build_from_code again"
+    if "next" not in out:
+        place_it = (f'mcp__worldsmith__place_from_file(name="{n}") places exactly this build without re-running '
+                    "it (or build_from_code again with place=true)")
+        if score is None:
+            out["next"] = f"no critique: show the image; if the user wants it (or said just build it), {place_it}"
+        elif score < GOOD_SCORE and rounds < 3:
+            out["next"] = (f"score {score}/10 is below {GOOD_SCORE}: edit the code per the fixes (keep your PLAN) "
+                           f"and call build_from_code again with the whole script. This was round {rounds} of 3")
+        elif score < GOOD_SCORE:
+            out["next"] = (f"last round: show the image, say in a line what is still off; {place_it}"
+                           + (f" (below {PLACE_MIN_SCORE} it needs force=true)" if score < PLACE_MIN_SCORE else ""))
+        else:
+            out["next"] = f"good: show the image line; {place_it}"
+    out["took_s"] = {"run": round(t_run, 1), "total": round(time.monotonic() - t0, 1)}
+    return out
+
+
+def build_text(d):
+    """build_from_code's result as compact text: what a 30B model reads
+    best, with the MEDIA line on its own line ready to copy."""
+    lines = []
+    if d.get("ok"):
+        size = d.get("size_m")
+        dims = " x ".join(f"{x:g}" for x in size) + " m" if isinstance(size, list) else "size unknown"
+        lines.append(f"BUILT {d['name']}: {d.get('parts')} parts, {dims}; "
+                     f"{'PLACED in the world' if d.get('placed') else 'not placed yet'}")
+    else:
+        lines.append(f"FAILED at {d.get('stage', '?')}: {d.get('error')}")
+        errs = [e for e in (d.get("errors") or []) if str(e) not in str(d.get("error"))]
+        lines += [f"- {e}" for e in errs[:12]]
+        if d.get("traceback"):
+            lines += ["traceback:", d["traceback"]]
+        if d.get("spec_problems"):
+            lines.append(d["spec_problems"])
+    if d.get("image"):
+        lines.append(d["image"])
+    elif d.get("url"):
+        lines.append(f"preview: {d['url']}")
+    if d.get("critique"):
+        lines.append(f"critique (round {d.get('preview_round')}): {d['critique']}")
+    if d.get("critique_note"):
+        lines.append(f"critique: {d['critique_note']}")
+    if d.get("stdout") and not d.get("ok"):
+        lines.append("script output (end):\n" + d["stdout"][-800:])
+    if d.get("next"):
+        lines.append(f"next: {d['next']}")
+    t = d.get("took_s")
+    if isinstance(t, dict):
+        lines.append("took " + ", ".join(f"{k} {v} s" for k, v in t.items()))
+    return "\n".join(lines)
+
+
+@server.tool()
+def build_from_code(name: str, code: str, intent: str, brief: str = "", place: bool = False,
+                    force: bool = False, views: list[str] | str | None = None) -> str:
+    """Code mode in ONE call: pass your whole Python generator script (worldgen
+    toolkit; it must end with S.write(S.asset("<name>", parts, near=...))).
+    worldsmith runs it in an isolated runner (60 s, no network), validates
+    the spec, renders the front/3-4/top contact sheet and returns the vision
+    model's 1-10 critique (score, problems, fixes) plus an image line
+    (MEDIA:...) to put on its own line in your reply. On an error you get the
+    traceback / errors: fix the code and call again with the whole script.
+    intent = what it should look like; brief = your PLAN (technique,
+    proportions, palette). place=true also places it when the score is high
+    enough (force=true: regardless). Rebuilding a name you built replaces it."""
+    return build_text(_build(name, code, intent, brief, place, force, views))
+
+
 # ---------------------------------------------------------------- main
 
 def transport_security():
@@ -1451,6 +1717,40 @@ def transport_security():
     return TransportSecuritySettings(
         allowed_hosts=hosts,
         allowed_origins=[f"http://{h}" for h in hosts])
+
+
+class DenyPeers:
+    """ASGI middleware: 403 for requests from the current addresses of
+    `hosts` (worldgen-runner). Addresses are re-resolved every `ttl` s
+    (a recreated container gets a new IP); a name that doesn't resolve
+    denies nothing -- a runner that's down runs no code either."""
+
+    def __init__(self, app, hosts, ttl=30.0):
+        self.app, self.hosts, self.ttl = app, list(hosts), ttl
+        self._ips, self._at = set(), -1e9
+
+    def denied_ips(self):
+        now = time.monotonic()
+        if now - self._at > self.ttl:
+            ips = set()
+            for h in self.hosts:
+                try:
+                    ips |= {str(ipaddress.ip_address(i[4][0])) for i in socket.getaddrinfo(h, None)}
+                except (OSError, ValueError):
+                    pass
+            self._ips, self._at = ips, now
+        return self._ips
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") in ("http", "websocket"):
+            client = (scope.get("client") or ("",))[0]
+            if client and client in self.denied_ips():
+                log.warning("refused a request from %s (a denied host: %s)", client, ",".join(self.hosts))
+                await send({"type": "http.response.start", "status": 403,
+                            "headers": [(b"content-type", b"text/plain")]})
+                await send({"type": "http.response.body", "body": b"forbidden"})
+                return
+        await self.app(scope, receive, send)
 
 
 def _sweeper(interval):
@@ -1471,7 +1771,9 @@ if __name__ == "__main__":
     threading.Thread(target=_sweeper, args=(float(env("WORLDSMITH_SWEEP_S", "600")),),
                      daemon=True).start()
     # stateless: every request stands alone, so a restart here never strands
-    # the session Hermes opened at its own startup
-    server.run(transport="streamable-http", host=env("HOST", "0.0.0.0"),
-               port=int(env("PORT", "8772")), stateless_http=True,
-               transport_security=transport_security())
+    # the session Hermes opened at its own startup. The app is wrapped (not
+    # server.run) so DenyPeers can refuse the code runner.
+    import uvicorn
+    host = env("HOST", "0.0.0.0")
+    app = server.streamable_http_app(stateless_http=True, transport_security=transport_security(), host=host)
+    uvicorn.run(DenyPeers(app, DENY_HOSTS), host=host, port=int(env("PORT", "8772")), log_level="info")

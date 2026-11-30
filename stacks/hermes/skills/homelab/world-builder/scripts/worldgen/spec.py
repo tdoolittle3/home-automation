@@ -6,7 +6,8 @@ them where worldsmith picks them up.
              S.cylinder("column", 1.2, 8, "#d8c9a3", attach=S.on("base", "top"))]
     S.write(S.asset("my_column", parts, near="plaza", offset=[6, 0, 0]))
     # -> /reports/world/gen/my_column.spec.json (+ this script as my_column.py)
-    # then: mcp_worldsmith_preview_from_file(name="my_column")
+    # then: mcp__worldsmith__preview_from_file(name="my_column"); or pass the
+    # whole script to mcp__worldsmith__build_from_code (runs it for you)
 
 The world server (spec.js) is the real validator; check() here mirrors its
 budgets so a script fails fast, in the sandbox, with a message saying what
@@ -452,7 +453,8 @@ def write(s, out=None, source=None, quiet=False):
         from worldgen import accel  # late: spec.py stays importable on its own
         print(f"wrote {path} ({len(text) // 1024} KB): {e['parts']} parts, {e['triangles']} triangles, "
               f"{e['instances']} copies [{accel.mode()}]")
-        print(f'next: mcp_worldsmith_preview_from_file(name="{name}", intent=..., brief=...)')
+        if not os.environ.get("WORLDGEN_RUNNER"):  # build_from_code already goes on by itself
+            print(f'next: mcp__worldsmith__preview_from_file(name="{name}", intent=..., brief=...)')
     return path
 
 
