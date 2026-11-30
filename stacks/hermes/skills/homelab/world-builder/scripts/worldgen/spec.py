@@ -280,6 +280,8 @@ def _tris(p):
     elif shape == "instances":
         t, _ = _tris(dict(p.get("of", {}), shape=p.get("of", {}).get("shape")))
         return t, len(p.get("items", []))
+    elif shape == "sdf":  # its raymarch box (worldgen.sdf)
+        t = PRIMITIVE_TRIS["box"]
     else:
         t = 0
     rep = p.get("repeat")

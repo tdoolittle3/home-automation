@@ -15,7 +15,7 @@
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { resolveWorld, resolveSpec, resolvedKey, blobRefs, halfExtents, boxFallbackOffset } from './spec.js';
-import { buildMeshes, material } from './build.js';
+import { buildMeshes, material, setSdfSteps } from './build.js';
 import { createControls } from './controls.js';
 
 const STEP = 1 / 60;
@@ -74,6 +74,11 @@ $('start-loading').hidden = true;
 const canvas = $('view');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
 const touchDevice = matchMedia('(pointer: coarse)').matches;
+// Raymarched sdf parts: fewer steps on phones (each pixel of the box pays them).
+setSdfSteps(touchDevice ? 64 : 128);
+// Beyond this distance an sdf asset shows its stand-in mesh instead of the
+// raymarched shader: only nearby assets pay the per-pixel cost.
+const SDF_LOD = touchDevice ? 20 : 40;
 renderer.setPixelRatio(Math.min(devicePixelRatio, touchDevice ? 1.5 : 2));
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -564,10 +569,28 @@ function flash(entry) {
   flashing.add(entry);
 }
 
+// sdf assets: shader when near, stand-in mesh when far (SDF_LOD).
+const lodPos = new THREE.Vector3();
+function updateSdfLod() {
+  for (const e of live.assets) {
+    const kids = e.group.children;
+    if (!kids.some((m) => m.userData.sdf)) continue;
+    e.group.getWorldPosition(lodPos);
+    const near = lodPos.distanceTo(camera.position) < SDF_LOD;
+    for (const m of kids) {
+      if (m.userData.sdf) m.visible = near;
+      else if (m.userData.shadowOnly && m.userData.realMat) m.material = near ? m.userData.shadowMat : m.userData.realMat;
+    }
+  }
+}
+
 function updateFlashes(t) {
   for (const e of flashing) {
     const on = t < e.fx.until;
-    e.group.children.forEach((m) => (m.material = on ? flashMat : m.userData.mat));
+    e.group.children.forEach((m) => {
+      if (m.userData.sdf) m.material.uniforms.uFlash.value = on ? 1 : 0; // its own shader, not the flash material
+      else if (!m.userData.shadowOnly) m.material = on ? flashMat : m.userData.mat;
+    });
     const shaking = t < e.fx.shakeUntil;
     const amp = shaking ? 0.04 : 0;
     if (!e.dynamic) e.group.position.copy(e.fx.base);
@@ -697,8 +720,21 @@ function explode(entry) {
 
   [...entry.group.children].forEach((obj, i) => {
     const part = entry.a.parts[i];
-    const mat = obj.userData.mat || obj.material;
-    if (part.visible === false) {
+    // a shadow-only stand-in (an sdf part's collider mesh) flies with its real material
+    const mat = obj.userData.realMat || obj.userData.mat || obj.material;
+    if (part.shape === 'sdf') {
+      // the live shader can't fly apart; its stand-in mesh (below) does
+      obj.geometry.dispose();
+      obj.material.dispose();
+      entry.group.remove(obj);
+      return;
+    }
+    const standIn = entry.a.parts.some((q) => q.shape === 'sdf' && q.mesh === part.id);
+    if (standIn) {
+      obj.visible = true; // the hidden collider mesh of an sdf part becomes its debris
+      if (obj.userData.realMat) obj.material = obj.userData.realMat;
+    }
+    if (part.visible === false && !standIn) {
       // a collider-only part: nothing to see fly
       obj.geometry.dispose();
       if (obj.isInstancedMesh) obj.dispose();
@@ -831,6 +867,7 @@ function updateEffects(t, dt) {
     q.mesh.scale.setScalar(q.size * (1 - k));
   }
   updateFlashes(t);
+  updateSdfLod();
   if (hpTarget && t > hpHideAt) {
     hpTarget = null;
     $('hitbar').hidden = true;

@@ -1057,6 +1057,75 @@ image differs from the running one, `tools/environments/docker.py` lines
 built locally like hermes-agent and set by hand; steps in docs/hermes.md
 "World builder". Without it everything works on the pure-Python path.
 
+## SDF parts
+
+**Status: prototype, not yet in the Hermes skill.** The pipeline works
+end to end without the agent; giving coder-30b a one-page card and running
+the bake-off is the next step.
+
+Code mode measured badly with coder-30b: in 11 generator scripts it never
+called the toolkit's curves, surfaces, blobs, L-systems or noise, and
+hand-placed 10–20 boxes instead (handoff 2026-11-30). An SDF asset needs no
+parts and no positions: **one signed-distance function is the whole
+shape**. The vocabulary is small (about 15 primitives and operators, plus
+GLSL maths) and all over the model's training data (Shadertoy).
+
+`worldgen/sdf.py` (in the toolkit, so the runner has it) compiles a formula
+written in a small language (Python syntax, GLSL/Shadertoy names; the
+module docstring is the full reference) **twice from one source**:
+
+- **numpy** → field sampled on a grid → marching cubes → clustered to a
+  low-poly `mesh` part (~3–4 k triangles). This is the collider, the
+  far-LOD, the debris and the `render="mesh"` look.
+- **GLSL** → an `sdf` part the client raymarches live: a box drawn
+  back-face-only, one ray per pixel, real depth (it intersects other
+  objects correctly), lit like `MeshStandardMaterial` (hemisphere + sun,
+  Lambert), scene fog, animated by `t` (seconds). Shadows come from the
+  hidden stand-in mesh, drawn into the shadow map only.
+
+The primitives library (`sdSphere`, `sdBox`, `smin`, `twist`, `repeat`,
+`noise`, `fbm`…) is written **in the language itself**, so the numpy and
+GLSL versions cannot drift. It holds generic maths only: no objects.
+
+```python
+from worldgen import sdf as F, spec as S
+parts = F.parts(code, bounds=[[-1, 0, -1], [1, 5, 1]], render="shader")
+S.write(S.asset("name", parts, near="plaza"))
+```
+
+`render`: `"mesh"` (one mesh part, its own collider), `"shader"` (the
+`sdf` part + the mesh hidden as collider/shadow/LOD/debris, linked by the
+sdf part's `mesh` field), `"both"` (both visible, for comparisons).
+`F.check(code, bounds)` reports problems without building: NaN/infinite
+values, an empty or full bounds box, the shape cut off by the bounds, and
+"distance overestimates" (twist/bend/scaling), with the factor to multiply
+by; the measured overestimate also sets the part's raymarch `step`.
+
+**Safety.** The formula never runs as Python: the compiler walks the AST,
+allows assignments, `for i in range(N)` (N ≤ 16, nested product ≤ 64), `a if c
+else b`, calls to the library and user helpers defined above their use (no
+recursion), and nothing else (no imports, attributes other than swizzles,
+strings, lists, while, if-blocks). Errors name the line and the fix ("did
+you mean sdBox?", "no if-blocks: use `a if cond else b`"). On the world
+side, `spec.js` `sdfGlslErrors` accepts only what the compiler emits:
+`v_`/`f_`-prefixed names, a fixed list of GLSL built-ins, bounded loops of
+the exact emitted form, no preprocessor, uniforms, textures, `discard` or
+`gl_` names. `glsl` is a bulk field (blob storage like `vertices`).
+
+**Client cost.** Phones march 64 steps, desktops 128. Beyond 20 m (phones)
+or 40 m (desktop) an sdf asset shows its stand-in mesh instead
+(`SDF_LOD` in main.js). Not yet measured on a real phone.
+
+**Measured (2026-11-30)**, four abstract fixtures in
+`stacks/world/examples/gen/sdf_fixtures.py` (outside the agent's reach,
+like `recipes/`): a twisted column, a noise-displaced rock, a 3-level
+fractal lattice (a loop), an animated ring. Meshing in the real
+`worldgen-runner` image (numpy + scikit-image): 0.15 s, 1.1 s, 4.4 s,
+0.2 s; 3.0–4.0 k triangles. The raymarched versions keep detail the mesh
+loses (the lattice's smallest holes). Preview sheets ~0.25 s each in
+headless Edge; the ladybird preview container (SwiftShader, CPU) is not
+measured yet.
+
 ## Deploy
 
 ```bash
