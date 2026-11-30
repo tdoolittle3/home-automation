@@ -113,9 +113,184 @@ function buildInstanced(part) {
   return im;
 }
 
+// ---- sdf parts: a distance function raymarched live (docs/world.md "SDF parts")
+//
+// The part's GLSL (compiled by worldgen/sdf.py, whitelisted by spec.js)
+// defines sdfMain(p) and maybe colorMain(p) in the part's local space. We
+// draw the back faces of its box, march each pixel's ray through the box,
+// shade the hit like MeshStandardMaterial would (hemisphere + sun, Lambert)
+// and write its true depth, so it intersects other objects correctly.
+
+// The clock the shaders animate with; the preview pins it to 0.
+let sdfClock = () => performance.now() / 1000;
+export function setSdfClock(fn) {
+  sdfClock = fn;
+}
+export const SDF_MAX_STEPS = 160;
+let sdfSteps = 128;
+export function setSdfSteps(n) {
+  sdfSteps = Math.max(16, Math.min(SDF_MAX_STEPS, n | 0));
+}
+
+const SDF_VERT = `
+varying vec3 vLocal;
+varying vec3 vCam;
+void main() {
+  vLocal = position;
+  vCam = (inverse(modelMatrix) * vec4(cameraPosition, 1.0)).xyz;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+}`;
+
+function sdfFrag(glsl, hasColor) {
+  // three.js declares modelMatrix / projectionMatrix for the vertex stage
+  // only; declared here too, the same uniforms reach the fragment stage.
+  return `
+uniform mat4 modelMatrix;
+uniform mat4 projectionMatrix;
+uniform float uTime;
+uniform vec3 uHalf;
+uniform float uStep;
+uniform int uSteps;
+uniform vec3 uColor;
+uniform float uFlash;
+uniform vec3 uSunDir;
+uniform vec3 uSunColor;
+uniform vec3 uSky;
+uniform vec3 uGround;
+#ifdef USE_FOG
+uniform vec3 fogColor;
+uniform float fogNear;
+uniform float fogFar;
+uniform float fogDensity;
+#endif
+varying vec3 vLocal;
+varying vec3 vCam;
+
+${glsl}
+
+vec3 albedo(vec3 p) {
+  ${hasColor ? 'vec3 c = colorMain(p);' : 'vec3 c = uColor;'}
+  return pow(c, vec3(2.2)); // sRGB 0..1 -> linear, like a "#rrggbb" material colour
+}
+
+vec3 calcNormal(vec3 p, float e) {
+  const vec2 k = vec2(1.0, -1.0);
+  return normalize(k.xyy * sdfMain(p + k.xyy * e) + k.yyx * sdfMain(p + k.yyx * e) +
+                   k.yxy * sdfMain(p + k.yxy * e) + k.xxx * sdfMain(p + k.xxx * e));
+}
+
+void main() {
+  vec3 ro = vCam;
+  vec3 rd = normalize(vLocal - vCam);
+  vec3 inv = 1.0 / rd;
+  vec3 t0 = (-uHalf - ro) * inv;
+  vec3 t1 = (uHalf - ro) * inv;
+  vec3 tn = min(t0, t1);
+  vec3 tf = max(t0, t1);
+  float tmin = max(max(max(tn.x, tn.y), tn.z), 0.0);
+  float tmax = min(min(tf.x, tf.y), tf.z);
+  if (tmax <= tmin) discard;
+  float t = tmin;
+  bool hit = false;
+  for (int i = 0; i < ${SDF_MAX_STEPS}; i++) {
+    if (i >= uSteps) break;
+    float d = sdfMain(ro + rd * t) * uStep;
+    if (abs(d) < 0.0006 + 0.0006 * t) { hit = true; break; }
+    t += max(d, 0.0004 * t + 0.0002);
+    if (t > tmax) break;
+  }
+  if (!hit) discard;
+  vec3 p = ro + rd * t;
+  vec3 nl = calcNormal(p, max(0.0008, 0.0004 * t));
+  vec3 n = normalize(mat3(modelMatrix) * nl);
+  vec3 alb = albedo(p);
+  vec3 hemi = mix(uGround, uSky, 0.5 * n.y + 0.5);
+  vec3 light = hemi + uSunColor * max(dot(n, uSunDir), 0.0);
+  vec3 col = alb * light * 0.31830988; // Lambert: albedo / pi
+  col = mix(col, vec3(1.0), uFlash);
+  vec4 world = modelMatrix * vec4(p, 1.0);
+  vec4 viewPos = viewMatrix * world;
+  vec4 clip = projectionMatrix * viewPos;
+  gl_FragDepth = 0.5 * (clip.z / clip.w) + 0.5;
+  gl_FragColor = vec4(col, 1.0);
+  #ifdef USE_FOG
+    float fd = -viewPos.z;
+    #ifdef FOG_EXP2
+      float ff = 1.0 - exp(-fogDensity * fogDensity * fd * fd);
+    #else
+      float ff = smoothstep(fogNear, fogFar, fd);
+    #endif
+    gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, ff);
+  #endif
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}`;
+}
+
+// The scene's hemisphere + sun, found once per scene and reused.
+function sceneLights(scene) {
+  if (scene.userData.sdfLights) return scene.userData.sdfLights;
+  let hemi = null;
+  let sun = null;
+  scene.traverse((o) => {
+    if (o.isHemisphereLight && !hemi) hemi = o;
+    if (o.isDirectionalLight && !sun) sun = o;
+  });
+  return (scene.userData.sdfLights = { hemi, sun });
+}
+
+const tmpSun = new THREE.Vector3();
+function buildSdf(part) {
+  const half = part.size.map((v) => v / 2);
+  const hasColor = /\bvec3 colorMain\(vec3 p\)/.test(part.glsl);
+  const uniforms = {
+    ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog),
+    uTime: { value: 0 },
+    uHalf: { value: new THREE.Vector3(...half) },
+    uStep: { value: part.step ?? 0.95 },
+    uSteps: { value: sdfSteps },
+    uColor: { value: new THREE.Color(part.color || '#cccccc').convertLinearToSRGB() },
+    uFlash: { value: 0 },
+    uSunDir: { value: new THREE.Vector3(0.4, 0.8, 0.3).normalize() },
+    uSunColor: { value: new THREE.Color('#fff4e0').multiplyScalar(2.0) },
+    uSky: { value: new THREE.Color('#dff1ff').multiplyScalar(1.1) },
+    uGround: { value: new THREE.Color('#55703a').multiplyScalar(1.1) },
+  };
+  const mat = new THREE.ShaderMaterial({
+    uniforms,
+    vertexShader: SDF_VERT,
+    fragmentShader: sdfFrag(part.glsl, hasColor),
+    side: THREE.BackSide,
+    fog: true,
+  });
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(part.size[0], part.size[1], part.size[2]), mat);
+  mesh.userData.sdf = true;
+  mesh.raycast = () => {}; // its box is not the shape: let rays pass
+  mesh.onBeforeRender = (renderer, scene) => {
+    uniforms.uTime.value = sdfClock();
+    uniforms.uSteps.value = sdfSteps;
+    const { hemi, sun } = sceneLights(scene);
+    if (sun) {
+      uniforms.uSunDir.value.copy(tmpSun.setFromMatrixPosition(sun.matrixWorld).sub(tmpSun.clone().setFromMatrixPosition(sun.target.matrixWorld)).normalize());
+      uniforms.uSunColor.value.copy(sun.color).multiplyScalar(sun.intensity);
+    }
+    if (hemi) {
+      uniforms.uSky.value.copy(hemi.color).multiplyScalar(hemi.intensity);
+      uniforms.uGround.value.copy(hemi.groundColor).multiplyScalar(hemi.intensity);
+    }
+  };
+  return mesh;
+}
+
 // One Object3D per part: a Mesh, or an InstancedMesh for parts with copies.
 export function buildPart(part) {
   let mesh;
+  if (part.shape === 'sdf') {
+    mesh = buildSdf(part);
+    mesh.position.set(...part.position);
+    if (part.rotation) mesh.rotation.set(deg(part.rotation[0]), deg(part.rotation[1]), deg(part.rotation[2]));
+    return mesh; // no shadows: its box would cast a box
+  }
   if (part.copies) mesh = buildInstanced(part);
   else if (part.geom) {
     const vc = !!part.geom.colors;
@@ -132,6 +307,20 @@ export function buildPart(part) {
   return mesh;
 }
 
+// The hidden mesh standing in for an sdf part (its collider) still casts
+// the shape's shadow: drawn into the shadow map only, nothing on screen.
+// Its real material is kept for the debris when the asset is shot apart.
+const shadowOnly = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
+function makeShadowOnly(mesh) {
+  mesh.userData.realMat = mesh.material;
+  mesh.userData.shadowMat = shadowOnly;
+  mesh.userData.shadowOnly = true;
+  mesh.material = shadowOnly;
+  mesh.visible = true;
+  mesh.receiveShadow = false;
+  mesh.raycast = () => {};
+}
+
 // One Group per asset, one child per part, children in `parts` order (main.js
 // relies on that order to pair each mesh with its collider). The group is
 // placed at the asset's origin and turned by rotate_y; callers that want the
@@ -141,6 +330,11 @@ export function buildMeshes(a) {
   group.name = a.name;
   group.position.set(...a.origin);
   group.rotation.y = a.rotateY;
-  for (const part of a.parts) group.add(buildPart(part));
+  const standIns = new Set(a.parts.filter((p) => p.shape === 'sdf' && p.mesh).map((p) => p.mesh));
+  for (const part of a.parts) {
+    const m = buildPart(part);
+    if (standIns.has(part.id) && part.visible === false && !m.isInstancedMesh) makeShadowOnly(m);
+    group.add(m);
+  }
   return group;
 }

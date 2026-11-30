@@ -20,7 +20,9 @@ import {
 export const SHAPES = ['box', 'sphere', 'cylinder', 'cone'];
 // v2: generated surfaces (one mesh each) and many copies of one shape.
 export const MESH_SHAPES = ['mesh', 'extrude', 'lathe', 'tube'];
-export const PART_SHAPES = [...SHAPES, ...MESH_SHAPES, 'instances'];
+// sdf: a distance function raymarched live by the client (docs/world.md
+// "SDF parts"); compiled to GLSL by worldgen/sdf.py, never hand-written.
+export const PART_SHAPES = [...SHAPES, ...MESH_SHAPES, 'instances', 'sdf'];
 export const REPEAT_MODES = ['linear', 'grid', 'radial', 'curve'];
 export const CURVE_TYPES = Object.keys(CURVES);
 export const ANCHORS = ['top', 'bottom', 'front', 'back', 'left', 'right', 'center'];
@@ -66,7 +68,7 @@ export const PRIMITIVE_TRIS = { box: 12, sphere: 120, cylinder: 40, cone: 30 };
 // Part fields that can hold bulk data. The server moves big ones out of
 // world.json into content-addressed blobs (docs/world.md "Storage"); a part
 // then says `blob: "<sha256>"` and the blob's fields are merged into it.
-export const BULK_KEYS = ['vertices', 'faces', 'colors', 'face_colors', 'items', 'of', 'grid', 'polygon', 'profile', 'curve'];
+export const BULK_KEYS = ['vertices', 'faces', 'colors', 'face_colors', 'items', 'of', 'grid', 'polygon', 'profile', 'curve', 'glsl'];
 export const BLOB_HASH = /^[0-9a-f]{64}$/;
 
 const HEX = /^#[0-9a-fA-F]{6}$/;
@@ -87,6 +89,7 @@ export function halfExtents(part) {
   let h;
   switch (part.shape) {
     case 'box':
+    case 'sdf':
       h = part.size.map((v) => v / 2);
       break;
     case 'sphere':
@@ -242,6 +245,55 @@ function checkCurve(errs, where, c, samples) {
   return n;
 }
 
+// ---- sdf GLSL ------------------------------------------------------------------
+// The GLSL in an sdf part runs on every viewer's GPU, so it must be exactly
+// what worldgen/sdf.py emits: user names are v_/f_ prefixed, loops are
+// `for (int _iN = 0; _iN < K; _iN++)` with K <= 16, and nothing else (no
+// uniforms, textures, preprocessor, discard, gl_ built-ins) gets through.
+export const SDF_GLSL_MAX = 24000;
+const SDF_WORDS = new Set([
+  'float', 'int', 'vec2', 'vec3', 'for', 'return', 'p', 'uTime', 'sdfMain', 'colorMain',
+  'abs', 'sign', 'floor', 'ceil', 'fract', 'sqrt', 'sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'exp', 'log',
+  'pow', 'min', 'max', 'mod', 'clamp', 'mix', 'step', 'smoothstep', 'length', 'distance', 'dot', 'cross',
+  'normalize', 'radians',
+]);
+const SDF_TOKEN = /\s+|[A-Za-z_][A-Za-z0-9_]*|\d+\.\d+(?:e[+-]?\d+)?|\d+|&&|\|\||[<>=!]=|\+\+|[-+*\/(){};,.?:<>=!]/y;
+export function sdfGlslErrors(glsl) {
+  if (typeof glsl !== 'string' || !glsl.length) return ['glsl must be the string worldgen/sdf.py produced'];
+  if (glsl.length > SDF_GLSL_MAX) return [`glsl is ${glsl.length} characters, max ${SDF_GLSL_MAX}`];
+  const errs = [];
+  SDF_TOKEN.lastIndex = 0;
+  let prev = '';
+  let depth = 0;
+  while (SDF_TOKEN.lastIndex < glsl.length) {
+    const at = SDF_TOKEN.lastIndex;
+    const m = SDF_TOKEN.exec(glsl);
+    if (!m || m.index !== at) {
+      errs.push(`glsl: unexpected character ${JSON.stringify(glsl[at])} at ${at}`);
+      break;
+    }
+    const tok = m[0];
+    if (/^\s/.test(tok)) continue;
+    if (/^[A-Za-z_]/.test(tok)) {
+      const ok = prev === '.' ? /^[xyzrgb]{1,3}$/.test(tok) : SDF_WORDS.has(tok) || /^[vf]_[A-Za-z0-9_]+$/.test(tok) || /^_i\d+$/.test(tok);
+      if (!ok || tok.includes('__')) errs.push(`glsl: name "${tok}" is not allowed`);
+    }
+    if (tok === '{') depth++;
+    if (tok === '}') depth--;
+    if (depth < 0) errs.push('glsl: unbalanced braces');
+    prev = tok;
+    if (errs.length > 4) break;
+  }
+  if (depth !== 0) errs.push('glsl: unbalanced braces');
+  const loops = glsl.match(/\bfor\b[^{]*/g) || [];
+  for (const l of loops) {
+    const m = /^for \(int (_i\d+) = 0; (_i\d+) < (\d+); (_i\d+)\+\+\) $/.exec(l);
+    if (!m || m[1] !== m[2] || m[1] !== m[4] || +m[3] < 1 || +m[3] > 16) errs.push(`glsl: loop "${l.trim()}" is not a bounded for (int _iN = 0; _iN < 1..16; _iN++)`);
+  }
+  if (!/\bfloat sdfMain\(vec3 p\)/.test(glsl)) errs.push('glsl: missing float sdfMain(vec3 p)');
+  return errs;
+}
+
 // Shape-specific checks. `p` is the part (blob merged) or an instances `of`.
 // Returns {tris, inst, colliders} for the budget, or null when invalid.
 function checkShape(errs, where, p, inOf) {
@@ -356,6 +408,22 @@ function checkShape(errs, where, p, inOf) {
       checkGradient(errs, where, p.gradient);
       const n = checkCurve(errs, where, p.curve, Array.isArray(p.curve?.points) ? 0 : p.samples);
       return errs.length > before || !n ? null : done(tubeTris(p));
+    }
+
+    case 'sdf': {
+      if (inOf) {
+        errs.push(`${where}: an sdf part can't be copied by instances`);
+        return null;
+      }
+      if (!isVec(p.size, 3)) errs.push(`${where}: sdf needs size [x, y, z] (the box it is raymarched in)`);
+      else p.size.forEach((v, k) => checkDim(errs, where, `size[${k}]`, v));
+      for (const e of sdfGlslErrors(p.glsl)) errs.push(`${where}: ${e}`);
+      if (p.step !== undefined && !(isNum(p.step) && p.step >= 0.05 && p.step <= 1)) errs.push(`${where}: step must be 0.05..1 (raymarch step scale)`);
+      if (p.collider !== false) errs.push(`${where}: an sdf part has no collider of its own: set collider: false (worldgen/sdf.py adds a mesh that collides)`);
+      if (p.scale !== undefined) errs.push(`${where}: an sdf part can't be scaled (it would bend its distances); scale inside the formula`);
+      if (p.repeat !== undefined) errs.push(`${where}: an sdf part can't repeat; use repeat() inside the formula`);
+      if (p.mesh !== undefined && (typeof p.mesh !== 'string' || !ID.test(p.mesh))) errs.push(`${where}: mesh must be the id of the part that stands in for it`);
+      return done(PRIMITIVE_TRIS.box, 0, 0);
     }
 
     case 'instances': {
@@ -790,7 +858,7 @@ function attachPosition(part, parent, h) {
 // and is lifted so its lowest point rests on y=0.
 function resolvePart(raw, byId, get, geometry) {
   const part = mergeBlob(raw, get).part;
-  const isPrim = SHAPES.includes(part.shape);
+  const isPrim = SHAPES.includes(part.shape) || part.shape === 'sdf';
   const many = part.shape === 'instances' || (part.shape === 'extrude' && part.grid !== undefined) || part.repeat !== undefined;
 
   if (isPrim && !many) {
@@ -799,7 +867,9 @@ function resolvePart(raw, byId, get, geometry) {
     if (part.attach) position = attachPosition(part, byId[part.attach.to], half);
     else if (part.at) position = [...part.at];
     else position = [0, half[1], 0]; // rests on the ground
-    return { r: { ...raw, position, half }, tris: PRIMITIVE_TRIS[part.shape], inst: 0, drawn: PRIMITIVE_TRIS[part.shape], volume: volume(part) };
+    const tris = PRIMITIVE_TRIS[part.shape] ?? PRIMITIVE_TRIS.box;
+    if (part.shape === 'sdf') return { r: { ...part, position, half }, tris, inst: 0, drawn: tris, volume: 0 };
+    return { r: { ...raw, position, half }, tris, inst: 0, drawn: tris, volume: volume(part) };
   }
 
   let base;
@@ -986,7 +1056,11 @@ export function assetBounds(resolved) {
       max[k] = Math.max(max[k], v[k]);
     }
   };
+  // An sdf part's box is only where it may be raymarched; its stand-in mesh
+  // has the shape's real extent, so frame/size by that when there is one.
+  const ids = new Set(resolved.parts.map((p) => p.id));
   for (const part of resolved.parts) {
+    if (part.shape === 'sdf' && part.mesh && ids.has(part.mesh)) continue;
     const h = part.half;
     const c = part.center || part.position;
     if (part.rotation && part.rotation.some((v) => v % 360 !== 0)) {

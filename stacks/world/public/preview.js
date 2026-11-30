@@ -15,7 +15,9 @@
 
 import * as THREE from 'three';
 import { validateSpec, resolveSpec, assetBounds } from './spec.js';
-import { buildMeshes } from './build.js';
+import { buildMeshes, setSdfClock } from './build.js';
+
+setSdfClock(() => 0); // previews show an animated sdf at t = 0, every time
 
 const canvas = document.getElementById('view');
 const msg = document.getElementById('msg');
