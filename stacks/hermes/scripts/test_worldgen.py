@@ -478,25 +478,45 @@ def test_toolkit_output_passes_the_world_validator(tmp_path):
 
 # ---------------------------------------------------------------- the skill's own examples
 
+SKILL_DOCS = ("SKILL.md", os.path.join("references", "REFERENCE.md"))
+
+
 def _blocks(lang):
-    text = open(os.path.join(SKILL, "SKILL.md"), encoding="utf-8").read()
+    text = "\n".join(open(os.path.join(SKILL, f), encoding="utf-8").read() for f in SKILL_DOCS)
     return re.findall(rf"```{lang}\n(.*?)```", text, re.S)
 
 
+def test_skill_is_short_and_names_the_runtime_tools():
+    """The skill is read into a 64k context on every world request, and each
+    turn re-processes it (2026-11 diagnosis): the loop + API stay in
+    SKILL.md, under a third of the old 27.6 KB; long material lives in
+    references/REFERENCE.md, which hermes skill_view serves on demand."""
+    text = open(os.path.join(SKILL, "SKILL.md"), encoding="utf-8").read()
+    assert len(text.encode()) < 27616 // 3, len(text.encode())
+    for must in ("mcp__worldsmith__build_from_code", "mcp__worldsmith__describe_world", "tool_call",
+                 "tool_search", "PLAN", 'file_path="references/REFERENCE.md"',
+                 "implement a real named algorithm\nappropriate to the subject, not a decorative pattern"):
+        assert must in text, must
+    assert os.path.isfile(os.path.join(SKILL, "references", "REFERENCE.md"))
+    for name, t in _skill_texts():
+        assert "mcp_worldsmith_" not in t, name
+
+
 def test_skill_code_examples_run_and_write_valid_specs(tmp_path):
-    """Every python block in SKILL.md that writes a spec runs as the agent
-    would run it (as a file; the sandbox's toolkit path swapped for the
-    repo's) and writes a spec that passes the library's checks -- and, with
-    node, the world's validator. So the worked examples can't rot."""
+    """Every python block in SKILL.md + references/REFERENCE.md that writes a
+    spec runs as worldgen-runner runs it (as a file, toolkit on PYTHONPATH;
+    the sandbox's toolkit path swapped for the repo's) and writes a spec that
+    passes the library's checks -- and, with node, the world's validator.
+    So the worked examples can't rot."""
     blocks = [b for b in _blocks("python") if "S.write(" in b]
-    assert len(blocks) >= 5
+    assert len(blocks) >= 6
     out = tmp_path / "gen"
     for i, code in enumerate(blocks):
         script = tmp_path / f"ex{i}.py"
         script.write_text(code.replace("/opt/data/skills/homelab/world-builder/scripts", TOOLKIT.replace(os.sep, "/")),
                           encoding="utf-8")
         p = subprocess.run([sys.executable, str(script)], capture_output=True, text=True, timeout=300,
-                           env={**os.environ, "WORLDGEN_OUT": str(out)})
+                           env={**os.environ, "WORLDGEN_OUT": str(out), "PYTHONPATH": TOOLKIT})
         assert p.returncode == 0, (i, p.stderr[-2000:])
         assert "wrote " in p.stdout, p.stdout
     specs = [json.load(open(out / f, encoding="utf-8")) for f in sorted(os.listdir(out)) if f.endswith(".spec.json")]

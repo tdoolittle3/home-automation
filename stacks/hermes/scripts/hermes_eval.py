@@ -54,10 +54,11 @@ REPORT_DIR = os.path.join(os.environ.get("REPORT_DIR", "/opt/data/reports"), "he
 PUBLIC = "https://ladybird.tail0e6756.ts.net:9123/hermes-eval"
 TZ = ZoneInfo(os.environ.get("EVAL_TZ", "America/Denver"))
 Q_TIMEOUT = int(os.environ.get("EVAL_TIMEOUT", "420"))
-# A question may ask for more ("timeout" in the JSON): code-mode builds write
-# and run a script in the sandbox, then preview + critique, and the design-loop
-# case alone took several minutes. The larger of EVAL_TIMEOUT and the
-# question's own timeout applies.
+# A question may ask for more ("timeout" in the JSON): the code-mode world
+# builds get 1200 s -- each model turn takes 1.5-5 min on the local model and
+# grows with the context (2026-11), and a build is ~4-8 turns even with
+# build_from_code. The larger of EVAL_TIMEOUT and the question's own timeout
+# applies. A timed-out case keeps its partial transcript (run_streamed).
 TIME_TOLERANCE_MIN = 3
 # Model A/B: run the agent on another llama-swap model for this eval only
 # (config.yaml untouched). The custom provider sends the bare name, which
@@ -432,17 +433,121 @@ def call_transcript(events, cap=400):
     return calls
 
 
-def ask_hermes(prompt, timeout=None):
-    t0 = time.time()
-    limit = max(Q_TIMEOUT, int(timeout or 0))
+def run_streamed(cmd, timeout, transcript=None, on_timeout=None):
+    """Run `cmd` (a `hermes chat ... --format stream-json`), keeping every
+    stdout line WITH its arrival time (seconds since start, "_t") -- in
+    memory and, when `transcript` is a path, flushed to that file as it
+    arrives. A timeout no longer throws the run away: what the agent did
+    before the kill (tool calls, turn latencies) is still there, which is
+    what made the 2026-11 world-build timeouts diagnosable at all.
+    on_timeout: extra cleanup after the kill (the bake-off stops the agent
+    process inside the container, which killing `docker exec` doesn't).
+    Returns {lines: [(t, line)], rc, timed_out, stderr, secs}."""
+    import threading
+    t0 = time.monotonic()
+    lines, err = [], []
+    fh = None
+    if transcript:
+        os.makedirs(os.path.dirname(transcript) or ".", exist_ok=True)
+        fh = open(transcript, "w", encoding="utf-8", newline="\n")
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                         encoding="utf-8", errors="replace", bufsize=1)
+
+    def pump_out():
+        for line in p.stdout:
+            t = round(time.monotonic() - t0, 2)
+            lines.append((t, line.rstrip("\n")))
+            if fh:
+                fh.write(stamp_line(line.rstrip("\n"), t) + "\n")
+                fh.flush()
+
+    def pump_err():
+        for line in p.stderr:
+            err.append(line)
+            del err[:-200]  # the tail is what matters
+    threads = [threading.Thread(target=pump_out, daemon=True), threading.Thread(target=pump_err, daemon=True)]
+    for th in threads:
+        th.start()
+    timed_out = False
     try:
-        p = subprocess.run(hermes_cmd(prompt), capture_output=True, text=True, timeout=limit)
-        out = parse_stream(p.stdout.splitlines())
-        if not out["answer"] and p.returncode:
-            out["error"] = (p.stderr or "")[-400:]
+        rc = p.wait(timeout=timeout)
     except subprocess.TimeoutExpired:
-        out = {"answer": "", "tools": [], "session_id": None, "error": f"timeout {limit}s"}
-    out["secs"] = round(time.time() - t0, 1)
+        timed_out = True
+        p.kill()
+        rc = p.wait()
+        if on_timeout:
+            try:
+                on_timeout()
+            except Exception:  # noqa: BLE001 -- cleanup is best effort
+                pass
+    for th in threads:
+        th.join(timeout=5)
+    if fh:
+        if timed_out:
+            fh.write(json.dumps({"type": "eval_timeout", "_t": round(time.monotonic() - t0, 2),
+                                 "limit_s": timeout}) + "\n")
+        fh.close()
+    return {"lines": lines, "rc": rc, "timed_out": timed_out, "stderr": "".join(err)[-400:],
+            "secs": round(time.monotonic() - t0, 1)}
+
+
+def stamp_line(line, t):
+    """A stream-json line with its arrival time added as "_t" (non-JSON
+    lines are kept as {"_raw": ...})."""
+    try:
+        ev = json.loads(line)
+        if isinstance(ev, dict):
+            return json.dumps({**ev, "_t": t}, ensure_ascii=False)
+    except ValueError:
+        pass
+    return json.dumps({"_raw": line, "_t": t}, ensure_ascii=False)
+
+
+def turn_latencies(timed_events):
+    """Seconds each MODEL turn took: from the start (or the last tool result)
+    to the model's next output (a tool call, text or the result). Tool run
+    time is left out, so a growing list = the model slowing as its context
+    grows (2026-11: 87, 136, 284, 334, 335 s on the code-mode builds)."""
+    out, ready, waiting = [], 0.0, True
+    for t, ev in timed_events:
+        typ = ev.get("type")
+        if typ == "tool_result":
+            ready, waiting = t, True
+        elif typ in ("tool_use", "text", "result", "assistant") and waiting:
+            out.append(round(t - ready, 1))
+            waiting = False
+    return out
+
+
+def timed_events(lines):
+    """[(t, event dict)] from run_streamed's lines."""
+    out = []
+    for t, line in lines:
+        line = line.strip()
+        if line.startswith("{"):
+            try:
+                ev = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(ev, dict):
+                out.append((t, ev))
+    return out
+
+
+def ask_hermes(prompt, timeout=None, transcript=None):
+    limit = max(Q_TIMEOUT, int(timeout or 0))
+    r = run_streamed(hermes_cmd(prompt), limit, transcript)
+    out = parse_stream([line for _, line in r["lines"]])
+    out["turns_s"] = turn_latencies(timed_events(r["lines"]))
+    if r["timed_out"]:
+        # keep what it did before the kill: the tools list feeds the report
+        out["error"] = f"timeout {limit}s"
+        out["partial"] = True
+    elif not out["answer"] and r["rc"]:
+        out["error"] = r["stderr"]
+    if transcript:
+        out["transcript"] = transcript
+    out["secs"] = r["secs"]
     return out
 
 
@@ -658,7 +763,8 @@ def render_html(run):
   <p class=muted>{esc(r['why'])}</p>
   <p><strong>Q:</strong> {esc(r['prompt'])}</p>
   <ul>{checks}</ul>
-  <p class=muted>tools: {esc(', '.join(r['tools']) or 'none')}</p>
+  <p class=muted>tools{' (before the timeout)' if r.get('partial') else ''}: {esc(', '.join(r['tools']) or 'none')}</p>
+  <p class=muted>model turns (s): {esc(', '.join(str(x) for x in r.get('turns_s') or []) or 'n/a')}{f' · <a href="{esc(r["transcript"])}">transcript</a>' if r.get('transcript') else ''}</p>
   <details><summary>tool calls ({len(r.get('calls', []))}{', ' + str(sum(c['blocked'] for c in r.get('calls', []))) + ' BLOCKED' if any(c['blocked'] for c in r.get('calls', [])) else ''})</summary>
   {''.join(f"<pre>{'⛔ ' if c['blocked'] else ''}{esc(c['name'])} {esc(c['input'])}\n→ {esc(c['output'])}</pre>" for c in r.get('calls', []))}</details>
   <details><summary>answer</summary><pre>{esc(r['answer'])}</pre></details>
@@ -710,7 +816,10 @@ def main():
     # prompt cache) each time — slow, and unfair to slow-prefill models.
     asked = []
     for q in questions:
-        run = ask_hermes(q["prompt"], q.get("timeout"))
+        # streamed to disk as it runs (kept on timeout): served beside the
+        # report as transcripts/<date>/<id>.jsonl.txt (.txt: nginx shows it)
+        tr = os.path.join(REPORT_DIR, "transcripts", today.isoformat(), f"{q['id']}.jsonl.txt")
+        run = ask_hermes(q["prompt"], q.get("timeout"), transcript=tr)
         delete_session(run.get("session_id"))
         # truth AFTER the answer: a run takes 1-5 min, and a live window ("last
         # hour") fetched before it drifted past what the agent saw. Windows
@@ -727,7 +836,10 @@ def main():
         results.append({"id": q["id"], "why": q.get("why", ""), "prompt": q["prompt"],
                         "pass": verdict(checks), "checks": checks, "answer": run["answer"],
                         "tools": run["tools"], "calls": run.get("calls", []),
-                        "secs": run["secs"], "usage": run.get("usage", {}), "truth": truth})
+                        "secs": run["secs"], "usage": run.get("usage", {}), "truth": truth,
+                        "turns_s": run.get("turns_s", []), "partial": bool(run.get("partial")),
+                        "transcript": os.path.relpath(run["transcript"], REPORT_DIR).replace(os.sep, "/")
+                        if run.get("transcript") else None})
     prev = (history_tail(1) or [None])[-1]
     run = {"date": today.isoformat(), "model": AGENT_LABEL,
            "total": len(results), "passed": sum(r["pass"] for r in results),

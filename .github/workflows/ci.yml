@@ -85,7 +85,7 @@ jobs:
         # pure-logic tests only — no torch/ultralytics/GPU, see test_vision.py.
         # scikit-image: the world-builder's worldgen library meshes blobs with
         # its marching cubes (test_worldgen.py also forces the pure-Python path)
-        run: pip install pytest numpy scikit-image fastapi jinja2 python-multipart httpx pillow "mcp>=2"
+        run: pip install pytest numpy scikit-image fastapi jinja2 python-multipart httpx pillow "mcp>=2" pyyaml
 
       - name: Run pytest
         # stacks/net: tv-fleet.py against a fake adb (stdlib + pytest only)
@@ -96,6 +96,8 @@ jobs:
         # paths, the skill's worked examples run, no presets / benchmark
         # subjects in the skill, outputs checked by the real spec.js (node is
         # on the runner)
+        # stacks/world/runner: worldgen-runner run for real (subprocess, no
+        # Docker) + its compose isolation settings (pyyaml)
         # stacks/world/examples/gen: the reference recipes moved out of the
         # agent's reach; showcase specs regenerate byte for byte
-        run: python -m pytest snibbly/vision/ stacks/hermes/scripts/ stacks/net/ stacks/world/worldsmith/ stacks/world/examples/gen/ -v
+        run: python -m pytest snibbly/vision/ stacks/hermes/scripts/ stacks/net/ stacks/world/worldsmith/ stacks/world/runner/ stacks/world/examples/gen/ -v

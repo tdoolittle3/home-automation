@@ -16,6 +16,12 @@
 # best-of-N), place / update / soft-remove. Holds WORLD_TOKEN so the agent never sees it. Saves previews
 # into the Hermes reports dir so the gateway can send them to Telegram.
 #
+# worldgen-runner: runs the agent's generator scripts for worldsmith's
+# build_from_code (docs/world.md "Code mode: build_from_code"). Reachable
+# ONLY from worldsmith, over the `worldgen` network, which is internal (no
+# route out, no LAN); no secrets in its env, non-root, read-only rootfs,
+# CPU / memory / pids limits, a 60 s per-job timeout inside.
+#
 # Images are BUILT here, not pulled -- like radiolog, this stack is
 # file-synced by ansible (stacks_whole_dirs) but NOT auto-up'd. Deploy /
 # update:
@@ -85,6 +91,13 @@ services:
     image: worldsmith:local
     container_name: worldsmith
     restart: unless-stopped
+    # default: the world, the renderer, the LAN port for Hermes. worldgen:
+    # the runner, and nothing else. worldsmith refuses MCP requests coming
+    # from the runner's address (the agent's code must not call the build
+    # tools itself), see WORLDSMITH_DENY_HOSTS.
+    networks:
+      - default
+      - worldgen
     # Hermes (host network on this box) connects to 192.168.0.13:8772/mcp.
     # The MCP SDK's DNS-rebinding guard only accepts the Host names listed in
     # WORLDSMITH_ALLOWED_HOSTS (plus localhost), so a URL with any other host
@@ -94,6 +107,7 @@ services:
     depends_on:
       - world
       - world-preview
+      - worldgen-runner
     volumes:
       # Previews land in the Hermes reports dir: the gateway sees it as
       # /opt/data/reports/world (a MEDIA:/path line in a reply = a Telegram
@@ -118,8 +132,55 @@ services:
       VLM_URL: ${VLM_URL:-http://192.168.0.19:8080/v1}
       VLM_MODEL: ${VLM_MODEL:-vlm-8b}
       VLM_API_KEY: ${VLM_API_KEY:-}
+      # build_from_code: the agent's script runs in worldgen-runner, not here.
+      WORLDSMITH_RUNNER_URL: http://worldgen-runner:8773
+      WORLDSMITH_RUN_TIMEOUT_S: ${WORLDSMITH_RUN_TIMEOUT_S:-60}
+      # place=true places only from this critique score up (or with force)
+      WORLDSMITH_PLACE_MIN_SCORE: ${WORLDSMITH_PLACE_MIN_SCORE:-5}
     deploy:
       resources:
         limits:
           cpus: "0.5"
           memory: 256M
+
+  worldgen-runner:
+    build: ./runner
+    image: worldgen-runner:local
+    container_name: worldgen-runner
+    restart: unless-stopped
+    # ONLY the internal network: no default network, so it can't reach the
+    # world server, the renderer, the LAN or the internet -- just worldsmith
+    # (which refuses MCP calls from it). No ports published.
+    networks:
+      - worldgen
+    volumes:
+      # The world-builder skill's toolkit as converge syncs it from git
+      # (ansible stacks role -> hermes/data/skills/homelab/), read-only, at
+      # the same path the Hermes sandbox sees it. Only worldgen/: the rest of
+      # the skills tree isn't needed here.
+      - /opt/stacks/hermes/data/skills/homelab/world-builder/scripts/worldgen:/opt/data/skills/homelab/world-builder/scripts/worldgen:ro
+    # Deliberately NO environment from .env: nothing secret lives here.
+    environment:
+      TZ: America/Denver
+      RUNNER_TIMEOUT_S: ${WORLDSMITH_RUN_TIMEOUT_S:-60}
+      RUNNER_MEM_MB: "1536"
+    read_only: true
+    tmpfs:
+      # job dirs (script, stdout, the spec it writes); size-capped
+      - /tmp:size=64m,mode=1777
+    user: "10001:10001"
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 1G
+
+networks:
+  # Internal: Docker gives it no gateway, so members reach each other and
+  # nothing else (docs/world.md "Runner security").
+  worldgen:
+    internal: true

@@ -787,21 +787,107 @@ Hand-writing coordinates is where a local model fails most: the live eval's
 model types reliably. Code mode lets the agent write an **algorithm** instead:
 a short Python script that computes the geometry and emits one spec.
 
+### Code mode: build_from_code
+
+```
+Hermes (coder-30b)
+  tool_call mcp__worldsmith__build_from_code(name, code, intent, brief, place?)
+        │
+        ▼
+  worldsmith ── saves gen/<name>.py ── static check (syntax, worldgen imports) ──┐
+        │  POST /run {name, code, timeout_s}   (internal network "worldgen")     │ refused: fix-it
+        ▼                                                                         │ errors, nothing runs
+  worldgen-runner: python3 <job>/<name>.py, toolkit ro, WORLDGEN_OUT=<job>/out
+        │  -> {spec_json} | {error, trimmed traceback, line}
+        ▼
+  worldsmith: gen/<name>.spec.json -> validate (+ anti-copy) -> contact sheet -> vlm-8b score
+        └─ place=true and score >= 5 (or force): POST /api/assets (or PUT for its own name)
+  <- compact text: BUILT/FAILED line, MEDIA:... line, critique, next step
+```
+
+**Why** (2026-11 diagnosis of the live code-mode evals, 0/2 at 720 s and a
+1200 s bake-off timeout): each coder-30b turn on the 2070S took 87, 136,
+284, 334, 335 s — growing with the context, since the MoE experts run on
+the CPU and each turn re-processes the prompt — and the file flow (write
+the script, run it, preview by name, place by name) needed 8–12 turns. On
+top, the model called `mcp_worldsmith_*` names that don't exist (the
+runtime names are `mcp__worldsmith__*`, deferred behind `tool_call` —
+docs/hermes.md "Tool deferral"), and wrote the script with the gateway's
+`write_file` to `/opt/data/reports/world/gen/` where its sandbox command
+never ran it. When a script did run, its "maze" was `(i + j) % 3 == 0` —
+a decorative pattern, not an algorithm. `build_from_code` makes one build
+round one model turn with no paths at all, and the slimmed skill (8 KB, was
+27.6 KB) asks for a PLAN that names the algorithm first.
+
+The result is text, not JSON: `BUILT <name>: N parts, W x H x D m; PLACED…`
+or `FAILED at <check|run|spec|validate|preview|place>: <error>` with the
+trimmed traceback (the model's own frames + the raising one + the
+exception; paths shortened to `<name>.py` / `worldgen/<module>.py`), then
+the `MEDIA:` line, the critique and `next:`. `place=true` places from
+`WORLDSMITH_PLACE_MIN_SCORE` (5) up or with `force=true`; a name the agent
+already built is replaced (update), anyone else's is refused. Without
+`place`, `place_from_file(name)` places exactly the last build (its
+spec_hash matches, so no re-render). The code is kept as `gen/<name>.py`
+and on the gallery (`<name>.gen.py.txt`), which is what the eval's
+`own_code` check reads. The `*_from_file` tools (script run in the agent's
+own sandbox) still work, as the fallback when the runner is down.
+
+### Runner security
+
+`worldgen-runner` (stacks/world/runner, `worldgen-runner:local`) executes
+model-written code, so it gets nothing worth taking and nowhere to go:
+
+- **Network:** only on the compose network `worldgen`, declared
+  `internal: true` — Docker gives it no gateway, so no internet, no LAN, no
+  snibbly, and not the world server or the renderer (they're on `default`
+  only). Its one neighbour is worldsmith, whose MCP port refuses requests
+  from the runner's address (`DenyPeers` middleware, address re-resolved
+  from the name `worldgen-runner` every 30 s), so the code can't call the
+  build tools itself. No published ports. (`network_mode: none` would also
+  cut worldsmith off, and giving worldsmith the docker socket to
+  `docker run --network none` per job would make it root-equivalent.)
+- **No secrets:** no `env_file`, no WORLD_TOKEN or VLM key; the script's
+  own env is rebuilt from scratch (PATH, PYTHONPATH=toolkit, WORLDGEN_OUT,
+  HOME/TMPDIR = its job dir).
+- **Filesystem:** read-only rootfs; a 64 MB tmpfs `/tmp` for job dirs
+  (deleted after every job); the toolkit mounted read-only from
+  `/opt/stacks/hermes/data/skills/homelab/world-builder/scripts/worldgen`
+  (the live skill converge syncs, so a toolkit change needs no rebuild).
+  The reference recipes aren't in the image or the mount.
+- **Process:** uid 10001, `cap_drop: ALL`, `no-new-privileges`,
+  `pids_limit: 64`, 1 CPU, 1 GB (cgroup). Per job: one at a time, 60 s
+  wall clock (`WORLDSMITH_RUN_TIMEOUT_S`), then the whole process session
+  is killed, RLIMIT_AS 1.5 GB / CPU / 16 MB file size, and afterwards every
+  other process of uid 10001 is killed too (a double-forked leftover can't
+  tamper with the next job). Spec output is capped at the world's 4 MB.
+- **Before it runs:** worldsmith parses the code (`ast`) and refuses
+  syntax errors and any import from `worldgen` that isn't a toolkit module
+  (the old presets) or from `recipes`, including `importlib` strings.
+
+Tests: `stacks/world/runner/test_runner.py` runs the real runner (subprocess,
+no Docker: good script, crash, timeout, oversize, wrong name, env without
+secrets, HTTP protocol) and checks these compose/Dockerfile settings;
+`stacks/world/worldsmith/test_worldsmith.py` covers build_from_code against
+a fake runner, world and VLM.
+
+### The file flow (older, still supported)
+
 ```
 Hermes (coder-30b)                     sandbox container (terminal.backend: docker)
-  write_file /reports/world/gen/x.py ─▶  python3 /reports/world/gen/x.py
+  terminal: script at /reports/world/gen/x.py, python3 /reports/world/gen/x.py
                                            imports worldgen from /opt/data/skills/... (ro)
                                            spec.write() -> /reports/world/gen/x.spec.json (+ x.py kept)
-  mcp_worldsmith_preview_from_file("x") ─▶ worldsmith reads /previews/gen/x.spec.json
+  mcp__worldsmith__preview_from_file("x") ─▶ worldsmith reads /previews/gen/x.spec.json
                                            (same host dir: /opt/stacks/hermes/reports/world/gen)
                                            validate -> contact sheet -> vlm-8b score
-  mcp_worldsmith_place_from_file("x")  ─▶  POST /api/assets (blob storage for the bulk data)
+  mcp__worldsmith__place_from_file("x")  ─▶  POST /api/assets (blob storage for the bulk data)
 ```
 
 **The toolkit** lives in the skill:
 `stacks/hermes/skills/homelab/world-builder/scripts/worldgen/` (converge
 installs it into `data/skills/homelab/`, which the sandbox mounts read-only
-at `/opt/data/skills`). Small, documented modules of **tools** — the agent
+at `/opt/data/skills`, and worldgen-runner mounts read-only at the same
+path). Small, documented modules of **tools** — the agent
 supplies the subject, the numbers and the formulas:
 
 | Module | What |
@@ -987,6 +1073,9 @@ docker exec world-preview node -e "fetch('http://127.0.0.1:8771/healthz').then(r
 # gl should name SwiftShader
 docker logs worldsmith 2>&1 | head -3
 # world http://world:8770, writes on, critique vlm-8b @ http://192.168.0.19:8080/v1, previews -> /previews
+# build_from_code's runner: healthy, reachable from worldsmith, cut off from everything else
+docker exec worldsmith python -c "import urllib.request as u; print(u.urlopen('http://worldgen-runner:8773/health').read())"
+docker exec worldgen-runner python -c "import urllib.request as u; u.urlopen('http://world:8770/healthz', timeout=3)"   # must FAIL
 ```
 
 worldsmith (step 3) needs, once: `VLM_API_KEY=` in `.env` (copy the value of

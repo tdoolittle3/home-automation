@@ -181,14 +181,16 @@ check it out in the `~/src/hermes-agent` clone, rebuild the image, `up -d`, then
   radio-logs). If routing regresses, sharpen those, not the prompt.
 - **World builder** (MCP): `worldsmith` on ladybird `:8772` (world stack,
   [docs/world.md "Hermes: worldsmith"](world.md#hermes-worldsmith)) exposes
-  `mcp_worldsmith_*` — describe_world, list_assets, get_asset, spec_reference,
+  `mcp__worldsmith__*` — describe_world, list_assets, get_asset, spec_reference,
   validate_spec, render_preview, compare_previews, place_asset, update_asset,
-  remove_asset, restore_asset, and for code mode validate_file,
-  preview_from_file, place_from_file, update_from_file — and the
-  `world-builder` skill walks the agent
-  through placement → studying the subject → design brief → geometry →
-  physics → validate → multi-view preview with a scored critique (iterate
-  below 7, at most 2 fix rounds) → confirm → place. Builds are listed with
+  remove_asset, restore_asset, **build_from_code** (code mode in one call),
+  and the older validate_file, preview_from_file, place_from_file,
+  update_from_file — and the `world-builder` skill (~8 KB; long material in
+  `references/REFERENCE.md`, read via `skill_view` on demand) walks the
+  agent through placement → study + a short PLAN naming the technique /
+  algorithm and proportions → its own generator script →
+  `build_from_code` (runs it in the isolated worldgen-runner, validates,
+  renders, scores) → fix while below 7, at most 2 rounds → place. Builds are listed with
   their contact sheets and scores at `https://ladybird.tail0e6756.ts.net:9123/world/`.
   **Tools, not templates:** the agent designs every asset itself. The
   skill's worldgen library is a toolkit (formula surfaces, SDF modelling,
@@ -203,9 +205,13 @@ check it out in the `~/src/hermes-agent` clone, rebuild the image, `up -d`, then
   validated API, with no shell, no code execution and no path to anything
   else on the box; the world token stays inside the worldsmith container.
   **Code mode** (docs/world.md "Code mode") adds no new capability to the
-  agent: it already has the sandboxed shell; the generator scripts run
-  there like any other code and only write a spec file into the reports
-  dir. worldsmith reads that file by asset name with strict checks (no
+  agent: `build_from_code` runs its script in worldgen-runner — a container
+  on an internal-only network (no route out, no LAN, only worldsmith, which
+  refuses MCP calls from it), no secrets, non-root, read-only rootfs,
+  60 s / 1 GB / 64 pids — and gets back only the spec JSON or a trimmed
+  traceback (docs/world.md "Runner security"). The older file flow runs
+  the script in the agent's own sandbox and only writes a spec file into
+  the reports dir. worldsmith reads that file by asset name with strict checks (no
   paths, no symlinks, inside `reports/world/gen/`, ≤ 4 MB) and sends it
   through the same validation, budget and ownership rules.
   Every write is undoable (removes are soft deletes that land in the
@@ -268,6 +274,69 @@ check it out in the `~/src/hermes-agent` clone, rebuild the image, `up -d`, then
   -d --build` (worldsmith's anti-copy); copy the eval scripts to
   `data/scripts/` (step 5 above); `docker compose restart gateway` in
   `/opt/stacks/hermes`; test in a fresh topic.
+
+  **build_from_code apply** (after its PR merges; converge syncs the slimmed
+  skill + `references/REFERENCE.md`, SOUL.md, the world stack with
+  `runner/`, and `scripts/`):
+  1. `cd /opt/stacks/world && docker compose up -d --build` — builds
+     `worldgen-runner:local` (numpy/scipy/scikit-image, same pins as the
+     sandbox) and rebuilds worldsmith; creates the internal `world_worldgen`
+     network. Check: `docker compose ps` shows worldgen-runner healthy;
+     `docker exec worldgen-runner python -c "import urllib.request as u; u.urlopen('http://1.1.1.1', timeout=3)"`
+     must FAIL (no route); `docker exec worldsmith python -c "import urllib.request as u; print(u.urlopen('http://worldgen-runner:8773/health').read())"`
+     prints `{"ok": true, ...}`.
+  2. eval: `cp scripts/hermes_eval.py scripts/hermes_eval_questions.json data/scripts/`
+     (step 5 above), and in `data/config.yaml` (back it up first) add
+     `script_timeout_seconds: 7800` under the existing `cron:` block (the two
+     code-mode cases now get 1200 s each; the 3600 s default no longer
+     covers a worst-case night).
+  3. `docker compose restart gateway` in `/opt/stacks/hermes` (picks up the
+     new skill text, SOUL.md and worldsmith's new tool list).
+  4. `docker exec -u 1000 -e EVAL_ONLY=world_code_maze,world_creature -e REPORT_DIR=/tmp/evaltest hermes python3 /opt/data/scripts/hermes_eval.py`,
+     then the bake-off (below) when there's an hour to spare. Test in a
+     fresh Telegram topic.
+  No `tools.tool_search` change: see "Tool deferral" below.
+- **Tool deferral (why the skill spells out `mcp__worldsmith__…`)**: with ~55
+  tools loaded, Hermes (at the pinned ref c4ad213, `tools/tool_search.py`)
+  replaces every MCP and plugin tool in the model's tool list with three
+  bridges — `tool_search`, `tool_describe`, `tool_call` — plus a name +
+  one-line listing of the deferred tools. MCP tools are always deferrable
+  (`is_deferrable_tool_name`: toolset `mcp-*`); `tools.tool_search.defer`
+  only adds or removes *built-in* tools, and there is no per-server or
+  per-tool "always load" key. The only switch is global:
+  `tools.tool_search.enabled: off` (all 55 schemas eager on every turn —
+  more prompt per turn on a model whose turns already take minutes, so not
+  done). Runtime names are `mcp__<server>__<tool>` (`tools/mcp_tool_schema.py`),
+  NOT the `mcp_<server>_<tool>` the docs and our skill used to say; a
+  deferred tool must go through `tool_call` by that exact name, and a direct
+  call fails with "'mcp_worldsmith_describe_world' is not a known tool
+  name…" (a wasted turn plus a `tool_search` turn, every time — seen in the
+  2026-11 code-mode transcript). So SKILL.md, SOUL.md and worldsmith's
+  server instructions now give `tool_call(calls=[{"name":
+  "mcp__worldsmith__build_from_code", ...}])` and name `tool_search` as the
+  fallback. The camera-archive skill and SOUL.md's vision / portfolio rows
+  still say `mcp_vision_*` / `mcp_portfolio-advisor_*` (not changed here).
+  MCP tool calls time out after 300 s by default (`mcp_servers.<name>.timeout`
+  overrides); build_from_code's worst case (60 s run + render + 90 s
+  critique) fits.
+- **World bake-off** ([`scripts/world_bakeoff.py`](../stacks/hermes/scripts/world_bakeoff.py)):
+  8 hard build prompts (15x15 hedge maze, (3,7) torus knot on a star plinth,
+  rainbow Klein bottle ~9 m, gyroid voxel cloud ~2000 cubes, walkable 20 m
+  spiral staircase, 15 m minaret with battlement balcony + dome, low-poly
+  sitting cat, standing horse) through the live agent, one at a time. Run
+  on ladybird's host (it uses `docker exec`):
+  `python3 /opt/stacks/hermes/scripts/world_bakeoff.py --label b1`
+  (`--only maze,cat`, `--timeout 1500`, `--dry-run`). Assets are named
+  `eval_<label>_<key>` (worldsmith sweeps them after an hour). Per prompt it
+  streams the transcript to `<key>.jsonl.txt` (kept on timeout; the agent
+  process inside the container is stopped with `pkill -f`), and records
+  took_s, placed, the agent's summary, the gallery score / rounds /
+  problems / contact sheet, the tool calls and each model turn's latency.
+  Output: `reports/world/bakeoff/<label>/results.json` + `index.html`
+  (`https://ladybird.tail0e6756.ts.net:9123/world/bakeoff/<label>/`), with a
+  link per prompt to the matching showcase build Claude made
+  (stacks/world/examples) for comparison. ~8 × up to 20 min: run it when
+  nobody chats.
 - **Service restart**: a narrow tool/skill with a fixed allowlist of unit names,
   not raw shell. Services on ladybird restart locally; snibbly services
   (llama-swap, vision) restart over SSH — the tool must know which host owns each.
@@ -400,23 +469,31 @@ every night and grades the answers against ground truth fetched at eval time.
   preview), plus "build an impressive lighthouse … eval_lighthouse" for build
   quality: a design brief reached worldsmith, a scored preview happened, and
   the asset has at least 8 parts; and code mode: "build a 12x12 maze near
-  the lookout using code … eval_maze" (must run code in the sandbox —
-  `terminal` or `execute_code` — and call `place_from_file`; the placed
+  the lookout using code … eval_maze" (must call `build_from_code` — or the
+  older `place_from_file`; the placed
   asset has an `extrude` or `instances` part, and its generator script
   carves the maze itself: randomness, a loop and cell writes, no preset
-  import) and "build a low-poly cat … eval_cat" (`place_from_file`, a fresh
+  import) and "build a low-poly cat … eval_cat" (`build_from_code`, a fresh
   scored preview, a `mesh` part, its own generator script). Every build case
   also checks **built from scratch**: no part reuses stored geometry (a blob)
   of an asset Hermes didn't build (read from the open `/api/world`), and the
   generator (`reports/world/gen/<name>.py`, or the `<name>.gen.py.txt` copy;
   `WORLD_REPORTS` overrides the dir) imports none of the reference-recipe
-  modules. The
-  two code-mode questions carry `"timeout": 720` (per-question timeout, the
-  larger of it and `EVAL_TIMEOUT` applies): writing and running a script
-  plus preview and critique takes minutes, and the three-question world run
-  already took 9.5 min. The whole nightly run is now ~14 questions; if it
-  ever nears the cron's 1 h script limit (`HERMES_CRON_SCRIPT_TIMEOUT`),
-  raise that rather than the per-question timeouts. The gallery record is
+  modules (`build_from_code` saves the code it ran there). The
+  two code-mode questions carry `"timeout": 1200` (per-question timeout, the
+  larger of it and `EVAL_TIMEOUT` applies). Why: in the 2026-11 run they
+  timed out at 720 s with model turns of 87, 136, 284, 334 and 335 s —
+  coder-30b on the 2070S with MoE experts on CPU re-processes a growing
+  prompt each turn — and even the one-call build loop is ~4–8 turns. The
+  whole nightly run (~14 questions) can now exceed the cron's 1 h script
+  limit in a worst case, so the live config sets
+  `cron.script_timeout_seconds: 7800` (or `HERMES_CRON_SCRIPT_TIMEOUT`).
+  **Timeouts are diagnosable:** every question's stream-json is written to
+  `reports/hermes-eval/transcripts/<date>/<id>.jsonl.txt` as it arrives
+  (each line stamped with `_t`, seconds since start; an `eval_timeout`
+  line marks a kill), and a timed-out case still reports the tools it
+  called before the kill and each model turn's latency ("model turns (s)"
+  in the report; tool run time excluded). The gallery record is
   `/opt/data/reports/world/gallery.json` (same reports dir); "critique round"
   is skipped, not failed, when the vision model was down. That build really lands in the live world around 03:15 and
   shows up for everyone for up to an hour: worldsmith deletes `eval_*`
@@ -439,8 +516,8 @@ docker exec hermes hermes cron create "15 3 * * *" --script hermes_eval.py \
 # one-off / subset:  docker exec -u 1000 -e EVAL_ONLY=garage_state hermes python3 /opt/data/scripts/hermes_eval.py
 ```
 
-Live since 2026-11-12 as job `84b75d43c47d`. 03:15 is quiet: ~14 questions × 1–5 min each (the code-mode builds up to 12) fits inside the 1 h cron script timeout
-(`HERMES_CRON_SCRIPT_TIMEOUT`).
+Live since 2026-11-12 as job `84b75d43c47d`. 03:15 is quiet: ~14 questions × 1–5 min each, the code-mode builds up to 20,
+inside `cron.script_timeout_seconds: 7800` (default 3600 s; `HERMES_CRON_SCRIPT_TIMEOUT` overrides).
 
 ## Tool routing — the homelab map
 

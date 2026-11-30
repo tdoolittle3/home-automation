@@ -300,12 +300,73 @@ def test_code_mode_checks_and_per_question_timeout(monkeypatch):
 
     seen = {}
 
-    def fake_run(cmd, capture_output, text, timeout):
+    def fake_run(cmd, timeout, transcript=None, on_timeout=None):
         seen["timeout"] = timeout
-        raise he.subprocess.TimeoutExpired(cmd, timeout)
-    monkeypatch.setattr(he.subprocess, "run", fake_run)
-    assert he.ask_hermes("x", 720)["error"] == "timeout 720s" and seen["timeout"] == 720
+        return {"lines": [(80.0, '{"type": "tool_use", "name": "tool_call", "input": {"calls": '
+                                 '[{"name": "mcp__worldsmith__describe_world"}]}}')],
+                "rc": -9, "timed_out": True, "stderr": "", "secs": float(timeout)}
+    monkeypatch.setattr(he, "run_streamed", fake_run)
+    r = he.ask_hermes("x", 1200)
+    assert r["error"] == "timeout 1200s" and seen["timeout"] == 1200
+    # the tools it called before the kill survive the timeout
+    assert r["partial"] and r["tools"] == ["mcp__worldsmith__describe_world"] and r["turns_s"] == [80.0]
     assert he.ask_hermes("x")["error"] == f"timeout {he.Q_TIMEOUT}s"
+
+
+FAKE_AGENT = """import json, sys, time
+def ev(**k):
+    print(json.dumps(k), flush=True)
+ev(type="system", subtype="init")
+time.sleep(0.3)
+ev(type="tool_use", name="tool_call", tool_call_id="a", input={"calls": [{"name": "mcp__worldsmith__build_from_code"}]})
+ev(type="tool_result", tool_call_id="a", output="FAILED at run: NameError")
+print("not json", flush=True)
+time.sleep(float(sys.argv[1]))
+ev(type="result", text="done", session_id="s1")
+"""
+
+
+def test_run_streamed_keeps_a_partial_transcript_on_timeout(tmp_path):
+    agent = tmp_path / "agent.py"
+    agent.write_text(FAKE_AGENT, encoding="utf-8")
+    tr = tmp_path / "t" / "case.jsonl.txt"
+    hit = []
+    r = he.run_streamed([he.sys.executable, str(agent), "30"], 3, str(tr), on_timeout=lambda: hit.append(1))
+    assert r["timed_out"] and hit == [1] and r["secs"] < 25
+    out = he.parse_stream([line for _, line in r["lines"]])
+    assert out["tools"] == ["mcp__worldsmith__build_from_code"] and out["answer"] == ""
+    rows = [json.loads(l) for l in tr.read_text(encoding="utf-8").splitlines()]
+    assert rows[0]["type"] == "system" and all("_t" in x for x in rows)
+    assert {"_raw": "not json"}.items() <= rows[3].items()
+    assert rows[-1]["type"] == "eval_timeout" and rows[-1]["limit_s"] == 3
+    # and a run that finishes in time has the answer
+    r = he.run_streamed([he.sys.executable, str(agent), "0"], 30)
+    assert not r["timed_out"] and he.parse_stream([l for _, l in r["lines"]])["answer"] == "done"
+
+
+def test_turn_latencies_leave_tool_time_out():
+    evs = [(0.0, {"type": "system"}), (87.0, {"type": "tool_use"}), (90.0, {"type": "tool_result"}),
+           (226.0, {"type": "tool_use"}), (226.1, {"type": "tool_use"}), (300.0, {"type": "tool_result"}),
+           (301.0, {"type": "tool_result"}), (585.0, {"type": "text"}), (586.0, {"type": "text"}),
+           (590.0, {"type": "result"})]
+    assert he.turn_latencies(evs) == [87.0, 136.0, 284.0]
+    assert he.timed_events([(1.0, '{"type": "x"}'), (2.0, "junk"), (3.0, "[1]")]) == [(1.0, {"type": "x"})]
+
+
+def test_world_code_cases_expect_build_from_code_and_the_long_timeout():
+    q = {x["id"]: x for x in json.load(open(he.QUESTIONS, encoding="utf-8"))["questions"]}
+    for cid in ("world_code_maze", "world_creature"):
+        c = q[cid]
+        assert c["timeout"] == 1200
+        assert "mcp__worldsmith__build_from_code" in c["checks"]["tools_any"]
+        assert "terminal" not in json.dumps(c["checks"]), "the runner replaces the sandbox"
+        assert c["checks"]["own_code"] and c["checks"]["original"]
+    run = {"answer": "Built eval_cat.", "tools": ["mcp__worldsmith__describe_world",
+                                                  "mcp__worldsmith__build_from_code"]}
+    t = {"placed": True, "shapes": ["mesh"], "copied": [], "facts": {},
+         "source": "from worldgen import blob as B\nfor i in range(3): pass\n",
+         "gallery": {"score": 7, "rounds": 1, "previewed_at": datetime.datetime.now(he.TZ).isoformat()}}
+    assert he.verdict(he.grade(q["world_creature"], run, t, datetime.date(2026, 11, 29)))
 
 
 def test_originality_checks(tmp_path):

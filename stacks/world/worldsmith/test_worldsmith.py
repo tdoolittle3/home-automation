@@ -36,6 +36,9 @@ class FakeWorld:
         self.vlm_no_json_mode = False  # answer 400 to response_format, like an older backend
         self.render = []  # bodies sent to the multi-view renderer
         self.render_status = 200  # 0 = unreachable
+        self.runs = []  # bodies sent to the code runner
+        self.runner_reply = None
+        self.runner_down = False
 
     @staticmethod
     def errors(spec):
@@ -49,7 +52,23 @@ class FakeWorld:
     def summary(self, spec):
         return {"parts": len(spec["parts"]), "body": "static", "at": [0, 0, 0], "size": [1, 1, 1]}
 
+    def runner(self, body):
+        """The worldgen-runner: by default the script 'writes' a valid spec
+        for the requested name; runner_reply overrides (dict or callable)."""
+        self.runs.append(body)
+        if self.runner_down:
+            raise httpx.ConnectError("runner down")
+        r = self.runner_reply
+        if callable(r):
+            r = r(body)
+        if r is None:
+            r = {"ok": True, "spec_json": json.dumps(mailbox(body["name"])), "stdout": "wrote it\n",
+                 "exit_code": 0, "took_s": 0.4}
+        return httpx.Response(200, json=r)
+
     def handler(self, req: httpx.Request):
+        if req.url.host == "runner":
+            return self.runner(json.loads(req.content))
         if req.url.host == "vlm":
             body = json.loads(req.content)
             self.vlm.append((req.headers.get("authorization"), body))
@@ -140,6 +159,7 @@ def world(monkeypatch, tmp_path):
     monkeypatch.setattr(ws, "WORLD_TOKEN", TOKEN)
     monkeypatch.setattr(ws, "VLM_URL", "http://vlm/v1")
     monkeypatch.setattr(ws, "RENDER_URL", "http://render:8771")
+    monkeypatch.setattr(ws, "RUNNER_URL", "http://runner:8773")
     monkeypatch.setattr(ws, "VLM_API_KEY", "vlm-key")
     monkeypatch.setattr(ws, "PREVIEW_DIR", str(tmp_path / "previews"))
     monkeypatch.setattr(ws, "MEDIA_PREFIX", "/opt/data/reports/world")
@@ -644,6 +664,162 @@ def test_gen_dir_is_pruned_to_newest(world, monkeypatch):
     ws._prune_gen()
     assert sorted(f for f in os.listdir(d) if f.endswith(".spec.json")) == ["new_c.spec.json", "old_b.spec.json"]
     assert not os.path.exists(os.path.join(d, "old_a.py"))
+
+
+# ---------------------------------------------------------------- build_from_code
+
+CODE = ("from worldgen import spec as S, blob as B\n"
+        "# PLAN: two stacked pieces\n"
+        "S.write(S.asset('{n}', [S.box('b', [1, 1, 1], '#888888')], near='plaza'))\n")
+
+
+def test_build_from_code_runs_validates_previews_in_one_call(world):
+    text = ws.build_from_code("orb_stack", CODE.format(n="orb_stack"), intent="a stack of orbs",
+                              brief="PLAN: SDF spheres, 3 sizes")
+    lines = text.splitlines()
+    assert lines[0].startswith("BUILT orb_stack: 2 parts") and "not placed yet" in lines[0]
+    media = [l for l in lines if l.startswith("MEDIA:")]
+    assert len(media) == 1 and media[0].startswith("MEDIA:/opt/data/reports/world/orb_stack-"), "own line, as is"
+    assert "critique (round 1): score 5/10" in text and "fixes: attach the roof" in text
+    assert "edit the code per the fixes" in text and "round 1 of 3" in text
+    # the runner got the code, the name and the timeout; nothing secret
+    body = world.runs[-1]
+    assert body == {"name": "orb_stack", "code": CODE.format(n="orb_stack"), "timeout_s": ws.RUN_TIMEOUT_S}
+    # the code is kept: gen/<name>.py (eval own_code), the gallery's generator link
+    gen = os.path.join(ws.PREVIEW_DIR, "gen")
+    assert open(os.path.join(gen, "orb_stack.py"), encoding="utf-8").read() == CODE.format(n="orb_stack")
+    assert os.path.exists(os.path.join(gen, "orb_stack.spec.json"))
+    assert ws._gallery_get("orb_stack")["source"] == "orb_stack.gen.py.txt"
+    assert ws._gallery_get("orb_stack")["brief"] == "PLAN: SDF spheres, 3 sizes"
+    assert "orb_stack" not in world.assets
+    # a good score: the next step is placing exactly this build, no re-run
+    world.vlm_reply = json.dumps({"score": 8, "matches_intent": True, "problems": [], "fixes": []})
+    d = ws._build("orb_stack", CODE.format(n="orb_stack"), intent="a stack of orbs")
+    assert d["ok"] and d["score"] == 8 and 'place_from_file(name="orb_stack")' in d["next"]
+    n = len(world.render)
+    assert ws.place_from_file("orb_stack")["ok"] and len(world.render) == n, "previewed already: no re-render"
+
+
+def test_build_from_code_places_from_the_threshold_up(world, monkeypatch):
+    monkeypatch.setattr(ws, "PLACE_MIN_SCORE", 5)
+    d = ws._build("eval_orbs", CODE.format(n="eval_orbs"), intent="orbs", place=True)
+    assert d["ok"] and d["placed"] and world.assets["eval_orbs"]["created_by"] == "hermes"
+    assert "eval_orbs" in ws._eval_seen and ws._gallery_get("eval_orbs")["status"] == "placed"
+    assert "PLACED" in ws.build_text(d)
+    # below the threshold: built, previewed, NOT placed -- unless forced
+    world.vlm_reply = json.dumps({"score": 3, "matches_intent": False, "problems": ["flat"], "fixes": ["add depth"]})
+    d = ws._build("low_one", CODE.format(n="low_one"), intent="x", place=True)
+    assert d["ok"] and not d["placed"] and "NOT placed" in d["next"] and "low_one" not in world.assets
+    d = ws._build("low_one", CODE.format(n="low_one"), intent="x", place=True, force=True)
+    assert d["placed"] and "low_one" in world.assets
+    # rebuilding an own asset replaces it
+    world.vlm_reply = json.dumps({"score": 8})
+    world.runner_reply = lambda b: {"ok": True, "spec_json": json.dumps({**mailbox(b["name"]), "role": "v2"})}
+    d = ws._build("low_one", CODE.format(n="low_one"), intent="x", place=True)
+    assert d["placed"] and world.assets["low_one"]["role"] == "v2"
+    # someone else's name: refused, not overwritten
+    d = ws._build("lamp_post", CODE.format(n="lamp_post"), intent="x", place=True)
+    assert d["ok"] is False and "not yours" in d["error"] and "parts" in world.assets["lamp_post"]
+
+
+def test_build_from_code_crash_returns_the_traceback(world):
+    world.runner_reply = {"ok": False, "exit_code": 1, "line": 3,
+                          "error": "the script failed at line 3: NameError: name 'undefined_thing' is not defined",
+                          "traceback": ('Traceback (most recent call last):\n  File "crashy.py", line 3, in <module>\n'
+                                        "    y = undefined_thing\nNameError: name 'undefined_thing' is not defined"),
+                          "stdout": "starting\n"}
+    text = ws.build_from_code("crashy", "y = undefined_thing\n", intent="x")
+    assert text.startswith("FAILED at run: the script failed at line 3: NameError")
+    assert 'File "crashy.py", line 3' in text and "script output (end):\nstarting" in text
+    assert "fix the code (line 3) and call build_from_code again with the WHOLE corrected script" in text
+    assert "MEDIA:" not in text and not world.render, "nothing rendered"
+    assert open(os.path.join(ws.PREVIEW_DIR, "gen", "crashy.py"), encoding="utf-8").read() == "y = undefined_thing\n"
+
+
+def test_build_from_code_timeout_and_oversize_come_back_as_fix_its(world):
+    world.runner_reply = {"ok": False, "timed_out": True,
+                          "error": "the script ran longer than 60 s and was stopped: lower the resolution"}
+    text = ws.build_from_code("slow_one", "while True: pass\n", intent="x")
+    assert "FAILED at run: the script ran longer than 60 s" in text and "fix the code" in text
+    world.runner_reply = {"ok": False, "error": "the spec is 9000 KB, over the world's 4096 KB limit"}
+    assert "over the world's 4096 KB limit" in ws.build_from_code("big_one", "x = 1\n", intent="x")
+
+
+@pytest.mark.parametrize("code", [
+    "from worldgen import spec as S, maze\n",
+    "from worldgen import (spec as S,\n    creatures)\n",
+    "import recipes\n",
+    "from recipes.maze import backtracker\n",
+    "from worldgen.architecture import tower\n",
+    "import worldgen.fractals as F\n",
+    "import importlib\nm = importlib.import_module('worldgen.surfaces')\n",
+])
+def test_build_from_code_refuses_non_toolkit_imports_without_running(world, code):
+    d = ws._build("copycat", code, intent="x")
+    assert d["ok"] is False and d["stage"] == "check" and "was not run" in d["error"], d
+    assert not world.runs, "the runner never saw it"
+
+
+def test_toolkit_imports_and_syntax_errors(world):
+    assert ws.code_problems("from worldgen import spec as S, geometry as G, blob, lsystem, noise, grid, color\n"
+                            "import worldgen.accel\nfrom worldgen.spec import box\nimport numpy as np\n") == []
+    d = ws._build("typo", "def f(:\n  pass\n", intent="x")
+    assert d["ok"] is False and "syntax error" in d["error"] and "line 1" in d["error"] and not world.runs
+
+
+def test_build_from_code_runner_down_and_bad_names(world):
+    world.runner_down = True
+    d = ws._build("fine_name", CODE.format(n="fine_name"), intent="x")
+    assert d["ok"] is False and "runner is unreachable" in d["error"] and "next" not in d
+    for bad in ("../x", "Bad", "", "a/b"):
+        assert ws._build(bad, "x=1", intent="x")["ok"] is False
+    assert "empty" in ws._build("ok_name", "   ", intent="x")["error"]
+
+
+def test_build_from_code_validation_and_anti_copy(world):
+    world.runner_reply = lambda b: {"ok": True, "spec_json": json.dumps({**mailbox(b["name"]), "parts": []})}
+    d = ws._build("empty_parts", "x = 1\n", intent="x")
+    assert d["stage"] == "validate" and d["errors"] and "fix the code" in d["next"]
+    showcase(world)
+    world.runner_reply = lambda b: {"ok": True, "spec_json": json.dumps(
+        {**mailbox(b["name"]), "parts": [{"id": "s", "shape": "mesh", "blob": BLOB}]})}
+    d = ws._build("stolen", "x = 1\n", intent="x", place=True)
+    assert d["ok"] is False and d["copied"] and "never copy" in d["next"] and "stolen" not in world.assets
+    # a script that wrote another name
+    world.runner_reply = lambda b: {"ok": True, "spec_json": json.dumps(mailbox("someone_else"))}
+    d = ws._build("my_name", "x = 1\n", intent="x")
+    assert d["ok"] is False and 'named "someone_else"' in d["error"]
+
+
+def test_deny_peers_refuses_the_runner(monkeypatch):
+    import asyncio
+    calls = []
+
+    async def app(scope, receive, send):
+        calls.append(scope["client"])
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b"ok"})
+
+    monkeypatch.setattr(ws.socket, "getaddrinfo",
+                        lambda h, p: [(2, 1, 6, "", ("172.20.0.5", 0))] if h == "worldgen-runner" else [])
+    mw = ws.DenyPeers(app, ["worldgen-runner"])
+
+    def hit(ip):
+        sent = []
+
+        async def send(m):
+            sent.append(m)
+        asyncio.run(mw({"type": "http", "client": (ip, 5555)}, None, send))
+        return sent[0]["status"]
+    assert hit("172.20.0.5") == 403 and hit("192.168.0.13") == 200
+    assert calls == [("192.168.0.13", 5555)]
+
+
+def test_tool_names_everywhere_are_the_runtime_ones():
+    src = open(ws.__file__, encoding="utf-8").read()
+    assert "mcp_worldsmith_" not in src
+    assert "mcp__worldsmith__build_from_code" in ws.server.instructions
+    assert "tool_call" in ws.server.instructions and "tool_search" in ws.server.instructions
 
 
 def test_transport_security_lists_lan_host(monkeypatch):
