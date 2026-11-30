@@ -216,3 +216,24 @@ def test_renovate_skips_the_local_image():
     cfg = json.load(open(os.path.join(ROOT, "renovate.json"), encoding="utf-8"))
     names = [n for rule in cfg.get("packageRules", []) for n in rule.get("matchPackageNames", [])]
     assert "worldgen-runner" in names
+
+
+def test_toolkit_short_names_are_predefined():
+    # the live agent's failure mode: garbled imports, then S.write / write()
+    code = ('parts = [S.box("b", [1, 1, 1], "#888888")]\n'
+            'write(asset("rt_pre", parts, at=[0, 0]))\n')
+    r = runner.run_job("rt_pre", code)
+    assert r["ok"], r
+    assert json.loads(r["spec_json"])["name"] == "rt_pre"
+
+
+def test_star_import_gives_the_short_names():
+    code = ('from worldgen import *\n'
+            'S.write(S.asset("rt_star", [G and S.box("b", [1, 1, 1], "#888888")], at=[0, 0]))\n')
+    r = runner.run_job("rt_star", code)
+    assert r["ok"], r
+
+
+def test_prelude_keeps_script_line_numbers():
+    r = runner.run_job("rt_line", "x = 1\ny = 2\nundefined_name_here\n")
+    assert not r["ok"] and r["line"] == 3, r

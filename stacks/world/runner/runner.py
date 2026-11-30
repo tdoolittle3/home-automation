@@ -93,9 +93,28 @@ def child_main(argv):
         resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     except (ImportError, ValueError, OSError):
         pass  # Windows dev box: no rlimits; the wall-clock timeout still applies
+    # Run the script through runpy with the toolkit's short names already
+    # defined (S, G, B, L, N, GR, C, asset, write), so a script that forgot or
+    # garbled its imports still works. run_path keeps the script's own file
+    # name and line numbers in tracebacks; the script can still import
+    # whatever it likes and shadow these names.
+    argv2 = [sys.executable, "-B", "-s", "-c", PRELUDE, script]
     if os.name == "nt":  # no exec that keeps the pid on Windows
-        sys.exit(subprocess.call([sys.executable, "-B", "-s", script]))
-    os.execv(sys.executable, [sys.executable, "-B", "-s", script])
+        sys.exit(subprocess.call(argv2))
+    os.execv(sys.executable, argv2)
+
+
+PRELUDE = """\
+import runpy, sys
+script = sys.argv[1]
+sys.argv = [script]
+try:
+    import worldgen as _w
+    g = {k: getattr(_w, k) for k in getattr(_w, '__all__', [])}
+except Exception:
+    g = {}  # a broken toolkit import surfaces when the script imports it
+runpy.run_path(script, init_globals=g, run_name='__main__')
+"""
 
 
 # ---------------------------------------------------------------- output help
