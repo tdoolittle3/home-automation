@@ -31,3 +31,15 @@ Modules (each docstring lists its functions):
 Pure Python everywhere; numpy (and scikit-image for blob meshing) make the
 heavy parts faster and finer when the sandbox image has them.
 """
+
+# Short names, so `from worldgen import *` gives exactly what the examples
+# use (S.asset / S.write, G., B., ...) plus bare asset() / write(). The live
+# agent kept writing `from worldgen import *` and then calling S.write or
+# write(), which failed with NameError round after round (2026-11-29 diag).
+from . import blob, color, geometry, grid, lsystem, noise, spec  # noqa: E402
+
+S, G, B, L, N, GR, C = spec, geometry, blob, lsystem, noise, grid, color
+asset, write = spec.asset, spec.write
+
+__all__ = ["spec", "geometry", "blob", "lsystem", "noise", "grid", "color",
+           "S", "G", "B", "L", "N", "GR", "C", "asset", "write"]

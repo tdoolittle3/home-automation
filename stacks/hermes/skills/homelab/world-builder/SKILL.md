@@ -61,6 +61,8 @@ from SDF pieces sized by your proportions; repetition from loops.
 
 ## Toolkit (`from worldgen import spec as S, geometry as G, blob as B, ...`)
 
+In `build_from_code` these names are **already defined, no imports needed**: `S` spec, `G` geometry, `B` blob, `L` lsystem, `N` noise, `GR` grid, `C` color, plus `asset()` and `write()` (= `S.asset`, `S.write`). Always end with `S.write(S.asset("<name>", parts, near=...))`.
+
 Metres, front = +Z, things stand on y = 0. Importable directly in
 `build_from_code`. Module docstrings have details.
 

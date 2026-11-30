@@ -12,6 +12,11 @@
 # drive the agent; heretic/DeepHat models never get tool access.
 model:
   default: openai/coder-30b
+  # llama-swap serves coder-30b with -c 65536 (snibbly/etc/llama-swap/config.yaml).
+  # LiteLLM doesn't report it, so without this Hermes assumes the model's 256k
+  # maximum and compression (threshold 0.85 below) never fires before the real
+  # 64k window overflows.
+  context_length: 65536
 
 # Fallback: if coder-30b is overloaded/unreachable, retry on the fast 8B.
 # Needs the openai/fast-8b alias in snibbly/etc/litellm/config.yaml.
