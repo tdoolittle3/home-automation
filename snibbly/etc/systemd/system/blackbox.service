@@ -1,0 +1,18 @@
+[Unit]
+Description=Black-box flight recorder (temps/power/clocks/fans/volts every 5s, fsynced)
+Documentation=https://github.com/tdoolittle3/home-automation/blob/master/docs/snibbly.md#black-box-recorder
+After=local-fs.target systemd-modules-load.service
+
+[Service]
+Type=simple
+# Rotation (one log per boot under /var/log/blackbox/boots) is done by the
+# recorder itself, keyed on boot_id, so a restart within a boot appends.
+ExecStart=/usr/bin/python3 /usr/local/bin/snibbly-blackbox
+Restart=always
+RestartSec=5
+# Keep sampling while the box is busy: the last lines before a freeze are the point.
+Nice=-5
+OOMScoreAdjust=-500
+
+[Install]
+WantedBy=multi-user.target
