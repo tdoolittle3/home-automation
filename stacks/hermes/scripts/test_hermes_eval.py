@@ -127,7 +127,7 @@ def test_question_file_is_valid():
     assert len(ids) == len(set(ids))
     known = {"tools_any", "tools_none", "time", "day", "regex_all", "regex_none",
              "truth_word", "truth_any", "no_stale", "judge", "tools_all", "asset_placed",
-             "critiqued", "brief", "min_parts", "shapes_any"}
+             "critiqued", "brief", "min_parts", "shapes_any", "original", "own_code", "code_regex_all"}
     fns = {"none", "fixed", "tag_latest", "tag_in_window", "timeline", "ha_state",
            "adsb_recent", "world_landmarks", "world_asset"}
     for q in qs:
@@ -306,3 +306,73 @@ def test_code_mode_checks_and_per_question_timeout(monkeypatch):
     monkeypatch.setattr(he.subprocess, "run", fake_run)
     assert he.ask_hermes("x", 720)["error"] == "timeout 720s" and seen["timeout"] == 720
     assert he.ask_hermes("x")["error"] == f"timeout {he.Q_TIMEOUT}s"
+
+
+def test_originality_checks(tmp_path):
+    """Built from scratch: no stored geometry of a non-Hermes asset (blob
+    refs), no preset/recipe imports in the generator; the maze case also
+    wants carving code of its own (docs/world.md "Code mode: tools, not
+    templates")."""
+    blob = "cd" * 32
+    world = {"world": {"assets": [
+        {"name": "klein_bottle", "parts": [{"id": "surface", "shape": "mesh", "blob": blob}]},
+        {"name": "eval_old", "created_by": "hermes", "parts": [{"id": "m", "shape": "mesh", "blob": "ef" * 32}]}]}}
+    copy = {"name": "eval_klein", "created_by": "hermes", "parts": [{"id": "s", "shape": "mesh", "blob": blob}]}
+    own = {"name": "eval_maze", "created_by": "hermes",
+           "parts": [{"id": "floor", "shape": "box"}, {"id": "walls", "shape": "extrude", "blob": "ef" * 32}]}
+
+    def opener_for(spec):
+        def opener(url, timeout):
+            return _Resp(world if url.endswith("/api/world") else {"ok": True, "spec": spec})
+        return opener
+    reports = tmp_path / "world"
+    (reports / "gen").mkdir(parents=True)
+    carve = ("import sys; sys.path.insert(0, '/opt/data/skills/homelab/world-builder/scripts')\n"
+             "from worldgen import spec as S, grid as GR, noise as N\n"
+             "g, r, stack, seen = GR.Grid(25, 25, '#'), N.rng(4), [(1, 1)], {(1, 1)}\n"
+             "while stack:\n    x, z = stack[-1]\n    nxt = [c for c in [(x + 2, z), (x, z + 2)] if c not in seen]\n"
+             "    if not nxt:\n        stack.pop()\n        continue\n    c = r.choice(nxt)\n    g.set(*c, ' ')\n"
+             "    seen.add(c)\n    stack.append(c)\n")
+    (reports / "gen" / "eval_maze.py").write_text(carve, encoding="utf-8")
+    (reports / "eval_klein.gen.py.txt").write_text("from worldgen import spec as S, surfaces\n", encoding="utf-8")
+
+    t_own = he.world_asset("eval_maze", opener=opener_for(own), reports=str(reports))
+    assert t_own["copied"] == [] and "while stack" in t_own["source"]
+    t_copy = he.world_asset("eval_klein", opener=opener_for(copy), reports=str(reports))
+    assert t_copy["copied"] == [("s", "klein_bottle")] and "surfaces" in t_copy["source"]
+
+    ok, note = he.check_original(t_copy)
+    assert not ok and "klein_bottle" in note
+    ok, note = he.check_original({**t_copy, "copied": []})
+    assert not ok and "surfaces" in note
+    assert he.check_original(t_own) == (True, "own geometry, own generator code")
+    assert he.check_original({"copied": [], "source": None}) == (True, "own geometry")
+
+    q = json.load(open(he.QUESTIONS, encoding="utf-8"))
+    maze_q = next(x for x in q["questions"] if x["id"] == "world_code_maze")
+    pats = maze_q["checks"]["code_regex_all"]
+    assert he.check_own_code(t_own, pats)[0] is True
+    assert he.check_own_code({"source": None}, pats)[0] is False
+    preset = {"source": "from worldgen import spec as S, maze\nS.write(maze.maze_spec('eval_maze', 12))\n"}
+    ok, note = he.check_own_code(preset, pats)
+    assert not ok and "maze" in note
+    no_algo = {"source": "from worldgen import spec as S, grid as GR\ng = GR.Grid.from_ascii(ROWS)\n"}
+    ok, note = he.check_own_code(no_algo, pats)
+    assert not ok and "lacks" in note
+    # every flavour of import the model might write
+    assert he.preset_imports("from worldgen import (spec as S,\n    creatures)") == ["creatures"]
+    assert he.preset_imports("import worldgen.fractals\nfrom worldgen.curves import lorenz") == ["curves", "fractals"]
+    assert he.preset_imports("x = 1; from worldgen import architecture as A") == ["architecture"]
+    assert he.preset_imports("from recipes import maze") == ["recipes"]
+    assert he.preset_imports("from worldgen import spec, blob as B, geometry as G  # maze-like") == []
+
+    # graded end to end: the maze question passes on own code, fails on the preset
+    run = {"answer": "Built eval_maze.", "tools": ["terminal", "mcp__worldsmith__place_from_file"]}
+    good = he.grade(maze_q, run, {**t_own, "placed": True, "shapes": ["box", "extrude"]}, datetime.date(2026, 11, 29))
+    assert he.verdict(good), good
+    bad = he.grade(maze_q, run, {**t_own, "placed": True, "shapes": ["extrude"], **preset}, datetime.date(2026, 11, 29))
+    assert {c[0]: c[1] for c in bad}["own generator code"] is False and not he.verdict(bad)
+    # every world build case asks for originality
+    for x in q["questions"]:
+        if x.get("truth", {}).get("fn") == "world_asset":
+            assert x["checks"].get("original"), x["id"]

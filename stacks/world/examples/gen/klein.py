@@ -1,7 +1,7 @@
 """Figure-8 Klein bottle as a raw `mesh` (docs/world.md "Spec v2").
 
-Regenerates examples/klein.json with the code-mode library
-(worldgen/surfaces.py klein(): any parametric surface f(u, v) sampled on a
+Regenerates examples/klein.json with the reference recipe
+(recipes/surfaces.py klein(): any parametric surface f(u, v) sampled on a
 grid becomes vertices + quad faces; per-vertex rainbow along u). Run from a
 repo checkout.
 
@@ -11,9 +11,8 @@ import json
 import os
 import sys
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                                *[".."] * 3, "hermes", "skills", "homelab", "world-builder", "scripts"))
-from worldgen import surfaces  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # recipes/ (it adds the toolkit)
+from recipes import surfaces  # noqa: E402
 
 spec = surfaces.surface_spec("klein_bottle", "klein", at=[32, -28])
 

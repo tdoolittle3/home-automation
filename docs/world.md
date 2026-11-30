@@ -16,8 +16,9 @@ built: the world, the spec, live reload, a validated write API and preview
 thumbnails, [shooting](#shooting) (blow up assets you don't like; they're
 kept on the server and restorable), and [worldsmith](#hermes-worldsmith),
 the MCP server + skill through which the Hermes agent builds from a Telegram
-chat, including [code mode](#code-mode): generator scripts run in the agent's
-sandbox for mazes, buildings, fractals and blob-meshed animals.** See
+chat, including [code mode](#code-mode): generator scripts the agent writes
+itself and runs in its sandbox, on a toolkit of geometry tools with no
+ready-made objects ([tools, not templates](#code-mode-tools-not-templates)).** See
 [Roadmap](#roadmap).
 
 ```
@@ -339,7 +340,7 @@ the write API above; the world server still does all validation.
 | Tool | What |
 |---|---|
 | `describe_world` | landmarks + standing assets (name, role, `at`, `size`, `yours`) + removed names |
-| `list_assets` / `get_asset(name)` | names (all / yours / removed); one asset's full spec, to edit, plus its saved design `brief` |
+| `list_assets` / `get_asset(name, force=false)` | names (all / yours / removed); one of **your** assets' full spec, to edit, plus its saved design `brief`. Anyone else's: a summary only (role, size, part/triangle counts), unless `force` (the user asked to change that exact asset) — see [anti-copy](#anti-copy) |
 | `spec_reference` | the spec cheat-sheet with an example (also in the server instructions) |
 | `validate_spec(spec)` | `{ok, errors, summary}`; a spec passed as a JSON string is parsed |
 | `render_preview(spec \| name, intent, brief, views, critique=true)` | contact sheet saved for Telegram (`image: "MEDIA:/opt/data/reports/world/<name>-<hash>.png"`, `url`) + the vision model's critique as compact text and a bare `score`, `preview_round`, `took_s`, and a `next` that says whether to iterate |
@@ -349,6 +350,9 @@ the write API above; the world server still does all validation.
 | `remove_asset(name, force=false)` | **soft** delete: writes `destroyed: {at, by: "hermes"}` through PUT, so it's restorable and GC'd to the graveyard like a shot asset (the API's DELETE is permanent) |
 | `restore_asset(name)` | `/restore` |
 | `validate_file` / `preview_from_file` / `place_from_file` / `update_from_file` `(name)` | [code mode](#code-mode): the same, for the spec a generator script wrote to `/reports/world/gen/<name>.spec.json` |
+
+Every tool that takes a spec (validate, preview, compare, place, update and
+the file tools) first runs the [anti-copy](#anti-copy) check.
 
 Design decisions:
 
@@ -753,7 +757,7 @@ it on every change. Big immutable data belongs next to it, not in it.
 
 | File | Shows | Made by |
 |---|---|---|
-| `maze.json` | 15×15 maze, `extrude` grid with pillars (510 boxes) | `gen/maze.py` (recursive backtracker, seeded) |
+| `maze.json` | 15×15 maze, `extrude` grid with pillars (510 boxes) | `gen/maze.py` (recipe: recursive backtracker, seeded) |
 | `gyroid.json` | gyroid voxel sculpture, `instances` (1 862 cubes, height rainbow) | `gen/gyroid.py` |
 | `klein.json` | figure-8 Klein bottle, `mesh` with per-vertex colours (6 144 triangles) | `gen/klein.py` |
 | `knot.json` | (3, 7) torus-knot `tube` on a star `extrude` plinth | hand-written |
@@ -766,9 +770,11 @@ python gen/maze.py maze.json        # regenerate (deterministic)
 curl -s -XPOST -H "$T" $B/api/assets --data-binary @maze.json
 ```
 
-The generators are thin wrappers over the [code mode](#code-mode) library
-the Hermes agent uses (they import it from the skill directory, so run them
-from a repo checkout). What such code targets: `mesh` for any f(u, v)
+The generators are thin wrappers over the **reference recipes** in
+`gen/recipes/` (the ready-made objects that used to ship in the agent's
+library, see [tools, not templates](#code-mode-tools-not-templates)), which
+run on the agent's toolkit — run them from a repo checkout. The recipes are
+not in the agent's skill or sandbox. What such code targets: `mesh` for any f(u, v)
 surface, `instances` for voxels, swarms and scatter, an `extrude` grid for
 anything maze- or floor-plan-like, `tube` with explicit `points` for any
 space curve; keep within the budgets above and let the server do the blob
@@ -792,27 +798,97 @@ Hermes (coder-30b)                     sandbox container (terminal.backend: dock
   mcp_worldsmith_place_from_file("x")  ─▶  POST /api/assets (blob storage for the bulk data)
 ```
 
-**The library** lives in the skill:
+**The toolkit** lives in the skill:
 `stacks/hermes/skills/homelab/world-builder/scripts/worldgen/` (converge
 installs it into `data/skills/homelab/`, which the sandbox mounts read-only
-at `/opt/data/skills`). Small, documented modules, each with a `__main__`
-example that writes a spec (`python3 maze.py my_maze --cols 12 --near lookout`):
+at `/opt/data/skills`). Small, documented modules of **tools** — the agent
+supplies the subject, the numbers and the formulas:
 
 | Module | What |
 |---|---|
-| `spec` | part constructors, `asset()`, `write()` (rounds to 3 decimals, checks the budgets below **before** worldsmith sees it, exits with fix-it text, keeps the script beside the spec), colours, rotations (`align_y`, `frame`) in three.js XYZ order, `split_mesh` for meshes over the per-part cap |
-| `maze` | recursive backtracker or Prim's, any size up to 63×63 cells -> extrude ASCII grid |
-| `fractals` | Menger sponge (level 3 = one 36 k-triangle mesh of the visible faces, split in two parts), Sierpinski tetrahedron, L-system rewriter + 3D turtle (fern, tree, bush) -> instances |
-| `surfaces` | `param_mesh(f(u, v))` for any surface; torus, figure-8 Klein bottle, Möbius strip, conch seashell, heightfield / wave terrain; gyroid voxels |
-| `curves` | Lorenz attractor, torus knot, Lissajous, helix, rose, spiral; `fit()` resamples by arc length (≤ 2000 points) and scales into a box -> tube points |
-| `patterns` | phyllotaxis (sunflower), galaxy swarm, spiral, ring, scatter -> instance items |
-| `architecture` | `tower`, `lighthouse` (19 parts with a railed gallery), `castle_wall`, `temple`, `bridge` (walkable, with ramps) |
-| `blob` | SDF primitives (sphere, ellipsoid, capsule/tapered/cone, rounded box, torus), smooth union / subtraction / intersection -> one low-poly mesh ([below](#blob-meshes)) |
-| `creatures` | `quadruped`, `biped`, `bird`, `fish` templates with intuitive parameters; presets cat, horse, dog, giraffe, fox, penguin, robin, goldfish |
+| `spec` | part constructors, `asset()`, `write()` (rounds to 3 decimals, checks the budgets below **before** worldsmith sees it, exits with fix-it text, keeps the script beside the spec), colours, rotations (`align_y`, `frame`, `segment`) in three.js XYZ order, `split_mesh` for meshes over the per-part cap |
+| `geometry` | `parametric_surface(f(u, v), ranges, res)` for the agent's own formula, `heightfield(h(x, z))`, `sample_curve(f(t))`, `resample`/`fit` (arc length, ≤ 2000 points, scaled into a box); `mesh_from_arrays` (splits over 20 000 triangles), `tube_from_points` (resampled under the point *and* triangle caps), checked `lathe` / `extrude_polygon`; vertex transforms (translate, scale, rotate, rotate_axis, mirror with winding fix, matrix, merge, ground, normalise); `ring` / `grid_points` / `scatter` positions |
+| `blob` | SDF modelling: sphere, ellipsoid, capsule (tapered), rounded box, cylinder, cone (frustum), torus, and `custom(fn, lo, hi)` fields; smooth union / subtraction / intersection; marching cubes (pure-Python surface nets fallback), decimation to a triangle budget, colour per source piece or by function, invisible colliders from the source pieces ([below](#blob-meshes)) |
+| `lsystem` | rewriter (deterministic or seeded-stochastic rules) + 3D turtle for the agent's own axiom and rules -> plain segments/tips, `to_parts` as instances |
+| `noise` | seeded value / Perlin (2D/3D, numpy-array-safe, so usable inside blob fields) / simplex 2D, fbm, ridged, `rng(seed)` |
+| `grid` | a 2D cell grid the agent's algorithm fills: rect/line/disc, neighbours, flood fill, connected regions -> `extrude` part or instance positions |
+| `color` | palettes from hue maths (analogous, triad, tetrad, split, complement, monochrome), gradients/ramps, shade, jitter |
 
-`stacks/world/examples/gen/*.py` are now thin wrappers over the same library
-and regenerate the shipped `maze.json`, `klein.json` and `gyroid.json`
-byte for byte (a test checks it).
+### Code mode: tools, not templates
+
+Until this change the library also shipped finished objects —
+`creatures.animal("cat")`, `architecture.lighthouse()`, `maze.maze_spec()`,
+a Klein bottle, a gyroid, named fractals — and the live eval showed the
+agent doing exactly what that invites: "build a cat" became
+`creatures.animal("cat")`, "build a maze" became `maze.maze_spec(...)`, and
+an earlier round rebuilt the showcase Klein bottle triangle for triangle
+(the same 6 184 triangles; most likely through `get_asset` on that asset).
+That measures nothing of the local model's own design ability, which is the
+point of the exercise. So: **the agent gets tools to create shapes, and no
+shapes to copy from.**
+
+- The skill's toolkit is subject-agnostic. The finished objects moved to
+  **reference recipes** in `stacks/world/examples/gen/recipes/` — not under
+  `stacks/hermes/skills/`, so converge never puts them in the agent's skills
+  dir or sandbox. They regenerate the showcase specs byte for byte and serve
+  as human reference / bake-off baselines.
+- `SKILL.md` teaches **method**: study the subject (silhouette, proportions
+  in numbers, characteristic features, written into the brief), decompose,
+  pick a technique, write the script, preview, read the critique, edit the
+  code. Its worked examples show techniques on deliberately abstract
+  subjects (a pebble stack in SDF, an invented ribbon formula, an L-system
+  with made-up rules, a noise boulder, a random-walk grid) — no benchmark
+  subject (maze, knot, Klein bottle, gyroid, stair, minaret, any animal,
+  ...) appears anywhere in the skill; `test_worldgen.py` greps the whole
+  skill tree for them, and runs every worked example.
+- [Anti-copy](#anti-copy) in worldsmith, and an originality check in the
+  nightly eval (docs/hermes.md "Nightly eval").
+
+What went where (borderline -> removed):
+
+| Was in the toolkit | Now | Why |
+|---|---|---|
+| `spec` (parts, budgets, write, colours, rotations) | toolkit | generic bookkeeping |
+| `surfaces.param_mesh`, `heightfield` | toolkit `geometry` | the agent supplies f(u, v) / h(x, z) |
+| `curves.resample`, `fit` | toolkit `geometry` | generic curve handling; `sample_curve(f(t))` added |
+| `patterns.ring`, `scatter` | toolkit `geometry` | positions, no subject |
+| `fractals.lsystem`, `turtle` | toolkit `lsystem` (`expand`, `turtle`, `to_parts`) | the engine; rules come from the agent |
+| `blob` primitives, ops, meshing, colliders | toolkit `blob` (+ cylinder, cone, custom fields) | SDF modelling tools |
+| `blob.snowman()` | recipe (`recipes/creatures.py`) | a finished object; replaced by an abstract `demo()` |
+| `creatures` (quadruped/biped/bird/fish templates, cat/horse/dog/giraffe/fox/penguin/robin/goldfish presets) | recipe | templates are the copy problem itself; "cat" is a benchmark prompt |
+| `architecture` (tower, lighthouse, castle wall, temple, bridge) | recipe | finished buildings; "lighthouse" is a benchmark prompt |
+| `maze` (backtracker, Prim's, `maze_spec`) | recipe | a maze is a benchmark prompt: the agent writes the carving itself; the toolkit's `grid` gives it storage, flood fill and extrusion |
+| `fractals.menger_*`, `sierpinski_*`, `FERN`/`TREE`/`BUSH`, `fractal_spec` | recipe | named fractals and named plants |
+| `surfaces.torus`, `klein`, `mobius`, `seashell`, `wave_terrain`, `terrain_colors`, `gyroid`, `surface_spec` | recipe | named formulas: the agent writes the formula |
+| `curves.lorenz`, `torus_knot`, `lissajous`, `helix`, `rose`, `spiral`, `curve_spec` | recipe | named curves (knot = benchmark) |
+| `patterns.phyllotaxis`, `galaxy`, `spiral`, `pattern_spec` | recipe | named patterns |
+| `noise`, `grid`, `color` | toolkit (new) | generic engines the removed presets used to hide inside them |
+
+### Anti-copy
+
+worldsmith (`stacks/world/worldsmith/worldsmith.py`):
+
+- `get_asset(name)` returns the full spec only for assets with
+  `created_by: "hermes"`. For anything else (seed world, showcase,
+  hand-made) it returns name, role, creator, and the server's summary
+  (parts, triangles, instances, `at`, `size`, `bbox`) — no parts, no blob
+  refs. `force=true` (the user asked to change that exact asset) returns
+  the stored spec with a note that it may only go back to `update_asset` for
+  the same asset. `describe_world` / `list_assets` never carried geometry
+  (tested).
+- Every spec-taking tool refuses a spec that **reuses another asset's
+  stored geometry**: worldsmith reads the stored world (`GET /api/world`),
+  collects the blob hashes of every asset not built by Hermes (plus the hash
+  of any inline bulk data over 1 KB, the server's blob threshold), and
+  checks each part of the new spec — a `blob` ref, or the sha256 of its
+  inline bulk fields computed exactly like `server.mjs` `blobText` (spec.js
+  `BULK_KEYS` order, JSON with whole floats as ints; a test checks it
+  against node). Pasting the vertices inline therefore fails the same way
+  as copying the ref. The refusal: `"this spec reuses another asset's
+  geometry: build it yourself"`, per-part errors naming the source asset,
+  and a `next` saying to design it from scratch. A forced update of a
+  non-Hermes asset may keep that asset's own geometry. The check fails open
+  if the world document can't be read (the write fails anyway then).
 
 **worldsmith's file tools** take only the asset **name**; the path is built
 by worldsmith (`PREVIEW_DIR/gen/<name>.spec.json`) and checked: the asset-name
@@ -851,7 +927,7 @@ coarser default grid). Vertex clustering then brings it under a triangle
 budget (default 3000-3500 for an animal, ~100 KB of JSON): the facets it
 leaves are the low-poly look. Each face takes the colour of the primitive
 nearest its centroid; a colour may be a function of position (a pale belly,
-tabby stripes, giraffe patches from cell noise, socks).
+bands, speckle from `noise`).
 
 **Colliders from the source primitives.** A marching-cubes mesh as a trimesh
 collider would work for a static asset but is thousands of triangles of
@@ -870,8 +946,9 @@ needed two small spec fields, which any part can use (`spec.js`):
 
 Both false is an error; a dynamic body needs at least one collider.
 
-**Timings** (Windows desktop, Python 3.12, whole `__main__` run including
-interpreter start; numpy 2.5.5 + scikit-image 0.26.0 vs pure Python):
+**Timings** (measured on the recipes, which use the same meshing; Windows
+desktop, Python 3.12, whole `__main__` run including interpreter start;
+numpy 2.5.5 + scikit-image 0.26.0 vs pure Python):
 maze/castle/fern/Lorenz/seashell/Menger 0.1-0.4 s either way; cat 1.3 s vs
 1.9 s, horse 1.4 s vs 2.4 s, giraffe 0.9 s vs 1.5 s. The pure path is
 coarser (34-40 cells along the longest side instead of 72-96: ~2.7-3.1 k
@@ -1022,12 +1099,16 @@ root of a port, not under a sub-path.
   `json` example in the skill validated and rendered; the gallery page
   screenshotted at desktop and phone widths in Playwright.
 - `python -m pytest stacks/hermes/scripts/test_worldgen.py`: the code-mode
-  library, every blob / creature test twice (numpy + scikit-image, and
-  forced pure Python), maze perfection, the examples regenerating
-  byte-identical, budgets, rotations against three.js's convention, and —
-  when node is on PATH (CI runners have it) — every builder's output run
-  through the real `spec.js` validator with its triangle / instance counts
-  compared to the library's estimate. worldsmith's tests cover the file
+  toolkit, every SDF / noise test twice (numpy + scikit-image, and forced
+  pure Python), budgets, rotations against three.js's convention, every
+  worked example in `SKILL.md` run as a file, a grep of the whole skill for
+  benchmark subjects and presets, and — when node is on PATH (CI runners
+  have it) — toolkit output run through the real `spec.js` validator with
+  its triangle / instance counts compared to the library's estimate.
+  `stacks/world/examples/gen/test_recipes.py`: the reference recipes (maze
+  perfection, creatures, buildings, named surfaces), the showcase
+  generators regenerating byte-identical, and every recipe through
+  `spec.js`. worldsmith's tests cover the file
   tools: name variants, traversal and symlink refusal, size cap, fix-it
   errors, preview-before-place by content hash, the generator link, gen/
   pruning and the eval sweep removing generated files.
@@ -1080,9 +1161,11 @@ root of a port, not under a sub-path.
    - **Spec v2** (done): `mesh`, `extrude` (polygon + ASCII grid),
      `lathe`, `tube` along named curves, `instances`, `repeat`; cost budgets
      instead of a part cap; content-addressed blob storage.
-   - **Code mode** (built): a generator library in the skill (mazes,
-     fractals, surfaces, curves, patterns, architecture, SDF blobs,
-     creatures), scripts run in the docker sandbox, `*_from_file` tools,
+   - **Code mode** (built): a generator toolkit in the skill (formula
+     surfaces, curves, SDF modelling, L-system engine, noise, grids,
+     colours — tools, not templates: the finished objects moved to
+     reference recipes outside the agent's reach, and worldsmith refuses
+     copied geometry), scripts run in the docker sandbox, `*_from_file` tools,
      `visible` / `collider` part flags, a sandbox image with numpy +
      scikit-image.
 4. **Later:** a Blender bake renderer, simple behaviours (`spin`, `bob`,

@@ -1,6 +1,7 @@
 """Fractals: Menger sponge, Sierpinski tetrahedron, L-system plants.
 
-    from worldgen import fractals as R, spec as S
+    from recipes import fractals as R
+    from worldgen import spec as S
     S.write(S.asset("sponge", R.menger_parts(level=3, size=4), near="plaza", offset=[8, 0, 0]))
     S.write(S.asset("fern", R.lsystem_parts(R.FERN, size=3.5), near="pond", role="plant"))
 
@@ -18,9 +19,12 @@ if __name__ == "__main__" and not __package__:
     import sys
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import recipes  # noqa: E402,F401  puts the toolkit (the skill's worldgen) on sys.path
+
 import math
 import random
 
+from worldgen import lsystem as L
 from worldgen import spec as S
 
 
@@ -105,79 +109,12 @@ BUSH = {"axiom": "F", "rules": {"F": "FF-[-F+F+F]+[+F-F-F]"}, "angle": 22.5, "it
 
 
 def lsystem(axiom, rules, iterations):
-    s = axiom
-    for _ in range(iterations):
-        s = "".join(rules.get(ch, ch) for ch in s)
-        if len(s) > 400000:
-            raise S.SpecError("L-system string too long: lower iterations")
-    return s
+    return L.expand(axiom, rules, iterations)
 
 
 def turtle(s, angle=25.0, step=1.0, radius=0.08, decay=0.85, leaf="X", planar=False, seed=1, jitter=6.0):
-    """Walk the string. Returns (branches [(a, b, r, depth)], leaves [(p, dir)])."""
-    rnd = random.Random(seed)
-    H, L, U = [0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]
-    pos, r, ln, depth = [0.0, 0.0, 0.0], radius, step, 0
-    stack, branches, leaves = [], [], []
-    run = None  # [start, end] of the straight run being merged
-
-    def flush():
-        nonlocal run
-        if run:
-            branches.append((run[0], run[1], r, depth))
-            run = None
-
-    def turn(axis, deg):
-        nonlocal H, L, U
-        flush()
-        a = math.radians(deg + rnd.uniform(-jitter, jitter))
-        m = S.axis_angle_matrix(axis, a)
-        H, L, U = S.mat_vec(m, H), S.mat_vec(m, L), S.mat_vec(m, U)
-        # re-orthonormalise: thousands of turns otherwise drift the frame
-        # until a heading is no longer unit length (and branches shrink/explode)
-        n = S.vlen(H)
-        H = [c / n for c in H]
-        d = sum(a * b for a, b in zip(L, H))
-        L = [lc - d * hc for lc, hc in zip(L, H)]
-        n = S.vlen(L)
-        L = [c / n for c in L]
-        U = [H[1] * L[2] - H[2] * L[1], H[2] * L[0] - H[0] * L[2], H[0] * L[1] - H[1] * L[0]]
-
-    for ch in s:
-        if ch == "F" or ch == "S":
-            nxt = [pos[k] + H[k] * ln for k in range(3)]
-            run = [run[0] if run else list(pos), nxt]
-            pos = nxt
-        elif ch == "+":
-            turn(U, angle)
-        elif ch == "-":
-            turn(U, -angle)
-        elif ch == "&" and not planar:
-            turn(L, angle)
-        elif ch == "^" and not planar:
-            turn(L, -angle)
-        elif ch == "\\" and not planar:
-            turn(H, angle)
-        elif ch == "/" and not planar:
-            turn(H, -angle)
-        elif ch == "!":
-            flush()
-            r *= 0.7
-        elif ch == "[":
-            flush()
-            stack.append((list(pos), H, L, U, r, ln, depth))
-            ln *= decay
-            depth += 1
-        elif ch == "]":
-            flush()
-            if leaf == "]":
-                leaves.append((list(pos), H))
-            pos, H, L, U, r, ln, depth = stack.pop()
-        elif ch == leaf:
-            flush()
-            leaves.append((list(pos), H))
-    flush()
-    return branches, leaves
+    """The toolkit's turtle with this module's old default jitter (6 deg)."""
+    return L.turtle(s, angle, step, radius, decay, leaf, planar, seed, jitter)
 
 
 def lsystem_parts(preset=FERN, size=3.5, seed=1, max_leaves=1500):

@@ -22,6 +22,11 @@ what an agent needs on top:
     the model's context;
   - guardrails: a create budget per hour, and update/remove only touch
     assets worldsmith built (created_by "hermes") unless force=true;
+  - anti-copy: the agent builds from scratch. get_asset shows full specs
+    only of its own builds (a summary otherwise), and a spec that reuses
+    geometry stored by an asset it didn't build (a blob ref, or the same
+    bulk data inline) is refused (docs/world.md "Code mode: tools, not
+    templates");
   - remove is a SOFT delete (the world's "destroyed" field), so everything
     the agent removes is restorable -- the world's own DELETE is permanent.
 
@@ -125,14 +130,14 @@ def _client(base, timeout):
 
 CHEATSHEET = """\
 SPEC (JSON object; axes +Y up, +Z front, +X right, metres):
-{"name": "red_mailbox",            # a-z 0-9 _ - , max 40, unique
- "role": "prop",                   # free text: building/tree/prop/decoration...
+{"name": "my_thing",               # a-z 0-9 _ - , max 40, unique
+ "role": "decoration",             # free text: building/plant/prop/decoration...
  "placement": {"near": "plaza", "offset": [3, 0, 2], "rotate_y": 0},
  "parts": [                        # up to 256; buildings 8-20+; any size 0.02..60 m
-  {"id": "post", "shape": "cylinder", "radius": 0.05, "height": 1.0, "color": "#5d4037"},
-  {"id": "box",  "shape": "box", "size": [0.3, 0.3, 0.5], "color": "#c0392b",
-   "attach": {"to": "post", "anchor": "top"}}],
- "physics": {"body": "static", "material": "metal"}}
+  {"id": "base", "shape": "box", "size": [0.6, 0.2, 0.6], "color": "#6f6f6f"},
+  {"id": "upper", "shape": "cylinder", "radius": 0.2, "height": 1.0, "color": "#2e86c1",
+   "attach": {"to": "base", "anchor": "top"}}],
+ "physics": {"body": "static", "material": "stone"}}
 SHAPES: box size [x,y,z] | sphere radius | cylinder/cone radius + height.
   optional: color "#rrggbb", scale [x,y,z], rotation [x,y,z] degrees.
 PLACE PARTS RELATIVELY: attach {"to": <id of an EARLIER part>, "anchor":
@@ -147,9 +152,13 @@ PHYSICS: static (default: buildings, trees, furniture) or dynamic (props that
 SCALE: a person is 1.8 m, a door 2 m, a house 4-8 m, a crate 1 m.
 MORE SHAPES (spec v2): mesh, extrude (polygon or ASCII grid), lathe, tube,
   instances (5000 copies), repeat. Anything repetitive, mathematical or
-  organic (mazes, fractals, towers with 40 windows, animals): CODE MODE --
-  write a Python script with the world-builder skill's worldgen library, run
-  it with python3 <file>, then preview_from_file / place_from_file(name)."""
+  organic: CODE MODE -- write your own Python generator with the
+  world-builder skill's worldgen toolkit (geometry tools; it has no
+  ready-made objects), run it with python3 <file>, then preview_from_file /
+  place_from_file(name).
+FROM SCRATCH: design every asset yourself. Never copy another asset's spec
+  or geometry: a spec reusing geometry of an asset you didn't build is
+  refused."""
 
 server = MCPServer("worldsmith", instructions=(
     "Builds things in the household's low-poly 3D world "
@@ -159,10 +168,12 @@ server = MCPServer("worldsmith", instructions=(
     "write a spec -> validate_spec (fix every error) -> render_preview with "
     "intent + brief (show the image line; the critique has a 1-10 score: fix "
     "and preview again while it is below 7, at most 2 fix rounds) -> "
-    "place_asset. Code mode for big/repetitive/organic things: your script "
-    "(worldgen library) writes /reports/world/gen/<name>.spec.json, then "
-    "validate_file / preview_from_file / place_from_file / update_from_file "
-    "take just the name. Every write is restorable.\n"
+    "place_asset. Code mode for big/repetitive/organic things: your own script "
+    "(worldgen toolkit: tools, no ready-made objects) writes "
+    "/reports/world/gen/<name>.spec.json, then validate_file / preview_from_file "
+    "/ place_from_file / update_from_file take just the name. Build from "
+    "scratch: never copy another asset's spec or geometry. Every write is "
+    "restorable.\n"
     + CHEATSHEET))
 
 
@@ -255,6 +266,94 @@ def _ownership(name, spec, force):
     who = f'created by "{by}"' if by else "hand-made or part of the original world"
     return _err(f'"{name}" was not built by you ({who}). Only change it if the user '
                 f"asked for exactly this asset: then call again with force=true.")
+
+
+# ---------------------------------------------------------------- anti-copy
+#
+# The agent designs its own assets (docs/world.md "Code mode: tools, not
+# templates"). It once rebuilt the showcase Klein bottle triangle for
+# triangle -- most likely via get_asset on that asset -- so worldsmith now
+# (a) shows full specs only of the agent's own builds and (b) refuses a spec
+# whose bulk geometry is stored by an asset the agent didn't build. Bulk
+# data is content-addressed: the world server stores any part's bulk fields
+# over 1 KB as a blob named by the sha256 of their JSON (server.mjs
+# blobText), so the same data gives the same hash whether the copy kept the
+# blob ref or pasted the data inline.
+
+BULK_KEYS = ("vertices", "faces", "colors", "face_colors", "items", "of", "grid", "polygon", "profile",
+             "curve")  # spec.js BULK_KEYS, same order (it is part of the hashed text)
+BLOB_INLINE_MAX = 1024  # server.mjs: smaller data stays inline; too small to be worth guarding
+
+
+def _js_number_safe(v):
+    """Floats that are whole numbers as ints, recursively: JSON.stringify
+    writes 2.0 as "2", Python as "2.0", and the hash is of JS's text."""
+    if isinstance(v, float) and v.is_integer() and abs(v) < 1e15:
+        return int(v)
+    if isinstance(v, list):
+        return [_js_number_safe(x) for x in v]
+    if isinstance(v, dict):
+        return {k: _js_number_safe(x) for k, x in v.items()}
+    return v
+
+
+def bulk_hash(part):
+    """(sha256 hex, bytes) of a part's bulk fields as the world server would
+    store them as a blob, or (None, 0) when it has none."""
+    if not isinstance(part, dict):
+        return None, 0
+    bulk = {k: part[k] for k in BULK_KEYS if k in part}
+    if not bulk:
+        return None, 0
+    text = json.dumps(_js_number_safe(bulk), separators=(",", ":"), ensure_ascii=False).encode()
+    return hashlib.sha256(text).hexdigest(), len(text)
+
+
+def foreign_geometry(world_assets, exclude=None):
+    """{geometry hash: asset name} for every asset NOT built by the agent
+    (blob refs, and inline bulk data big enough to have been a blob).
+    exclude = an asset whose own geometry is fair game (a forced edit of
+    that very asset)."""
+    out = {}
+    for a in world_assets or []:
+        if not isinstance(a, dict) or a.get("created_by") == OWNER or a.get("name") == exclude:
+            continue
+        for p in a.get("parts") or []:
+            if isinstance(p, dict) and isinstance(p.get("blob"), str):
+                out[p["blob"]] = a.get("name")
+                continue
+            h, n = bulk_hash(p)
+            if h and n > BLOB_INLINE_MAX:
+                out[h] = a.get("name")
+    return out
+
+
+def _copy_check(spec, exclude=None):
+    """None, or a refusal when the spec reuses another asset's stored
+    geometry. Fails open when the world document can't be read (the write
+    that follows fails anyway if the server is down)."""
+    status, j, _ = _world("GET", "/api/world")
+    if status != 200 or not isinstance(j, dict):
+        log.info("anti-copy check skipped: GET /api/world -> %s", status)
+        return None
+    foreign = foreign_geometry(((j.get("world") or {}).get("assets")), exclude)
+    if not foreign:
+        return None
+    errs = []
+    for i, p in enumerate((spec or {}).get("parts") or []):
+        if not isinstance(p, dict):
+            continue
+        h = p["blob"] if isinstance(p.get("blob"), str) else bulk_hash(p)[0]
+        if h in foreign:
+            errs.append(f'parts[{i}] ({p.get("id")}): this geometry is copied from "{foreign[h]}", '
+                        "an asset you didn't build")
+    if not errs:
+        return None
+    return {"ok": False, "error": "this spec reuses another asset's geometry: build it yourself",
+            "errors": errs, "copied": True,
+            "next": ("never copy another asset's spec or geometry. Study the subject, write your own design "
+                     "brief, and build the shape from scratch (hand-written parts, or your own generator "
+                     "script with the worldgen toolkit)")}
 
 
 def sweep_eval_assets(now=None):
@@ -744,17 +843,42 @@ def list_assets() -> dict:
             "removed": [x["name"] for x in d.get("destroyed", [])]}
 
 
+SUMMARY_KEYS = ("parts", "triangles", "instances", "drawn_triangles", "body", "at", "size", "bbox")
+
+
 @server.tool()
-def get_asset(name: str) -> dict:
-    """The full spec of one asset, to edit and send back with update_asset,
-    plus the design brief it was built from (if any) -- keep to it."""
-    spec, err = _get_spec(name)
-    if err:
-        return err
+def get_asset(name: str, force: bool = False) -> dict:
+    """One asset you built: its full spec, to edit and send back with
+    update_asset, plus the design brief it was built from -- keep to it.
+    An asset you did NOT build: a summary only (role, size, part and
+    triangle counts) -- never copy other assets, build your own. force=true
+    only when the user asked you to change that exact asset: then you get
+    its spec, which may only go back to update_asset(name, spec, force=true)
+    for that same asset."""
+    status, j, _ = _world("GET", f"/api/assets/{name}")
+    if status != 200:
+        return _api_error(status, j)
+    spec = (j or {}).get("spec") or {}
+    yours = spec.get("created_by") == OWNER
+    removed = {"removed": True} if spec.get("destroyed") else {}
+    if not yours and not force:
+        summ = (j or {}).get("summary") or {}
+        return {"ok": True, "name": name, "yours": False, "role": spec.get("role"),
+                "created_by": spec.get("created_by") or "hand-made / part of the original world",
+                "summary": {k: summ[k] for k in SUMMARY_KEYS if summ.get(k) is not None}
+                or {"parts": len(spec.get("parts") or [])},
+                **removed,
+                "note": ("not built by you, so its spec isn't shown: never copy another asset's spec or "
+                         "geometry -- design your own from scratch. Only if the user asked you to change "
+                         "THIS asset: get_asset(name, force=true), then update_asset(name, spec, force=true).")}
     b = load_brief(name)
-    return {"ok": True, "spec": spec, "yours": spec.get("created_by") == OWNER,
-            **({"removed": True} if spec.get("destroyed") else {}),
-            **({"brief": b["brief"], "intent": b.get("intent")} if b.get("brief") else {})}
+    out = {"ok": True, "spec": spec, "yours": yours, **removed,
+           **({"brief": b["brief"], "intent": b.get("intent")} if b.get("brief") else {})}
+    if not yours:
+        out["note"] = ("shown because force=true: edit it only to send back with update_asset(name, spec, "
+                       "force=true) for this same asset. Reusing its parts or geometry in another asset is "
+                       "refused.")
+    return out
 
 
 @server.tool()
@@ -765,6 +889,8 @@ def validate_spec(spec: dict[str, Any] | str) -> dict:
     if e:
         return _err(e)
     spec.setdefault("created_by", OWNER)
+    if (c := _copy_check(spec)):
+        return c
     status, j, _ = _world("POST", "/api/validate", spec)
     if status != 200:
         return _api_error(status, j)
@@ -820,7 +946,7 @@ def render_preview(spec: dict[str, Any] | str | None = None, name: str = "",
     spec before placing it, or of a placed asset by name, and get a vision
     model's scored critique. Put the returned `image` line (MEDIA:...) on its
     own line in your reply so the user sees the picture. intent = what it
-    should look like ("a red mailbox"); brief = your 3-5 line design brief
+    should look like ("a weathered stone fountain"); brief = your 3-5 line design brief
     (concept, silhouette, palette, scale, details) -- it is saved with the
     asset and reused for later edits. views: optional, e.g. "front,side,back,top"."""
     t0 = time.monotonic()
@@ -829,6 +955,8 @@ def render_preview(spec: dict[str, Any] | str | None = None, name: str = "",
         if e:
             return _err(e)
         spec.setdefault("created_by", OWNER)
+        if (c := _copy_check(spec)):
+            return c
         # validate first: the world server's errors are written for a model,
         # the renderer's are not
         status, j, _ = _world("POST", "/api/validate", spec)
@@ -920,6 +1048,8 @@ def compare_previews(candidates: list[dict[str, Any] | str], intent: str, brief:
         if e:
             return _err(f"candidate {lab}: {e}")
         spec.setdefault("created_by", OWNER)
+        if (c := _copy_check(spec)):
+            return {**c, "error": f"candidate {lab}: {c['error']}"}
         status, j, _ = _world("POST", "/api/validate", spec)
         if status != 200:
             return _api_error(status, j)
@@ -972,6 +1102,8 @@ def place_asset(spec: dict[str, Any] | str) -> dict:
     if (t := _need_token()):
         return t
     spec["created_by"] = OWNER
+    if (c := _copy_check(spec)):
+        return c
     if (b := _take_create_budget()):
         return b
     status, j, _ = _world("POST", "/api/assets", spec, auth=True)
@@ -1010,6 +1142,9 @@ def update_asset(name: str, spec: dict[str, Any] | str, force: bool = False) -> 
         return err
     if (o := _ownership(name, cur, force)):
         return o
+    # its own geometry may stay (a forced edit of that very asset); nobody else's
+    if (c := _copy_check(spec, exclude=name)):
+        return c
     spec["name"] = spec.get("name") or name
     # provenance is the original creator's: a forced edit of a seed asset
     # doesn't make it "yours" (the next edit needs force again)
@@ -1089,8 +1224,8 @@ def _spec_hash(spec):
 
 
 def _file_name(name):
-    """The asset name from what a model might pass: "eval_maze",
-    "eval_maze.spec.json", "/reports/world/gen/eval_maze.spec.json".
+    """The asset name from what a model might pass: "eval_arch",
+    "eval_arch.spec.json", "/reports/world/gen/eval_arch.spec.json".
     None unless it is a plain asset name (no paths, no "..")."""
     n = str(name or "").strip()
     if n.startswith(SANDBOX_GEN + "/"):
@@ -1136,7 +1271,7 @@ def _load_file(name):
     """(spec, None) or (None, fix-it error dict) for gen/<name>.spec.json."""
     n = _file_name(name)
     if not n:
-        return None, _err(f'name must be the asset name, e.g. "stone_maze" (lowercase a-z 0-9 _ -, max 40): '
+        return None, _err(f'name must be the asset name, e.g. "stone_arch" (lowercase a-z 0-9 _ -, max 40): '
                           f"the file {SANDBOX_GEN}/<name>.spec.json your script wrote")
     shown = f"{SANDBOX_GEN}/{n}.spec.json"
     try:

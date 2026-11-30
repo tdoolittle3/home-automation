@@ -91,7 +91,11 @@ jobs:
         # stacks/net: tv-fleet.py against a fake adb (stdlib + pytest only)
         # stacks/world/worldsmith: the agent's world-building MCP tools against
         # a fake world API + vision model
-        # stacks/hermes/scripts/test_worldgen.py: the code-mode generator
-        # library (skills/homelab/world-builder/scripts/worldgen), numpy and
-        # pure paths, outputs checked by the real spec.js (node is on the runner)
-        run: python -m pytest snibbly/vision/ stacks/hermes/scripts/ stacks/net/ stacks/world/worldsmith/ -v
+        # stacks/hermes/scripts/test_worldgen.py: the code-mode toolkit
+        # (skills/homelab/world-builder/scripts/worldgen), numpy and pure
+        # paths, the skill's worked examples run, no presets / benchmark
+        # subjects in the skill, outputs checked by the real spec.js (node is
+        # on the runner)
+        # stacks/world/examples/gen: the reference recipes moved out of the
+        # agent's reach; showcase specs regenerate byte for byte
+        run: python -m pytest snibbly/vision/ stacks/hermes/scripts/ stacks/net/ stacks/world/worldsmith/ stacks/world/examples/gen/ -v

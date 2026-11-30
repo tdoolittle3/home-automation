@@ -1,32 +1,42 @@
-"""Organic shapes: signed-distance primitives blended with smooth unions,
-meshed into ONE low-poly `mesh` part with per-face colours, plus invisible
-primitive colliders that match the blobs (so a walk-into or a shot feels
-like the shape, not its bounding box).
+"""SDF modelling: signed-distance primitives you position, rotate and blend
+(union, smooth union, subtraction, intersection), meshed into ONE low-poly
+`mesh` part with per-face colours, plus invisible primitive colliders that
+match the pieces (so a walk-into or a shot feels like the shape, not its
+bounding box). The library has no objects in it: you decide what the
+pieces are, where they go and how they blend.
 
     from worldgen import blob as B, spec as S
-    b = B.Blob(smooth=0.08)
-    b.add(B.ellipsoid([0, 0.6, 0], [0.35, 0.3, 0.6]), color="#e0a96d")    # body
-    b.add(B.sphere([0, 0.85, 0.6], 0.2), color="#e0a96d")                  # head
-    b.add(B.capsule([0, 0.6, -0.5], [0, 1.0, -0.9], 0.05), color="#8a5a33")
-    b.cut(B.sphere([0, 0.9, 0.78], 0.04))                                  # a dent
-    S.write(S.asset("blobby", b.parts("body", budget=3000), near="plaza"))
+    b = B.Blob(smooth=0.08)                      # k: how far blends reach (m)
+    b.add(B.ellipsoid([0, 0.6, 0], [0.5, 0.4, 0.3]), color="#8e7dbe")
+    b.add(B.capsule([0, 0.9, 0], [0.4, 1.5, 0.1], 0.08, 0.03), color="#3d5a80")  # tapered
+    b.cut(B.sphere([0, 0.7, 0.3], 0.12))         # carve a hollow
+    S.write(S.asset("my_shape", b.parts("body", budget=3000), near="plaza"))
 
-Primitives (positions in metres, part coordinates; rotation = Euler degrees
-like any part): sphere, ellipsoid, capsule (a -> b, radius, optional end
-radius = a tapered limb or a cone), box (half sizes, optional rounding),
-torus (ring in the XZ plane). Blob.add = smooth union (k = how far the
-blend reaches, metres), Blob.cut = smooth subtraction, Blob.keep =
-intersection. A colour may be "#rrggbb" or a function (x, y, z) -> colour
-(spots, stripes, a pale belly).
+Primitives (positions in metres; rot = Euler degrees like any part):
+  sphere(c, r)  ellipsoid(c, radii, rot)  capsule(a, b, r, r2) (a -> b,
+  r2 at b: tapered, r2 ~0 = pointed)  box(c, half, rot, round) (rounded box)
+  cylinder(c, r, h, rot)  cone(c, r_bottom, r_top, h, rot) (frustum along
+  local +Y)  torus(c, R, r, rot) (ring in the local XZ plane)
+  custom(fn, lo, hi) -- your own distance function fn(x, y, z) (< 0 inside)
+  in the box lo..hi; with numpy it gets arrays, so write it with arithmetic,
+  np_or_math(x).sin/cos/sqrt and worldgen.noise (all array-safe).
+Ops: Blob.add = smooth union (k per piece; k=0 = hard union), Blob.cut =
+smooth subtraction, Blob.keep = intersection. They apply in order: a cut
+carves everything added BEFORE it, so add pieces that must stay whole
+after the cut. A colour may be "#rrggbb" or a function (x, y, z) ->
+colour (bands, gradients, noise speckle).
+Colliders: every added sphere / ellipsoid / capsule / box / cylinder / cone
+gets an invisible collider part of the same shape; add(..., collider=False)
+for small details (a torus or custom field never gets one).
 
-Meshing: the field is sampled on a grid (resolution = cells along the
-longest side) and meshed with scikit-image's marching cubes when present,
-else a small pure-Python surface-nets mesher (coarser default resolution,
-slower, same output shape). Then vertex clustering brings it under
-`budget` triangles: the low-poly look and a small JSON. Each face takes the
-colour of the primitive nearest to it.
+Meshing: the field is sampled on a grid (res = cells along the longest
+side) and meshed with scikit-image's marching cubes when present, else a
+small pure-Python surface-nets mesher (coarser default resolution, slower,
+same output). Vertex clustering then brings it under `budget` triangles
+(decimation: the low-poly look and a small JSON). Each face takes the
+colour of the piece nearest to it.
 
-    python3 blob.py [name]      # a blobby snowman
+    python3 blob.py [name]      # an abstract demo sculpture
 """
 
 if __name__ == "__main__" and not __package__:
@@ -54,6 +64,14 @@ class _Py:
     def clip(x, lo, hi):
         return lo if x < lo else hi if x > hi else x
 
+    @staticmethod
+    def where(c, a, b):
+        return a if c else b
+
+    @staticmethod
+    def both(a, b):
+        return a and b
+
 
 def _np_backend(np):
     class _Np:
@@ -62,7 +80,16 @@ def _np_backend(np):
         minimum = np.minimum
         abs = np.abs
         clip = staticmethod(np.clip)
+        where = staticmethod(np.where)
+        both = staticmethod(np.logical_and)
     return _Np
+
+
+def np_or_math(x):
+    """The maths module that fits x: numpy for arrays, math for floats. For
+    custom() fields: m = B.np_or_math(x); m.sin(x) works either way."""
+    np = accel.numpy()
+    return np if np is not None and hasattr(x, "shape") else math
 
 
 # ---------------------------------------------------------------- primitives
@@ -86,6 +113,11 @@ class Prim:
 
     def sdf(self, x, y, z, B):
         k, P = self.kind, self.params
+        if k == "custom":
+            fn = P["fn"]
+            if B is not _Py and not P["vectorized"]:
+                return accel.numpy().vectorize(fn, otypes=[float])(x, y, z)
+            return fn(x, y, z)
         if k == "capsule":  # world-space segment; no centre/rotation needed
             a, b, r1, r2 = P["a"], P["b"], P["r"], P["r2"]
             pax, pay, paz = x - a[0], y - a[1], z - a[2]
@@ -111,6 +143,20 @@ class Prim:
         if k == "torus":
             q = B.sqrt(x * x + z * z) - P["R"]
             return B.sqrt(q * q + y * y) - P["r"]
+        if k == "cylinder":  # along local Y, centred
+            dx, dy = B.sqrt(x * x + z * z) - P["r"], B.abs(y) - P["h"] / 2
+            ox, oy = B.maximum(dx, 0.0), B.maximum(dy, 0.0)
+            return B.minimum(B.maximum(dx, dy), 0.0) + B.sqrt(ox * ox + oy * oy)
+        if k == "cone":  # capped cone (frustum) along local Y: r1 at the bottom, r2 at the top
+            h, r1, r2 = P["h"] / 2, P["r1"], P["r2"]
+            qx, qy = B.sqrt(x * x + z * z), y
+            k2x, k2y = r2 - r1, 2.0 * h
+            cax = qx - B.minimum(qx, B.where(qy < 0.0, r1, r2))
+            cay = B.abs(qy) - h
+            t = B.clip(((r2 - qx) * k2x + (h - qy) * k2y) / (k2x * k2x + k2y * k2y), 0.0, 1.0)
+            cbx, cby = qx - r2 + k2x * t, qy - h + k2y * t
+            s = B.where(B.both(cbx < 0.0, cay < 0.0), -1.0, 1.0)
+            return s * B.sqrt(B.minimum(cax * cax + cay * cay, cbx * cbx + cby * cby))
         raise ValueError(k)
 
     def bounds(self):
@@ -119,8 +165,12 @@ class Prim:
         if self.kind == "capsule":
             r = max(P["r"], P["r2"])
             return ([min(P["a"][i], P["b"][i]) - r for i in range(3)], [max(P["a"][i], P["b"][i]) + r for i in range(3)])
+        if self.kind == "custom":
+            return list(P["lo"]), list(P["hi"])
         e = {"sphere": lambda: P["r"], "ellipsoid": lambda: max(P["radii"]),
-             "box": lambda: S.vlen(P["half"]), "torus": lambda: P["R"] + P["r"]}[self.kind]()
+             "box": lambda: S.vlen(P["half"]), "torus": lambda: P["R"] + P["r"],
+             "cylinder": lambda: math.hypot(P["r"], P["h"] / 2),
+             "cone": lambda: math.hypot(max(P["r1"], P["r2"]), P["h"] / 2)}[self.kind]()
         return [c - e for c in self.c], [c + e for c in self.c]
 
     def collider(self, pid, color):
@@ -137,7 +187,10 @@ class Prim:
             return S.cylinder(pid, r, max(0.02, length + r), color, at=c, rotation=r3, visible=False)
         if self.kind == "box":
             return S.box(pid, [max(0.02, 2 * h) for h in P["half"]], color, at=self.c, rotation=rot, visible=False)
-        return None  # torus: no primitive collider; the visual mesh is it
+        if self.kind in ("cylinder", "cone"):
+            r = P["r"] if self.kind == "cylinder" else (P["r1"] + P["r2"]) / 2
+            return S.cylinder(pid, max(0.02, r), max(0.02, P["h"]), color, at=self.c, rotation=rot, visible=False)
+        return None  # torus / custom: no primitive collider; the rest (or the mesh itself) collides
 
 
 def sphere(c, r):
@@ -160,6 +213,28 @@ def box(c, half, rot=None, round=0.0):  # noqa: A002
 
 def torus(c, R, r, rot=None):
     return Prim("torus", c, rot, R=R, r=r)
+
+
+def cylinder(c, r, h, rot=None):
+    """Upright (local Y) cylinder of radius r and height h centred on c."""
+    return Prim("cylinder", c, rot, r=float(r), h=float(h))
+
+
+def cone(c, r_bottom, r_top, h, rot=None):
+    """Frustum along local Y, centred on c: r_bottom at -h/2, r_top at +h/2
+    (r_top 0 = pointed)."""
+    return Prim("cone", c, rot, r1=float(r_bottom), r2=float(r_top), h=float(h))
+
+
+def custom(fn, lo, hi, vectorized=True):
+    """Your own signed distance fn(x, y, z) (negative inside, roughly in
+    metres), meaningful inside the box lo..hi. With numpy installed x, y, z
+    are arrays: write fn with + - * / **, np_or_math(x).sin/cos/sqrt and
+    worldgen.noise (array-safe). vectorized=False calls it point by point
+    instead (any Python, but slow on a fine grid)."""
+    c = [(a + b) / 2 for a, b in zip(lo, hi)]
+    return Prim("custom", c, fn=fn, lo=[float(v) for v in lo], hi=[float(v) for v in hi],
+                vectorized=vectorized)
 
 
 # ---------------------------------------------------------------- the blob
@@ -410,20 +485,18 @@ def cluster(verts, faces, cell):
 
 # ---------------------------------------------------------------- example
 
-def snowman():
-    b = Blob(smooth=0.12)
-    b.add(sphere([0, 0.55, 0], 0.55), "#f4f6f8")
-    b.add(sphere([0, 1.3, 0], 0.4), "#f4f6f8")
-    b.add(sphere([0, 1.88, 0], 0.28), "#f4f6f8")
-    b.add(capsule([0, 1.88, 0.25], [0, 1.86, 0.5], 0.06, 0.01), "#ef8a17", k=0.02, collider=False)  # carrot
-    b.add(box([0, 2.2, 0], [0.22, 0.14, 0.22], round=0.03), "#263238", k=0.02)                    # hat
-    b.add(Prim("box", [0, 2.08, 0], half=[0.34, 0.025, 0.34], round=0.01), "#263238", k=0.01, collider=False)
-    b.add(torus([0, 1.62, 0], 0.26, 0.07), "#c0392b", k=0.03)                                     # scarf
-    for x in (-0.1, 0.1):
-        b.cut(sphere([x, 1.97, 0.25], 0.035), k=0.01)                                               # eyes
+def demo():
+    """A deliberately abstract sculpture: shows union, smooth blending, a
+    cut, a custom field and a colour function -- not a template to reuse."""
+    b = Blob(smooth=0.1)
+    b.add(box([0, 0.15, 0], [0.6, 0.15, 0.6], round=0.05), "#5b6770")
+    b.add(ellipsoid([0, 0.9, 0], [0.35, 0.7, 0.3], rot=[0, 0, 15]),
+          lambda x, y, z: S.gradient(["#2a9d8f", "#e9c46a"], (y - 0.3) / 1.3))
+    b.add(torus([0, 1.0, 0], 0.45, 0.06, rot=[70, 0, 0]), "#e76f51", k=0.04, collider=False)
+    b.cut(sphere([0.15, 1.05, 0.3], 0.18))
     return b
 
 
 if __name__ == "__main__":
-    a = S.cli("snowman", __doc__)
-    S.write(S.asset(a.name, snowman().parts("body", budget=2500), role="sculpture", **a.place), out=a.out)
+    a = S.cli("blob_demo", __doc__)
+    S.write(S.asset(a.name, demo().parts("body", budget=2500), role="sculpture", **a.place), out=a.out)

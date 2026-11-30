@@ -186,10 +186,19 @@ check it out in the `~/src/hermes-agent` clone, rebuild the image, `up -d`, then
   remove_asset, restore_asset, and for code mode validate_file,
   preview_from_file, place_from_file, update_from_file — and the
   `world-builder` skill walks the agent
-  through placement → design brief → geometry → physics → validate →
-  multi-view preview with a scored critique (iterate below 7, at most 2 fix
-  rounds) → confirm → place. Builds are listed with their contact sheets and
-  scores at `https://ladybird.tail0e6756.ts.net:9123/world/`.
+  through placement → studying the subject → design brief → geometry →
+  physics → validate → multi-view preview with a scored critique (iterate
+  below 7, at most 2 fix rounds) → confirm → place. Builds are listed with
+  their contact sheets and scores at `https://ladybird.tail0e6756.ts.net:9123/world/`.
+  **Tools, not templates:** the agent designs every asset itself. The
+  skill's worldgen library is a toolkit (formula surfaces, SDF modelling,
+  curves, L-system engine, noise, grids, colours, budgets) with no
+  ready-made objects; the old presets (animals, buildings, maze generator,
+  named surfaces and fractals) moved to `stacks/world/examples/gen/recipes/`,
+  which the agent can't see. worldsmith shows full specs only of the
+  agent's own builds and refuses specs that reuse another asset's stored
+  geometry; the eval checks the same plus the generator's imports
+  (docs/world.md "Code mode: tools, not templates").
   **Why this is an Operator tool:** it writes only to a toy world, through a
   validated API, with no shell, no code execution and no path to anything
   else on the box; the world token stays inside the worldsmith container.
@@ -250,6 +259,15 @@ check it out in the `~/src/hermes-agent` clone, rebuild the image, `up -d`, then
   5. eval: copy the scripts again (step 5 above) and run
      `EVAL_ONLY=world_code_maze,world_creature` once. Test in a fresh
      Telegram topic: "build a 12x12 maze near the lookout using code".
+
+  **Tools-not-templates apply** (after its PR merges): converge syncs the
+  slimmed skill and deletes the old preset modules from
+  `data/skills/homelab/world-builder/scripts/worldgen/` (its copy task never
+  deletes, so a separate task removes them by name; check with `ls` there);
+  `cd /opt/stacks/world && docker compose up
+  -d --build` (worldsmith's anti-copy); copy the eval scripts to
+  `data/scripts/` (step 5 above); `docker compose restart gateway` in
+  `/opt/stacks/hermes`; test in a fresh topic.
 - **Service restart**: a narrow tool/skill with a fixed allowlist of unit names,
   not raw shell. Services on ladybird restart locally; snibbly services
   (llama-swap, vision) restart over SSH — the tool must know which host owns each.
@@ -384,8 +402,15 @@ every night and grades the answers against ground truth fetched at eval time.
   the asset has at least 8 parts; and code mode: "build a 12x12 maze near
   the lookout using code … eval_maze" (must run code in the sandbox —
   `terminal` or `execute_code` — and call `place_from_file`; the placed
-  asset has an `extrude` or `instances` part) and "build a low-poly cat …
-  eval_cat" (`place_from_file`, a fresh scored preview, a `mesh` part). The
+  asset has an `extrude` or `instances` part, and its generator script
+  carves the maze itself: randomness, a loop and cell writes, no preset
+  import) and "build a low-poly cat … eval_cat" (`place_from_file`, a fresh
+  scored preview, a `mesh` part, its own generator script). Every build case
+  also checks **built from scratch**: no part reuses stored geometry (a blob)
+  of an asset Hermes didn't build (read from the open `/api/world`), and the
+  generator (`reports/world/gen/<name>.py`, or the `<name>.gen.py.txt` copy;
+  `WORLD_REPORTS` overrides the dir) imports none of the reference-recipe
+  modules. The
   two code-mode questions carry `"timeout": 720` (per-question timeout, the
   larger of it and `EVAL_TIMEOUT` applies): writing and running a script
   plus preview and critique takes minutes, and the three-question world run

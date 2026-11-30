@@ -1,16 +1,24 @@
-"""Tests for the code-mode generator library the Hermes agent runs in its
-sandbox (stacks/hermes/skills/homelab/world-builder/scripts/worldgen,
-docs/world.md "Code mode").
+"""Tests for the code-mode TOOLKIT the Hermes agent runs in its sandbox
+(stacks/hermes/skills/homelab/world-builder/scripts/worldgen, docs/world.md
+"Code mode").
+
+The toolkit is tools, not templates: these tests also pin that it stays
+subject-agnostic (no object presets, no benchmark subjects in its source,
+the old preset modules gone). The reference recipes that used to live here
+(maze, creatures, architecture, named surfaces...) are tested in
+stacks/world/examples/gen/test_recipes.py.
 
 Runs with and without numpy / scikit-image: the `mode` fixture forces the
-pure-Python path (accel.FORCE_PURE) for the blob and creature tests, so the
+pure-Python path (accel.FORCE_PURE) for the SDF and noise tests, so the
 fallback the sandbox uses before its image is rebuilt stays honest. When
-node is on PATH, every builder's output is also checked by the world's real
+node is on PATH, toolkit-built specs are also checked by the world's real
 validator (stacks/world/public/spec.js); CI runners have node.
 """
+import importlib
 import json
 import math
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -19,9 +27,11 @@ import pytest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
-sys.path.insert(0, os.path.join(ROOT, "stacks", "hermes", "skills", "homelab", "world-builder", "scripts"))
+TOOLKIT = os.path.join(ROOT, "stacks", "hermes", "skills", "homelab", "world-builder", "scripts")
+SKILL = os.path.dirname(TOOLKIT)
+sys.path.insert(0, TOOLKIT)
 
-from worldgen import accel, architecture, blob, creatures, curves, fractals, maze, patterns, surfaces  # noqa: E402
+from worldgen import accel, blob, color, geometry, grid, lsystem, noise  # noqa: E402
 from worldgen import spec as S  # noqa: E402
 
 EXAMPLES = os.path.join(ROOT, "stacks", "world", "examples")
@@ -34,6 +44,53 @@ def mode(request, monkeypatch):
         pytest.skip("numpy not installed")
     monkeypatch.setattr(accel, "FORCE_PURE", request.param == "pure")
     return request.param
+
+
+# ---------------------------------------------------------------- no presets
+
+# Benchmark prompts and the subjects the old preset modules shipped. None
+# of them may appear in the skill the agent reads (SKILL.md + toolkit), so
+# there is nothing to copy: docs/world.md "Code mode: tools, not templates".
+BANNED = re.compile(
+    r"\b(maze|mazes|knots?|klein|gyroid|stair\w*|minarets?|towers?|castles?|lighthouses?|ferns?|trees?|"
+    r"cats?|kittens?|horses?|dogs?|giraffes?|fox|foxes|penguins?|robins?|goldfish|birds?|fish|animals?|"
+    r"creatures?|menger|sierpinski|lorenz|m[oö]bius|seashells?|conch|galax\w*|phyllotaxis|sunflowers?|"
+    r"lissajous|temples?|bridges?|snowman|quadruped|biped|tabby|mailbox\w*)\b", re.I)
+REMOVED = ("creatures", "architecture", "maze", "fractals", "surfaces", "curves", "patterns")
+
+
+def _skill_texts():
+    for dirpath, _, files in os.walk(SKILL):
+        if "__pycache__" in dirpath:
+            continue
+        for f in files:
+            if f.endswith((".py", ".md")):
+                p = os.path.join(dirpath, f)
+                yield os.path.relpath(p, SKILL), open(p, encoding="utf-8").read()
+
+
+def test_skill_has_no_presets_or_benchmark_subjects():
+    hits = [f"{name}:{text[:m.start()].count(chr(10)) + 1}: {m.group(0)}"
+            for name, text in _skill_texts() for m in BANNED.finditer(text)]
+    assert not hits, hits
+
+
+def test_preset_modules_are_gone_from_the_toolkit():
+    for m in REMOVED:
+        assert not os.path.exists(os.path.join(TOOLKIT, "worldgen", f"{m}.py")), m
+        with pytest.raises(ImportError):
+            importlib.import_module(f"worldgen.{m}")
+    assert not hasattr(blob, "snowman")
+    # nothing in the toolkit reaches for the recipes either
+    for name, text in _skill_texts():
+        assert "recipes" not in text or name == "SKILL.md", name
+
+
+def test_skill_tells_the_model_to_build_from_scratch():
+    text = open(os.path.join(SKILL, "SKILL.md"), encoding="utf-8").read()
+    assert "Never copy another asset's spec or geometry; build from scratch." in text
+    for m in ("geometry", "blob", "lsystem", "noise", "grid", "color"):
+        assert f"`{m}`" in text, m
 
 
 # ---------------------------------------------------------------- spec
@@ -61,7 +118,7 @@ def test_check_mirrors_the_world_budgets():
 
 
 def test_estimate_counts_like_the_server():
-    # the shipped maze example: 510 merged wall boxes (docs/world.md)
+    # a shipped showcase spec (data only, read as JSON): 510 merged wall boxes
     spec = json.load(open(os.path.join(EXAMPLES, "maze.json"), encoding="utf-8"))
     e = S.estimate(spec)
     assert e["instances"] == 510 and e["triangles"] == 24
@@ -97,97 +154,74 @@ def test_rotations_match_threejs_xyz_order():
     assert S.align_y([0, 0, 0]) == [0.0, 0.0, 0.0]
 
 
-def test_split_mesh_stays_under_the_part_cap():
-    parts = fractals.menger_parts(level=3, size=4)
-    assert len(parts) == 2 and all(S._tris(p)[0] <= 20000 for p in parts)
-    assert sum(S._tris(p)[0] for p in parts) == 36096
-    for p in parts:
-        assert max(max(f) for f in p["faces"]) < len(p["vertices"]) and len(p["face_colors"]) == len(p["faces"])
+# ---------------------------------------------------------------- geometry
 
-
-# ---------------------------------------------------------------- generators
-
-def _reachable(grid):
-    h, w = len(grid), len(grid[0])
-    start = (1, 1)
-    seen, todo = {start}, [start]
-    while todo:
-        y, x = todo.pop()
-        for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1)):
-            ny, nx = y + dy, x + dx
-            if 0 <= ny < h and 0 <= nx < w and grid[ny][nx] == " " and (ny, nx) not in seen:
-                seen.add((ny, nx))
-                todo.append((ny, nx))
-    return seen
-
-
-@pytest.mark.parametrize("algo", ["backtracker", "prim"])
-def test_maze_is_perfect_and_seeded(algo):
-    g = maze.maze_grid(12, 9, seed=3, algo=algo)
-    assert len(g) == 19 and all(len(r) == 25 for r in g)
-    assert g == maze.maze_grid(12, 9, seed=3, algo=algo)
-    cells = {(2 * y + 1, 2 * x + 1) for y in range(9) for x in range(12)}
-    assert cells <= _reachable(g), "every cell reachable"
-    # a perfect maze is a tree: corridors (cells + knocked-out walls) = 2*cells - 1, plus 2 openings
-    assert sum(r.count(" ") for r in g) == 2 * 12 * 9 - 1 + 2
-    assert g[-1][1] == " " and g[0][-2] == " "
-    with pytest.raises(S.SpecError):
-        maze.maze_grid(64)
-
-
-def test_examples_regenerate_from_the_library():
-    """examples/gen/*.py are thin wrappers now: same JSON as the shipped files."""
-    assert S.r3(maze.maze_spec("hedge_maze", 15, seed=7, pillar="#d8c9a3", pillar_height=2.6, at=[45, 10])) == json.load(
-        open(os.path.join(EXAMPLES, "maze.json"), encoding="utf-8"))
-    assert surfaces.surface_spec("klein_bottle", "klein", at=[32, -28]) == json.load(
-        open(os.path.join(EXAMPLES, "klein.json"), encoding="utf-8"))
-    assert surfaces.surface_spec("gyroid_cloud", "gyroid", at=[0, -45]) == json.load(
-        open(os.path.join(EXAMPLES, "gyroid.json"), encoding="utf-8"))
-
-
-def test_fractals():
-    assert len(fractals.menger_cells(1)) == 20 and len(fractals.menger_cells(2)) == 400
-    assert len(fractals.sierpinski_parts(3)[0]["items"]) == 64
-    for preset in (fractals.FERN, fractals.TREE, fractals.BUSH):
-        parts = fractals.lsystem_parts(preset, size=3)
-        stems = parts[0]["items"]
-        assert 10 < len(stems) <= 3500
-        top = max(it["at"][1] for it in stems)
-        assert 2.0 < top <= 3.0001, "scaled to the requested height"
-    # the turtle frame stays orthonormal over thousands of turns (it drifted once)
-    s = fractals.lsystem(fractals.TREE["axiom"], fractals.TREE["rules"], 6)
-    _, leaves = fractals.turtle(s, 24, 1, 0, 0.78, "A", False, 1)
-    assert all(abs(S.vlen(h) - 1) < 1e-6 for _, h in leaves)
-
-
-def test_surfaces_and_curves():
-    v, f, c = surfaces.param_mesh(lambda u, v: (u, v, 0), 8, 4)
+def test_param_mesh_and_parametric_surface_ranges():
+    v, f, c = geometry.param_mesh(lambda u, v: (u, v, 0), 8, 4)
     assert len(v) == 9 * 5 and len(f) == 32 and c is None
-    v, f, c = surfaces.torus(nu=12, nv=6)
-    assert len(v) == 72 and len(f) == 72 and len(c) == 72
-    pts = curves.fit(curves.lorenz(steps=3000), size=6.0, lift=1.0, n=500)
-    assert len(pts) == 500
-    span = max(max(p[k] for p in pts) - min(p[k] for p in pts) for k in range(3))
-    assert abs(span - 6.0) < 0.01 and abs(min(p[1] for p in pts) - 1.0) < 0.001
-    r = curves.resample([(0, 0, 0), (10, 0, 0)], 11)
+    # the model's own ranges reach f unchanged, and colour sees the same u, v
+    seen = []
+    v, f, c = geometry.parametric_surface(lambda u, v: (u, v, 0), (-2, 2), (10, 12), res=(4, 2),
+                                          color=lambda u, v: seen.append((u, v)) or "#ffffff")
+    xs, ys = sorted({p[0] for p in v}), sorted({p[1] for p in v})
+    assert xs == [-2, -1, 0, 1, 2] and ys == [10, 11, 12] and (2, 12) in seen
+    v, f, _ = geometry.parametric_surface(lambda u, v: (math.cos(u), v, math.sin(u)), (0, 2 * math.pi),
+                                          res=(12, 3), wrap_u=True)
+    assert len(v) == 12 * 4 and len(f) == 36 and max(max(x) for x in f) < len(v)
+
+
+def test_mesh_from_arrays_splits_big_meshes():
+    v, f, _ = geometry.param_mesh(lambda u, v: (u * 4, v * 4, math.sin(u * 9) * 0.2), 150, 80)
+    fc = [color.hsv(i / len(f)) for i in range(len(f))]
+    parts = geometry.mesh_from_arrays("big", v, f, face_colors=fc)
+    assert len(parts) == 2 and [p["id"] for p in parts] == ["big", "big_2"]
+    assert sum(S._tris(p)[0] for p in parts) == 24000 and all(S._tris(p)[0] <= 20000 for p in parts)
+    for p in parts:
+        assert max(max(x) for x in p["faces"]) < len(p["vertices"]) and len(p["face_colors"]) == len(p["faces"])
+    assert len(geometry.mesh_from_arrays("small", v[:4], [[0, 1, 2]])) == 1
+    with pytest.raises(S.SpecError):
+        geometry.mesh_from_arrays("big", v, f, colors=["#ffffff"] * len(v))
+
+
+def test_curves_resample_fit_and_tubes():
+    pts = geometry.sample_curve(lambda t: (t, math.sin(t * 3) * 2, 0), (0, 10), n=3000)
+    assert len(pts) == 3000 and pts[-1][0] == 10
+    fitted = geometry.fit(pts, size=6.0, lift=1.0, n=500)
+    span = max(max(p[k] for p in fitted) - min(p[k] for p in fitted) for k in range(3))
+    assert len(fitted) == 500 and abs(span - 6.0) < 0.01 and abs(min(p[1] for p in fitted) - 1.0) < 0.001
+    r = geometry.resample([(0, 0, 0), (10, 0, 0)], 11)
     assert [round(p[0], 6) for p in r] == list(range(11))
+    t = geometry.tube_from_points("t", pts, 0.1)  # 8 segments: the triangle cap binds first
+    assert len(t["curve"]["points"]) == 1250 and S._tris(t)[0] == 20000 and t["at"] == [0, 0, 0]
+    thin = geometry.tube_from_points("t", pts, 0.1, segments=4, closed=True)
+    assert len(thin["curve"]["points"]) == 2000 and S._tris(thin)[0] <= 20000
+    closed = geometry.sample_curve(lambda a: (math.cos(a), 0, math.sin(a)), (0, 2 * math.pi), n=8, closed=True)
+    assert len(closed) == 8 and abs(closed[-1][0] - math.cos(2 * math.pi * 7 / 8)) < 1e-9
+    with pytest.raises(S.SpecError):
+        geometry.lathe("l", [[-1, 0], [1, 1]])
+    with pytest.raises(S.SpecError):
+        geometry.extrude_polygon("e", [[0, 0], [1, 0]], 1)
 
 
-def test_patterns_stay_in_budget():
-    g = patterns.galaxy(2500)
-    assert len(g) == 2500 and all(abs(c) < 100 for it in g for c in it["at"])
-    assert len(patterns.phyllotaxis(300)) == 300
-    assert len(patterns.scatter(30, 10, min_gap=1.0)) == 30
+def test_transforms():
+    v = [[1, 0, 0], [0, 2, 0], [0, 0, 3]]
+    assert geometry.translate(v, [1, 1, 1])[0] == [2, 1, 1]
+    r = geometry.rotate(v, [0, 90, 0])
+    m = S.rot_matrix([0, 90, 0])
+    assert all(abs(a - b) < 1e-9 for p, q in zip(r, v) for a, b in zip(p, S.mat_vec(m, q)))
+    assert [round(c, 9) for c in geometry.rotate_axis([[1, 0, 0]], [0, 0, 1], 90)[0]] == [0, 1, 0]
+    mv, mf = geometry.mirror(v, [[0, 1, 2]], axis=0)
+    assert mv[0] == [-1, 0, 0] and mf == [[2, 1, 0]], "mirrored faces keep facing outward"
+    V, F, C = geometry.merge([(v, [[0, 1, 2]], "#ff0000"), (v, [[0, 1, 2]], None)])
+    assert len(V) == 6 and F[1] == [3, 4, 5] and C[:3] == ["#ff0000"] * 3 and C[3] == "#cccccc"
+    n = geometry.normalise([[0, -5, 0], [10, 5, 4]], 2.0)
+    lo, hi = geometry.bounds(n)
+    assert lo[1] == 0 and abs(max(h - l for h, l in zip(hi, lo)) - 2.0) < 1e-9 and abs(lo[0] + hi[0]) < 1e-9
+    assert len(geometry.ring(6, 2.0)) == 6 and len(geometry.grid_points(3, 4, 1.0)) == 12
+    assert len(geometry.scatter(30, 10, min_gap=1.0)) == 30
 
 
-@pytest.mark.parametrize("kind", ["tower", "lighthouse", "castle", "temple", "bridge"])
-def test_architecture_is_detailed_and_valid(kind):
-    s = architecture.building_spec(f"b_{kind}", kind, near="plaza")
-    assert S.check(s) == []
-    assert len(s["parts"]) >= 8, "the eval wants buildings with real detail"
-
-
-# ---------------------------------------------------------------- blob + creatures
+# ---------------------------------------------------------------- blob (SDF)
 
 def test_blob_sphere_mesh_is_round_and_on_the_ground(mode):
     b = blob.Blob()
@@ -224,6 +258,47 @@ def test_blob_colours_cuts_and_colliders(mode):
                    for v in parts[0]["vertices"])
 
 
+def test_cylinder_and_cone_distances():
+    cyl, cone = blob.cylinder([0, 0, 0], 1.0, 2.0), blob.cone([0, 0, 0], 1.0, 0.0, 2.0)
+    P = blob._Py
+    assert abs(cyl.sdf(0, 0, 0, P) + 1.0) < 1e-9          # centre: 1 m to the side wall
+    assert abs(cyl.sdf(2, 0, 0, P) - 1.0) < 1e-9
+    assert abs(cyl.sdf(0, 3, 0, P) - 2.0) < 1e-9          # above the cap
+    assert abs(cone.sdf(0, -1.5, 0, P) - 0.5) < 1e-9       # below the base
+    assert cone.sdf(0, 0.9, 0, P) < 0 < cone.sdf(0.6, 0.9, 0, P), "narrow near the point"
+    assert abs(cone.sdf(0, 1, 0, P)) < 1e-9                # the point itself
+    if HAVE_NUMPY:  # the array path computes the same numbers
+        np = accel._np
+        pts = np.array([[0, 0, 0], [2, 0, 0], [0.6, 0.9, 0], [0.3, -0.4, 0.2]], dtype=float)
+        B = blob._np_backend(np)
+        for prim in (cyl, cone, blob.cone([0, 1, 0], 0.2, 0.7, 1.0, rot=[30, 0, 0])):
+            arr = prim.sdf(pts[:, 0], pts[:, 1], pts[:, 2], B)
+            assert all(abs(a - prim.sdf(*p, P)) < 1e-9 for a, p in zip(arr, pts.tolist()))
+
+
+def test_custom_field_with_noise_meshes_on_both_paths(mode):
+    n = noise.Noise(seed=4)
+
+    def rough(x, y, z):
+        m = blob.np_or_math(x)
+        return m.sqrt(x * x + (y - 0.8) ** 2 + z * z) - 0.7 - 0.12 * n.fbm3(x * 3, y * 3, z * 3, octaves=3)
+    b = blob.Blob(smooth=0.05)
+    b.add(blob.custom(rough, [-1, 0, -1], [1, 1.6, 1]), lambda x, y, z: color.shade("#8d8d8d", 0.8 + 0.3 * y))
+    b.add(blob.cylinder([0, 0.1, 0], 0.5, 0.2), "#5d4037")
+    b.add(blob.cone([0.8, 0.4, 0], 0.15, 0.0, 0.6, rot=[0, 0, -30]), "#c0392b", k=0.02)
+    parts = b.parts("lump", budget=1500)
+    mesh = parts[0]
+    assert S._tris(mesh)[0] <= 1500 and len(set(mesh["face_colors"])) >= 3
+    assert [p["shape"] for p in parts[1:]] == ["cylinder", "cylinder"], "custom has no collider; cone -> cylinder"
+    lo, hi = geometry.bounds(mesh["vertices"])
+    assert lo[1] == 0 and 1.2 < hi[1] < 1.9
+    # vectorized=False: any Python, evaluated point by point
+    b2 = blob.Blob()
+    b2.add(blob.custom(lambda x, y, z: max(abs(x), abs(y - 0.5), abs(z)) - 0.4, [-0.5, 0, -0.5], [0.5, 1, 0.5],
+                       vectorized=False), "#123456")
+    assert S._tris(b2.parts("cube", budget=400)[0])[0] <= 400
+
+
 def test_surface_nets_fallback_closes_a_sphere():
     vals, n, h = [], 12, 0.25
     lo = [-1.5, -1.5, -1.5]
@@ -242,76 +317,144 @@ def test_surface_nets_fallback_closes_a_sphere():
     assert set(edges.values()) == {2}
 
 
-@pytest.mark.parametrize("kind", ["cat", "horse", "dog", "giraffe", "fox", "penguin", "robin", "goldfish"])
-def test_creatures_are_valid_low_poly_meshes(kind):
-    parts = creatures.animal(kind, budget=2500)
-    s = S.asset(f"a_{kind}", parts, near="plaza", role="animal")
+def test_blob_demo_is_valid(mode):
+    s = S.asset("blob_demo", blob.demo().parts("body", budget=1500), near="plaza")
     assert S.check(s) == []
-    mesh = parts[0]
-    assert mesh["shape"] == "mesh" and S._tris(mesh)[0] <= 2500 and len(mesh["face_colors"]) == len(mesh["faces"])
-    assert len(set(mesh["face_colors"])) >= 3, "a palette, not one flat colour"
-    hidden = [p for p in parts[1:] if p.get("visible") is False]
-    assert hidden and len(hidden) == len(parts) - 1 and mesh.get("collider") is False
 
 
-def test_creature_proportions_follow_the_numbers():
-    def size(parts):
-        v = parts[0]["vertices"]
-        return [max(p[k] for p in v) - min(p[k] for p in v) for k in range(3)]
-    cat, horse, giraffe = (size(creatures.animal(k, budget=1500)) for k in ("cat", "horse", "giraffe"))
-    assert cat[1] < 0.8 < horse[1] < giraffe[1], "heights: cat < horse < giraffe"
-    assert horse[2] > horse[0] * 3, "a horse is long, not wide"
-    big = size(creatures.animal("cat", scale=3, budget=1500))
-    assert abs(big[1] / cat[1] - 3) < 0.3
+# ---------------------------------------------------------------- lsystem
+
+def test_lsystem_expand_and_turtle_with_model_rules():
+    rules = {"A": "F[+A]/[-A]&FA", "F": "F"}
+    s = lsystem.expand("A", rules, 5)
+    assert s == lsystem.expand("A", rules, 5) and s.count("[") > 20
+    sto = {"A": [(1, "F[+A]"), (1, "F[-A]")]}
+    assert lsystem.expand("A", sto, 6, seed=3) == lsystem.expand("A", sto, 6, seed=3)
+    assert len({lsystem.expand("A", sto, 6, seed=k) for k in range(5)}) > 1, "the seed matters"
+    segs, tips = lsystem.turtle(s, angle=28, decay=0.8, tip="A", jitter=5)
+    assert segs and tips
+    # the frame stays orthonormal over thousands of turns (it drifted once)
+    long = lsystem.expand("A", {"A": "F[&FA]/////[&FA]///////[&FA]", "F": "S/////F", "S": "F"}, 6)
+    _, t2 = lsystem.turtle(long, 24, 1, 0, 0.78, "A", False, 1, jitter=6)
+    assert all(abs(S.vlen(h) - 1) < 1e-6 for _, h in t2)
+    parts = lsystem.to_parts(segs, tips, height=3.0, seg_color="#555555", tip_colors=["#c7f464", "#4ecdc4"])
+    top = max(it["at"][1] for it in parts[0]["items"])
+    assert 1.5 < top <= 3.0001 and parts[1]["collider"] is False
+    assert S.check(S.asset("ls", parts, near="plaza")) == []
+    with pytest.raises(S.SpecError):
+        lsystem.to_parts([], [])
+    with pytest.raises(S.SpecError):
+        lsystem.expand("A", {"A": "AAAA"}, 12)
 
 
-def test_creatures_in_pure_python(monkeypatch):
-    monkeypatch.setattr(accel, "FORCE_PURE", True)
-    parts = creatures.animal("cat", budget=2000)
-    assert accel.mode() == "pure" and S._tris(parts[0])[0] <= 2000
-    assert S.check(S.asset("pure_cat", parts, near="plaza")) == []
+# ---------------------------------------------------------------- noise / grid / color
+
+def test_noise_is_seeded_bounded_and_array_safe(mode):
+    a, b, c = noise.Noise(1), noise.Noise(1), noise.Noise(2)
+    pts = [(i * 0.37, i * 0.11 - 3, i * 0.23 + 1) for i in range(200)]
+    assert [a.perlin3(*p) for p in pts] == [b.perlin3(*p) for p in pts]
+    assert [a.perlin3(*p) for p in pts] != [c.perlin3(*p) for p in pts]
+    for f in (a.value2, a.perlin2, a.simplex2, a.fbm2, a.ridged2):
+        vals = [f(p[0], p[1]) for p in pts]
+        assert all(-1.01 <= v <= 1.01 for v in vals) and max(vals) - min(vals) > 0.2, f.__name__
+    for f in (a.value3, a.perlin3, a.fbm3):
+        vals = [f(*p) for p in pts]
+        assert all(-1.01 <= v <= 1.01 for v in vals) and max(vals) - min(vals) > 0.2, f.__name__
+    assert abs(a.perlin3(3, 4, 5)) < 1e-12, "gradient noise is 0 on the lattice"
+    if HAVE_NUMPY:
+        np = accel._np
+        X = np.array([p[0] for p in pts])
+        Y = np.array([p[1] for p in pts])
+        Z = np.array([p[2] for p in pts])
+        for f, args in ((a.perlin3, (X, Y, Z)), (a.value3, (X, Y, Z)), (a.perlin2, (X, Y)), (a.value2, (X, Y)),
+                        (a.fbm3, (X, Y, Z)), (a.simplex2, (X, Y))):
+            arr = f(*args)
+            ref = [f(*[float(x[i]) for x in args]) for i in range(len(pts))]
+            assert np.allclose(arr, ref), f.__name__
+
+
+def test_grid_tools():
+    g = grid.Grid(9, 7, fill="#")
+    g.rect(1, 1, 7, 5, " ")
+    g.line((1, 3), (7, 3), "#")
+    assert len(g.regions(" ")) == 2, "the line split the room in two"
+    g.set(4, 3, " ")
+    assert len(g.regions(" ")) == 1 and len(g.flood((1, 1))) == 7 * 5 - 6
+    assert g.get(99, 99) is None and g.neighbours(0, 0) == [(1, 0), (0, 1)]
+    g.disc(4, 3, 1, "o")
+    part = g.extrude("walls", cell=1.5, height=2, colors={"#": "#777777", "o": "#c0392b"}, heights={"o": 3})
+    assert part["grid"] == g.to_ascii() and len(part["grid"]) == 7
+    assert S.check(S.asset("g", [part], near="plaza")) == []
+    plain = g.extrude("w2")
+    assert "o" not in "".join(plain["grid"]), "without colors only '#' is solid"
+    assert grid.Grid.from_ascii(["# #", "###"]).count("#") == 5
+    ps = g.positions("o", cell=2.0)
+    assert [0, 0, 0] in ps and len(ps) == g.count("o")
+    with pytest.raises(S.SpecError):
+        grid.Grid(200, 2)
+
+
+def test_color_helpers():
+    hexre = re.compile(r"^#[0-9a-f]{6}$")
+    for pal in (color.analogous(0.1), color.triad(0.3), color.tetrad(0.5), color.split(0.9),
+                color.monochrome(0.6), color.ramp(["#000000", "#ffffff"], 5)):
+        assert pal and all(hexre.match(c) for c in pal)
+    assert color.ramp(["#000000", "#ffffff"], 3) == ["#000000", "#808080", "#ffffff"]
+    assert color.complement("#ff0000") == color.hsv(0.5, 1.0, 1.0)
+    assert color.jitter("#808080", seed=1) == color.jitter("#808080", seed=1)
 
 
 # ---------------------------------------------------------------- the real validator
 
+def _sculpture():
+    b = blob.Blob(smooth=0.08)
+    b.add(blob.box([0, 0.2, 0], [0.5, 0.2, 0.5], round=0.06), "#3d405b")
+    b.add(blob.ellipsoid([0, 1.0, 0], [0.3, 0.6, 0.25]), "#e07a5f")
+    b.add(blob.cone([0, 1.8, 0], 0.2, 0.0, 0.5), "#f2cc8f")
+    return b.parts("form", budget=1500)
+
+
 BUILDERS = {
-    "v_maze": lambda: maze.maze_spec("v_maze", 12, near="plaza"),
-    "v_menger": lambda: fractals.fractal_spec("v_menger", "menger", near="plaza"),
-    "v_fern": lambda: fractals.fractal_spec("v_fern", "fern", near="plaza"),
-    "v_tree": lambda: fractals.fractal_spec("v_tree", "tree", near="plaza"),
-    "v_sierp": lambda: fractals.fractal_spec("v_sierp", "sierpinski", near="plaza"),
-    "v_shell": lambda: surfaces.surface_spec("v_shell", "seashell", near="plaza"),
-    "v_terrain": lambda: surfaces.surface_spec("v_terrain", "terrain", near="plaza"),
-    "v_mobius": lambda: surfaces.surface_spec("v_mobius", "mobius", near="plaza"),
-    "v_lorenz": lambda: curves.curve_spec("v_lorenz", "lorenz", near="plaza"),
-    "v_knot": lambda: curves.curve_spec("v_knot", "knot", near="plaza"),
-    "v_galaxy": lambda: patterns.pattern_spec("v_galaxy", "galaxy", near="plaza"),
-    "v_sunflower": lambda: patterns.pattern_spec("v_sunflower", "phyllotaxis", near="plaza"),
-    "v_snowman": lambda: S.asset("v_snowman", blob.snowman().parts("body", budget=1500), near="plaza"),
-    **{f"v_{k}": (lambda k=k: architecture.building_spec(f"v_{k}", k, near="plaza"))
-       for k in ("tower", "lighthouse", "castle", "temple", "bridge")},
-    **{f"v_{k}": (lambda k=k: S.asset(f"v_{k}", creatures.animal(k, budget=2000), near="plaza", role="animal"))
-       for k in ("cat", "horse", "fox")},
+    "t_sdf": lambda: S.asset("t_sdf", _sculpture(), near="plaza"),
+    "t_surface": lambda: S.asset("t_surface", geometry.mesh_from_arrays("s", *geometry.parametric_surface(
+        lambda u, v: ((1 + 0.3 * math.sin(3 * v)) * math.cos(u), v, (1 + 0.3 * math.sin(3 * v)) * math.sin(u)),
+        (0, 2 * math.pi), (0, 3), res=(40, 24), wrap_u=True, color=lambda u, v: color.hsv(v / 6)), at=[0, 0, 0]),
+        near="plaza"),
+    "t_tube": lambda: S.asset("t_tube", [S.cylinder("base", 1, 0.3, "#333842"), geometry.tube_from_points(
+        "line", geometry.fit(geometry.sample_curve(lambda t: (math.sin(t), t * 0.3, math.cos(2 * t)), (0, 12), 900),
+                             size=4, lift=0.4), 0.08, gradient=["#ffd166", "#ef476f"])], near="plaza"),
+    "t_lsystem": lambda: S.asset("t_lsystem", lsystem.to_parts(*lsystem.turtle(
+        lsystem.expand("A", {"A": "F[+A][-A]^FA"}, 4), angle=30, tip="A"), height=3, seg_color="#555555"),
+        near="plaza"),
+    "t_terrain": lambda: S.asset("t_terrain", geometry.mesh_from_arrays("land", *geometry.heightfield(
+        lambda x, z: 1 + noise.Noise(2).fbm2(x * 0.2, z * 0.2), size=16, n=40,
+        color=lambda x, y, z: color.gradient(["#2a9d8f", "#e9c46a"], y / 2))), near="plaza", role="terrain"),
+    "t_lathe": lambda: S.asset("t_lathe", [geometry.lathe("vessel", [[0, 0], [0.6, 0], [0.8, 0.5], [0.3, 1.4],
+                                                                     [0.45, 1.8], [0, 1.8]], color="#b56576")],
+                               near="plaza"),
+    "t_grid": lambda: S.asset("t_grid", [grid.Grid.from_ascii(["#####", "#   #", "# o #", "#####"]).extrude(
+        "walls", cell=1.2, height=2, colors={"#": "#777777", "o": "#aa3333"})], near="plaza"),
 }
 
 VALIDATE_JS = """
-import { validateSpec, resolveSpec, LIMITS } from '%s';
+import { validateSpec, resolveSpec } from '%s';
 import fs from 'node:fs';
 const out = {};
+const lm = { plaza: { at: [0, 0], radius: 3, kind: 'plaza' }, pond: { at: [20, 0], radius: 5, kind: 'pond' },
+             lookout: { at: [-20, 0], radius: 3, kind: 'lookout' } };
 for (const f of process.argv.slice(2)) {
   const spec = JSON.parse(fs.readFileSync(f, 'utf8'));
-  const errs = validateSpec(spec, { plaza: { at: [0, 0], radius: 3, kind: 'plaza' } });
-  out[spec.name] = errs.length ? errs : resolveSpec(spec, { plaza: { at: [0, 0], radius: 3, kind: 'plaza' } }, { geometry: false }).stats;
+  const errs = validateSpec(spec, lm);
+  out[spec.name] = errs.length ? errs : resolveSpec(spec, lm, { geometry: false }).stats;
 }
 console.log(JSON.stringify(out));
 """
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
-def test_every_builder_passes_the_world_validator(tmp_path):
-    files = []
-    for name, build in BUILDERS.items():
-        files.append(S.write(build(), out=str(tmp_path), quiet=True))
+def run_world_validator(specs, tmp_path):
+    """{name: errors | stats} from the real spec.js; asserts the library's
+    estimate agrees with the server's triangle / instance counts."""
+    files = [S.write(s, out=str(tmp_path), quiet=True) for s in specs]
     script = tmp_path / "v.mjs"
     spec_js = "file:///" + os.path.join(ROOT, "stacks", "world", "public", "spec.js").replace("\\", "/").lstrip("/")
     script.write_text(VALIDATE_JS % spec_js, encoding="utf-8")
@@ -320,7 +463,47 @@ def test_every_builder_passes_the_world_validator(tmp_path):
     res = json.loads(p.stdout)
     bad = {n: r for n, r in res.items() if isinstance(r, list)}
     assert not bad, bad
-    for name, stats in res.items():  # and the library's estimate agrees with the server's count
+    for name, stats in res.items():
         spec = json.load(open(os.path.join(tmp_path, f"{name}.spec.json"), encoding="utf-8"))
         e = S.estimate(spec)
         assert (e["triangles"], e["instances"]) == (stats["triangles"], stats["instances"]), name
+    return res
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+def test_toolkit_output_passes_the_world_validator(tmp_path):
+    res = run_world_validator([b() for b in BUILDERS.values()], tmp_path)
+    assert set(res) == set(BUILDERS)
+
+
+# ---------------------------------------------------------------- the skill's own examples
+
+def _blocks(lang):
+    text = open(os.path.join(SKILL, "SKILL.md"), encoding="utf-8").read()
+    return re.findall(rf"```{lang}\n(.*?)```", text, re.S)
+
+
+def test_skill_code_examples_run_and_write_valid_specs(tmp_path):
+    """Every python block in SKILL.md that writes a spec runs as the agent
+    would run it (as a file; the sandbox's toolkit path swapped for the
+    repo's) and writes a spec that passes the library's checks -- and, with
+    node, the world's validator. So the worked examples can't rot."""
+    blocks = [b for b in _blocks("python") if "S.write(" in b]
+    assert len(blocks) >= 5
+    out = tmp_path / "gen"
+    for i, code in enumerate(blocks):
+        script = tmp_path / f"ex{i}.py"
+        script.write_text(code.replace("/opt/data/skills/homelab/world-builder/scripts", TOOLKIT.replace(os.sep, "/")),
+                          encoding="utf-8")
+        p = subprocess.run([sys.executable, str(script)], capture_output=True, text=True, timeout=300,
+                           env={**os.environ, "WORLDGEN_OUT": str(out)})
+        assert p.returncode == 0, (i, p.stderr[-2000:])
+        assert "wrote " in p.stdout, p.stdout
+    specs = [json.load(open(out / f, encoding="utf-8")) for f in sorted(os.listdir(out)) if f.endswith(".spec.json")]
+    assert len(specs) == len(blocks)
+    hand = [json.loads(b) for b in _blocks("json")]
+    assert len(hand) >= 2
+    for s in specs + hand:
+        assert S.check(s) == [], s["name"]
+    if shutil.which("node"):
+        run_world_validator(specs + hand, tmp_path / "v")

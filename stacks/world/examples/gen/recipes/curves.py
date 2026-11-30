@@ -1,6 +1,7 @@
 """Space curves -> explicit points for a `tube` part (or `repeat: curve`).
 
-    from worldgen import curves as C, spec as S
+    from recipes import curves as C
+    from worldgen import spec as S
     pts = C.fit(C.lorenz(), size=6, lift=1.0)        # scaled into a 6 m box, 1 m up
     S.write(S.asset("lorenz", [S.cylinder("base", 1, 0.4, "#333842"),
                                S.tube("trail", pts, 0.08, gradient=["#ffd166", "#ef476f"], at=[0, 0, 0])],
@@ -18,8 +19,11 @@ if __name__ == "__main__" and not __package__:
     import sys
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import recipes  # noqa: E402,F401  puts the toolkit (the skill's worldgen) on sys.path
+
 import math
 
+from worldgen import geometry as G
 from worldgen import spec as S
 
 TAU = 2 * math.pi
@@ -73,34 +77,8 @@ def spiral(radius=3.0, turns=4, height=0.0, n=300):
              radius * (i / (n - 1)) * math.sin(TAU * turns * i / (n - 1))) for i in range(n)]
 
 
-def resample(points, n=1500, closed=False):
-    """n points evenly spaced by arc length (max 2000 for a tube)."""
-    pts = list(points) + ([points[0]] if closed else [])
-    cum = [0.0]
-    for a, b in zip(pts, pts[1:]):
-        cum.append(cum[-1] + math.dist(a, b))
-    total, out, j = cum[-1] or 1.0, [], 0
-    count = n if closed else n - 1
-    for i in range(n):
-        s = total * i / count
-        while j < len(cum) - 2 and cum[j + 1] < s:
-            j += 1
-        seg = (cum[j + 1] - cum[j]) or 1.0
-        t = (s - cum[j]) / seg
-        out.append(tuple(a + (b - a) * t for a, b in zip(pts[j], pts[j + 1])))
-    return out
-
-
-def fit(points, size=5.0, lift=0.0, n=1500, closed=False):
-    """Resample to n points, centre on x/z, scale so the largest side is
-    `size` m, and put the lowest point `lift` m above the part origin."""
-    pts = resample(points, min(n, S.LIMITS["points"]), closed)
-    lo = [min(p[k] for p in pts) for k in range(3)]
-    hi = [max(p[k] for p in pts) for k in range(3)]
-    span = max(h - l for h, l in zip(hi, lo)) or 1.0
-    f = size / span
-    cx, cz = (lo[0] + hi[0]) / 2, (lo[2] + hi[2]) / 2
-    return [[round((p[0] - cx) * f, 3), round((p[1] - lo[1]) * f + lift, 3), round((p[2] - cz) * f, 3)] for p in pts]
+resample = G.resample  # moved to the toolkit (generic)
+fit = G.fit
 
 
 def curve_spec(name, kind="lorenz", **place):

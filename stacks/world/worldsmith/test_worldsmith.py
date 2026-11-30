@@ -72,6 +72,8 @@ class FakeWorld:
         body = json.loads(req.content) if req.content else None
         authed = req.headers.get("authorization") == f"Bearer {TOKEN}"
         self.calls.append((method, path, body))
+        if path == "/api/world":  # the stored document: blob refs as stored, created_by stamps
+            return httpx.Response(200, json={"version": 1, "world": {"assets": list(self.assets.values())}})
         if path == "/api/describe":
             return httpx.Response(200, json={
                 "landmarks": [{"name": "plaza", "kind": "plaza", "at": [0, 0], "radius": 3.5}],
@@ -114,7 +116,9 @@ class FakeWorld:
             if method == "GET":
                 if name not in self.assets:
                     return httpx.Response(404, json={"error": f'no asset "{name}"'})
-                return httpx.Response(200, json={"ok": True, "spec": self.assets[name]})
+                spec = self.assets[name]
+                return httpx.Response(200, json={"ok": True, "spec": spec, "summary": {
+                    **self.summary(spec), "triangles": 6184, "bbox": {"min": [0, 0, 0], "max": [1, 1, 1]}}})
             if not authed:
                 return httpx.Response(401, json={"error": "token"})
             if name not in self.assets:
@@ -647,3 +651,119 @@ def test_transport_security_lists_lan_host(monkeypatch):
     s = ws.transport_security()
     assert s.enable_dns_rebinding_protection
     assert {"192.168.0.13:8772", "ladybird:8772", "127.0.0.1:*"} <= set(s.allowed_hosts)
+
+
+# ---------------------------------------------------------------- anti-copy
+
+BLOB = "ab" * 32
+KLEIN_V = [[round(i * 0.01, 3), round((i * 7 % 13) * 0.1, 3), 0.5] for i in range(300)]  # > 1 KB of bulk data
+KLEIN_F = [[i, i + 1, i + 2] for i in range(298)]
+
+
+def showcase(world):
+    """A non-Hermes showcase asset: one part stored as a blob ref, one with
+    big inline data (seeded by hand), one small inline part."""
+    world.assets["klein_bottle"] = {
+        "name": "klein_bottle", "role": "sculpture", "placement": {"near": "plaza"},
+        "parts": [{"id": "surface", "shape": "mesh", "blob": BLOB, "at": [0, 4.2, 0]},
+                  {"id": "inline", "shape": "mesh", "vertices": KLEIN_V, "faces": KLEIN_F},
+                  {"id": "base", "shape": "cylinder", "radius": 1.2, "height": 1.8}]}
+
+
+def test_get_asset_shows_only_a_summary_of_other_assets(world):
+    showcase(world)
+    g = ws.get_asset("klein_bottle")
+    assert g["ok"] and g["yours"] is False and "spec" not in g
+    assert g["summary"]["parts"] == 3 and g["summary"]["triangles"] == 6184 and "bbox" in g["summary"]
+    assert "never copy" in g["note"] and "force=true" in g["note"]
+    dumped = json.dumps(g)
+    for leak in (BLOB, "vertices", "faces", "blob", "surface"):
+        assert leak not in dumped, leak
+    # the user asked to change THAT asset: the spec, with a warning
+    f = ws.get_asset("klein_bottle", force=True)
+    assert f["spec"]["parts"][0]["blob"] == BLOB and "same asset" in f["note"]
+    # own builds: full spec as before, no note
+    ws.place_asset(mailbox("mine"))
+    m = ws.get_asset("mine")
+    assert m["yours"] and m["spec"]["parts"] and "note" not in m
+
+
+def test_describe_and_list_never_leak_geometry(world):
+    showcase(world)
+    for out in (ws.describe_world(), ws.list_assets()):
+        dumped = json.dumps(out)
+        assert "klein_bottle" in dumped
+        for leak in (BLOB, "vertices", "blob", "faces"):
+            assert leak not in dumped, leak
+
+
+def test_specs_reusing_foreign_geometry_are_refused_everywhere(world):
+    showcase(world)
+    by_ref = {**mailbox("my_copy"), "parts": [{"id": "s", "shape": "mesh", "blob": BLOB}]}
+    # the same data pasted inline, floats written as Python floats (2.0): same hash as the server's
+    pasted = {**mailbox("my_paste"), "parts": [
+        {"id": "s", "shape": "mesh", "vertices": [[float(c) for c in v] for v in KLEIN_V], "faces": KLEIN_F,
+         "color": "#ff0000"}]}
+    for spec in (by_ref, pasted):
+        for r in (ws.validate_spec(spec), ws.render_preview(spec=spec), ws.place_asset(spec),
+                  ws.compare_previews([spec, mailbox("other")], intent="x")):
+            assert r["ok"] is False and "build it yourself" in r["error"], r
+            assert "klein_bottle" in " ".join(r["errors"]) and "never copy" in r["next"]
+    assert "my_copy" not in world.assets and "my_paste" not in world.assets
+    assert len(ws._creates) == 0, "a refused copy takes no create budget"
+    # code mode goes through the same checks
+    gen_write("my_file", {**by_ref, "name": "my_file"})
+    for tool in (ws.validate_file, ws.preview_from_file, ws.place_from_file):
+        r = tool("my_file")
+        assert r["ok"] is False and r.get("copied"), (tool.__name__, r)
+    # updating an own asset with stolen geometry: refused too
+    ws.place_asset(mailbox("mine"))
+    r = ws.update_asset("mine", {**by_ref, "name": "mine"})
+    assert r["ok"] is False and r["copied"]
+
+
+def test_own_geometry_and_forced_edits_of_that_asset_are_fine(world):
+    showcase(world)
+    # a forced edit of the showcase itself may keep its own blob
+    f = ws.get_asset("klein_bottle", force=True)["spec"]
+    f["parts"][2]["height"] = 2.0
+    assert ws.update_asset("klein_bottle", f, force=True)["ok"]
+    # the agent's own builds may share data with each other
+    mine = {**mailbox("mine_a"), "parts": [{"id": "s", "shape": "mesh", "vertices": [[0, 0, 0]] * 200,
+                                            "faces": [[0, 1, 2]] * 100}]}
+    assert ws.place_asset(mine)["ok"]
+    assert ws.place_asset({**mine, "name": "mine_b"})["ok"]
+    # small inline data never counts as a copy (a coincidence, not geometry)
+    assert ws.place_asset({**mailbox("tiny"), "parts": [{"id": "c", "shape": "cylinder", "radius": 1.2,
+                                                          "height": 1.8}]})["ok"]
+
+
+def test_copy_check_fails_open_when_the_world_doc_is_unreadable(world, monkeypatch):
+    showcase(world)
+    real = world.handler
+
+    def no_world(req):
+        if req.url.path == "/api/world":
+            return httpx.Response(500, json={"error": "boom"})
+        return real(req)
+    monkeypatch.setattr(ws, "TRANSPORT", httpx.MockTransport(no_world))
+    assert ws.validate_spec({**mailbox("x"), "parts": [{"id": "s", "shape": "mesh", "blob": BLOB}]})["ok"]
+
+
+def test_bulk_hash_matches_the_world_servers_blob_hash():
+    import hashlib
+    import shutil
+    import subprocess
+    part = {"id": "m", "shape": "mesh", "at": [1, 2, 3], "faces": [[0, 1, 2]], "vertices": [[0.5, 2.0, -1.25],
+            [1e-3, 3.0, 0], [0, 1, 0.1]], "colors": ["#ff0000", "#00ff00", "#0000ff"]}
+    h, n = ws.bulk_hash(part)
+    # BULK_KEYS order, whole floats as ints, no spaces: what server.mjs blobText hashes
+    text = '{"vertices":[[0.5,2,-1.25],[0.001,3,0],[0,1,0.1]],"faces":[[0,1,2]],"colors":["#ff0000","#00ff00","#0000ff"]}'
+    assert h == hashlib.sha256(text.encode()).hexdigest() and n == len(text)
+    assert ws.bulk_hash({"id": "b", "shape": "box"}) == (None, 0)
+    if shutil.which("node"):
+        js = ("const c=require('crypto');const BULK=%s;const p=JSON.parse(process.argv[1]);const o={};"
+              "for(const k of BULK) if(p[k]!==undefined) o[k]=p[k];"
+              "console.log(c.createHash('sha256').update(JSON.stringify(o)).digest('hex'))") % json.dumps(ws.BULK_KEYS)
+        out = subprocess.run(["node", "-e", js, json.dumps(part)], capture_output=True, text=True, timeout=30)
+        assert out.stdout.strip() == h
