@@ -1,7 +1,7 @@
 ---
 name: world-builder
 description: Build, add, place, change, move or remove things in the household's low-poly 3D world (the walkable game world at 192.168.0.13:8770) — "build a fountain by the pond", "make it taller", "remove the block stack" — with the worldsmith tools (mcp__worldsmith__*). You design every object yourself from scratch: write a short Python generator on the worldgen toolkit (geometry tools, no ready-made objects) and pass it to mcp__worldsmith__build_from_code, which runs, validates, renders and scores it in one call. Not for Home Assistant devices, real-world objects or the cameras.
-version: 5.0.0
+version: 5.1.0
 author: homelab
 license: MIT
 platforms: [linux]
@@ -21,7 +21,7 @@ script on the **worldgen toolkit** — tools, never finished shapes.
 
 ## Tool names
 
-Exact names: `mcp__worldsmith__<tool>` (`describe_world`, `build_from_code`,
+Exact names: `mcp__worldsmith__<tool>` (`describe_world`, `build_sdf`, `build_from_code`,
 `place_from_file`, `get_asset`, `remove_asset`, `restore_asset`, ...). If
 they are deferred, call them via `tool_call` with that exact name, e.g.
 `tool_call(calls=[{"name": "mcp__worldsmith__build_from_code", "arguments": {...}}])`;
@@ -53,6 +53,20 @@ they are deferred, call them via `tool_call` with that exact name, e.g.
    `mcp__worldsmith__place_from_file(name)` to place the last build as is.
    If the user said "just build it" (or nobody can be asked), place without
    asking; otherwise show the picture and ask first.
+
+## SDF mode: one object, one formula
+
+For ONE sculptural, organic or mathematical object (blends, twists,
+repetition, noise) skip the script: write one signed-distance function and
+call `mcp__worldsmith__build_sdf(name, formula, bounds, intent, brief, near=, offset=)`.
+`formula` = `def sdf(p): ... return <distance>` (< 0 inside, metres,
+y = 0 ground) + optional `def color(p): ... return vec3(r, g, b)`; `bounds` =
+`[[x0, y0, z0], [x1, y1, z1]]`, just over the shape. Then as
+`build_from_code`.
+
+Language: Python syntax, Shadertoy names (in the tool description). Floats `1.0`,
+vectors `vec3(...)`, no if-blocks (`a if c else b`), loops `for i in
+range(N)` (N <= 16). Card: `skill_view("world-builder", file_path="references/SDF.md")`.
 
 **Quality rule:** for structures, implement a real named algorithm
 appropriate to the subject, not a decorative pattern; state which one in

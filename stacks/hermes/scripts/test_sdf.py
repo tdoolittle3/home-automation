@@ -269,3 +269,21 @@ def test_sdf_parts_pass_the_world_validator(tmp_path):
     for name, stats in res.items():
         spec = json.load(open(os.path.join(tmp_path, f"{name}.spec.json"), encoding="utf-8"))
         assert S.estimate(spec)["triangles"] == stats["triangles"], name
+
+
+def test_separate_pieces_are_reported_with_where_they_float():
+    pytest.importorskip("scipy")
+    if not HAVE_NUMPY:
+        pytest.skip("numpy not installed")
+    code = """
+def sdf(p):
+    body = sdBox(p - vec3(0.0, 1.0, 0.0), vec3(0.5, 1.0, 0.5))
+    top = sdSphere(p - vec3(0.0, 3.0, 0.0), 0.5)
+    return min(body, top)
+"""
+    rep = F.check(code, [[-1, -0.2, -1], [1, 3.8, 1]], res=48)
+    assert rep["ok"] and rep["stats"]["pieces"] == 2
+    w = [x for x in rep["warnings"] if "separate pieces" in x][0]
+    assert "piece 2 around (0.0, 3.0" in w and "m above the main piece" in w and "k above 1." in w, w
+    joined = F.check(code.replace("min(body, top)", "smin(body, top, 1.2)"), [[-1, -0.2, -1], [1, 3.8, 1]], res=48)
+    assert joined["stats"]["pieces"] == 1 and not any("separate" in x for x in joined["warnings"])
