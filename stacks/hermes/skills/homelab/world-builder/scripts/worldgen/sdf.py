@@ -1091,7 +1091,7 @@ def _pieces(vol, lo, h):
     if n == 0:
         return []
     counts = np.bincount(lab.ravel())[1:]
-    keep = max(8, int(counts.max() * 0.002))  # ignore specks
+    keep = 4  # only sampling noise is smaller; a 0.2%-of-largest cut hid real floating bits (2026-11-30 probe)
     out = []
     for i, sl in enumerate(ndimage.find_objects(lab)):
         if counts[i] < keep:

@@ -1153,6 +1153,24 @@ routing. First run on coder-30b looped ("We'll use a simple pattern…"
 until the token cap) on the grid-type subject; the probe now sends a
 frequency penalty and reports truncation as such.
 
+**coder-30b, 2026-11-30** (7 subjects; maze left to code mode;
+`--rounds 4 --fix-warnings`, warnings from the check fed back):
+
+| subject | valid | model time | warnings fed back | what it made |
+|---|---|---|---|---|
+| knot | yes | 78 s | 2 → 0 | tried a real (3,7) parametric formula, wrong for more than one winding: fragments over a slab; "fixed" by scaling until under the old speck cut (since removed) |
+| klein | yes | 76 s | 1 → 0 | two tori side by side, 28 m wide instead of 9 m tall; normal-based rainbow |
+| gyroid | yes | 43 s | 1 → 0 | **the real gyroid equation** carved from a box + noise: reads as a gyroid |
+| staircase | yes | 132 s | 1 → 1 | 4 steps swallowed by a solid "handrail" cylinder: a column |
+| minaret | yes | 140 s | – | 8 boxes + a sphere, correctly stacked, ~8 m not 15 |
+| cat | yes | 155 s | 2 → 2 | positioned primitives, legs below the body; fix round broke it |
+| horse | no | 134 s | – | `sdCapsule` called with 3 arguments, not fixed in 4 rounds |
+
+Compared with tools-only code mode (no algorithm, unpositioned parts, ~10
+min per build): faster, positions right, real maths in 2 of 7, and
+concrete warnings fixed in 3 of 5. Still weak: overall size, parts
+swallowed or detached, turning a curve into a distance.
+
 ## Deploy
 
 ```bash
