@@ -1057,7 +1057,11 @@ def _field_report(vol, lo, h, dims):
         if near.any():
             lip = float(np.percentile(mag[near], 99))
             stats["lipschitz"] = round(lip, 2)
-            if lip > 1.5:
+            if lip > 8:
+                warnings.append(f"the distance jumps near the surface (~{lip:.0f}x too steep): a placeholder like "
+                                "1000.0, or `a if cond else b` choosing between unrelated values. Combine real "
+                                "distances with min / max / smin instead; the live shader would show holes")
+            elif lip > 1.5:
                 warnings.append(f"distance overestimates by ~{lip:.1f}x near the surface (twist/bend/"
                                 f"scaling): the live shader would show holes. Multiply the result by "
                                 f"{1.0 / lip:.2f}, or twist/bend less")
@@ -1067,7 +1071,60 @@ def _field_report(vol, lo, h, dims):
         if clipped:
             warnings.append("the shape is cut off by the bounds on " + ", ".join(clipped)
                             + ": make those bounds bigger (or the shape smaller)")
+        pieces = _pieces(vol, lo, h)
+        if pieces is not None:
+            stats["pieces"] = len(pieces)
+            if len(pieces) > 1:
+                warnings.append(_pieces_warning(pieces))
     return problems, warnings, stats
+
+
+def _pieces(vol, lo, h):
+    """Solid pieces of the sampled shape, largest first: [{cells, lo, hi}]
+    in formula coordinates. None without scipy (the runner has it)."""
+    try:
+        from scipy import ndimage
+    except ImportError:  # pragma: no cover - depends on the image
+        return None
+    np = accel.numpy()
+    lab, n = ndimage.label(vol < 0)
+    if n == 0:
+        return []
+    counts = np.bincount(lab.ravel())[1:]
+    keep = max(8, int(counts.max() * 0.002))  # ignore specks
+    out = []
+    for i, sl in enumerate(ndimage.find_objects(lab)):
+        if counts[i] < keep:
+            continue
+        out.append({"cells": int(counts[i]),
+                    "lo": [round(lo[k] + sl[k].start * h, 2) for k in range(3)],
+                    "hi": [round(lo[k] + (sl[k].stop - 1) * h, 2) for k in range(3)]})
+    return sorted(out, key=lambda q: -q["cells"])
+
+
+def _gap(a, b):
+    """Gap (m) between two boxes along the axis where they are apart most, and where."""
+    best, where = 0.0, "touching the main piece's box"
+    for k, axis in enumerate("xyz"):
+        if a["lo"][k] > b["hi"][k] and a["lo"][k] - b["hi"][k] > best:
+            best, where = a["lo"][k] - b["hi"][k], {"x": "beside (+x of)", "y": "above", "z": "in front of"}[axis]
+        if b["lo"][k] > a["hi"][k] and b["lo"][k] - a["hi"][k] > best:
+            best, where = b["lo"][k] - a["hi"][k], {"x": "beside (-x of)", "y": "below", "z": "behind"}[axis]
+    return best, where
+
+
+def _pieces_warning(pieces):
+    main = pieces[0]
+    lines = [f"{len(pieces)} separate pieces that do not touch (the main piece spans y "
+             f"{main['lo'][1]}..{main['hi'][1]}): every part must overlap or touch another"]
+    for i, q in enumerate(pieces[1:5], start=2):
+        gap, where = _gap(q, main)
+        c = [round((q["lo"][k] + q["hi"][k]) / 2, 2) for k in range(3)]
+        lines.append(f"piece {i} around ({c[0]}, {c[1]}, {c[2]}), y {q['lo'][1]}..{q['hi'][1]}, floats "
+                     + (f"{gap:.2f} m {where} the main piece: move it {gap:.2f} m closer so it touches, or "
+                        f"join it with smin(a, b, k) with k above {2 * gap + 0.05:.2f}"
+                        if gap > 0 else "inside a gap of the main piece: move it so it touches"))
+    return "; ".join(lines)
 
 
 def mesh(code, bounds, res=None, budget=4000, t=0.0, prog=None):
@@ -1140,7 +1197,7 @@ def parts(code, bounds, pid="body", render="mesh", budget=4000, color="#b0b8c8",
         c = [(lo[i] + hi[i]) / 2 for i in range(3)]
         sp = {"id": pid + "_fx", "shape": "sdf",
               "size": [round(hi[i] - lo[i], 3) for i in range(3)], "glsl": prog.shader(c),
-              "step": round(min(1.0, 1.0 / max(lip, 1.0)) * 0.95, 3),
+              "step": round(max(0.1, min(1.0, 1.0 / max(lip, 1.0)) * 0.95), 3),  # spec.js: 0.05..1
               "collider": False, "mesh": pid, "at": [round(c[0], 3), round(c[1] + dy, 3), round(c[2], 3)]}
         if not prog.color_inst:
             sp["color"] = color

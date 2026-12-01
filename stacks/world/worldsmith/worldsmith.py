@@ -48,6 +48,7 @@ import json
 import logging
 import os
 import ipaddress
+import math
 import re
 import socket
 import stat
@@ -130,7 +131,7 @@ PLACE_MIN_SCORE = int(env("WORLDSMITH_PLACE_MIN_SCORE", "5"))
 # What a generator may import from worldgen: the toolkit's own modules. The
 # reference recipes and the preset modules they replaced are refused before
 # anything runs (and aren't in the runner image either).
-TOOLKIT_MODULES = frozenset({"spec", "geometry", "blob", "lsystem", "noise", "grid", "color", "accel"})
+TOOLKIT_MODULES = frozenset({"spec", "geometry", "blob", "lsystem", "noise", "grid", "color", "accel", "sdf"})
 # The MCP port refuses requests from these hosts' addresses: the runner shares
 # a network with worldsmith, and the agent's generator code must not call the
 # build tools itself (it could place things with no preview, no budget sense).
@@ -197,7 +198,11 @@ server = MCPServer("worldsmith", instructions=(
     "ready-made objects) -> mcp__worldsmith__build_from_code(name, code, "
     "intent, brief) runs it, validates, renders and scores it 1-10 in one "
     "call -> edit the code per the fixes and call it again while below 7 (at "
-    "most 2 fix rounds) -> place=true. Small hand-written specs: "
+    "most 2 fix rounds) -> place=true. ONE sculptural, organic or "
+    "mathematical object (smooth blends, twists, repetition, noise): "
+    "mcp__worldsmith__build_sdf(name, formula, bounds, intent, brief) with "
+    "one signed-distance function instead of a generator script. Small "
+    "hand-written specs: "
     "validate_spec -> render_preview -> place_asset. Build from scratch: "
     "never copy another asset's spec or geometry. Every write is restorable.\n"
     + CHEATSHEET))
@@ -1544,14 +1549,16 @@ def _run_code(name, code):
     return j
 
 
-def _fix_next(n, line=None):
+def _fix_next(n, line=None, tool="build_from_code"):
     at = f" (line {line})" if line else ""
-    return (f"fix the code{at} and call build_from_code again with the WHOLE corrected script and the same "
+    what = "formula" if tool == "build_sdf" else "script"
+    return (f"fix the code{at} and call {tool} again with the WHOLE corrected {what} and the same "
             f'name "{n}"')
 
 
-def _build(name, code, intent="", brief="", place=False, force=False, views=None):
-    """build_from_code's work; returns a dict (the tool turns it into text)."""
+def _build(name, code, intent="", brief="", place=False, force=False, views=None, tool="build_from_code"):
+    """build_from_code's (and build_sdf's) work; returns a dict (the tool
+    turns it into text). `tool` names the call to repeat in fix hints."""
     t0 = time.monotonic()
     n = _file_name(name)
     if not n:
@@ -1569,7 +1576,7 @@ def _build(name, code, intent="", brief="", place=False, force=False, views=None
     probs = code_problems(code)
     if probs:
         return {"ok": False, "stage": "check", "error": "the code was not run: " + probs[0], "errors": probs,
-                "next": _fix_next(n)}
+                "next": _fix_next(n, tool=tool)}
     run = _run_code(n, code)
     t_run = time.monotonic() - t0
     if not run.get("ok"):
@@ -1578,7 +1585,7 @@ def _build(name, code, intent="", brief="", place=False, force=False, views=None
             if run.get(k):
                 out[k] = run[k]
         if not run.get("runner_down"):
-            out["next"] = _fix_next(n, run.get("line"))
+            out["next"] = _fix_next(n, run.get("line"), tool)
         out["took_s"] = {"run": round(t_run, 1)}
         return out
     try:
@@ -1587,11 +1594,11 @@ def _build(name, code, intent="", brief="", place=False, force=False, views=None
         return _err(f"could not keep the spec: {e}", stage="spec")
     spec, err = _load_file(n)
     if err:
-        return {**err, "stage": "spec", "next": _fix_next(n)}
+        return {**err, "stage": "spec", "next": _fix_next(n, tool=tool)}
     v = validate_spec(spec)
     if not v.get("ok"):
         out = {"ok": False, "stage": "validate", "error": v.get("error") or "the world server rejected the spec",
-               "errors": v.get("errors") or [], "next": (v.get("next") if v.get("copied") else _fix_next(n))}
+               "errors": v.get("errors") or [], "next": (v.get("next") if v.get("copied") else _fix_next(n, tool=tool))}
         if v.get("copied"):
             out["copied"] = True
         return out
@@ -1616,7 +1623,7 @@ def _build(name, code, intent="", brief="", place=False, force=False, views=None
     if place:
         if score is not None and score < PLACE_MIN_SCORE and not force:
             out["next"] = (f"NOT placed: score {score}/10 is below {PLACE_MIN_SCORE}. Apply the fixes to the code "
-                           "and call build_from_code again with place=true (force=true places it anyway, only "
+                           f"and call {tool} again with place=true (force=true places it anyway, only "
                            "if the user wants exactly this)")
         else:
             if v.get("name_taken"):
@@ -1637,15 +1644,16 @@ def _build(name, code, intent="", brief="", place=False, force=False, views=None
                 out["error"] = p.get("error")
                 if p.get("errors"):
                     out["errors"] = p["errors"]
-                out["next"] = p.get("next") or "fix the problem and call build_from_code again"
+                out["next"] = p.get("next") or f"fix the problem and call {tool} again"
     if "next" not in out:
         place_it = (f'mcp__worldsmith__place_from_file(name="{n}") places exactly this build without re-running '
-                    "it (or build_from_code again with place=true)")
+                    f"it (or {tool} again with place=true)")
         if score is None:
             out["next"] = f"no critique: show the image; if the user wants it (or said just build it), {place_it}"
         elif score < GOOD_SCORE and rounds < 3:
+            what = "formula" if tool == "build_sdf" else "script"
             out["next"] = (f"score {score}/10 is below {GOOD_SCORE}: edit the code per the fixes (keep your PLAN) "
-                           f"and call build_from_code again with the whole script. This was round {rounds} of 3")
+                           f"and call {tool} again with the whole {what}. This was round {rounds} of 3")
         elif score < GOOD_SCORE:
             out["next"] = (f"last round: show the image, say in a line what is still off; {place_it}"
                            + (f" (below {PLACE_MIN_SCORE} it needs force=true)" if score < PLACE_MIN_SCORE else ""))
@@ -1704,6 +1712,130 @@ def build_from_code(name: str, code: str, intent: str, brief: str = "", place: b
     proportions, palette). place=true also places it when the score is high
     enough (force=true: regardless). Rebuilding a name you built replaces it."""
     return build_text(_build(name, code, intent, brief, place, force, views))
+
+
+# ---------------------------------------------------------------- build_sdf
+# SDF mode (docs/world.md "SDF parts"): the model sends ONE signed-distance
+# formula; worldsmith wraps it in a fixed generator script and runs it like
+# build_from_code (same runner isolation, validation, preview, critique and
+# score gate). Only the formula is the model's text, and it travels as a
+# string literal that worldgen.sdf parses with its own whitelist: nothing the
+# model sends becomes Python code here.
+
+SDF_RENDERS = ("shader", "mesh", "both")
+SDF_ERROR_TAG = "SDF ERROR: "
+_LANDMARK_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
+
+SDF_SCRIPT = """from worldgen import sdf as F, spec as S
+import sys
+FORMULA = {formula!r}
+try:
+    parts = F.parts(FORMULA, {bounds!r}, render={render!r}, color={color!r})
+except F.SdfError as e:
+    print({tag!r} + str(e))
+    sys.exit(3)
+S.write(S.asset({name!r}, parts, near={near!r}, offset={offset!r}, role="sculpture"))
+"""
+
+
+def _num_list(v, shape):
+    """v as nested lists of floats with the given shape ((3,) or (2, 3)),
+    from a list or its JSON text; None when it doesn't fit."""
+    if isinstance(v, str):
+        try:
+            v = json.loads(v)
+        except ValueError:
+            return None
+    if len(shape) == 2:
+        if isinstance(v, (list, tuple)) and len(v) == 3 and all(isinstance(x, (int, float)) for x in v):
+            return [[-float(x) for x in v], [float(x) for x in v]]  # [hx, hy, hz] half sizes
+        if not (isinstance(v, (list, tuple)) and len(v) == 2):
+            return None
+        rows = [_num_list(r, (3,)) for r in v]
+        return rows if all(rows) else None
+    if not (isinstance(v, (list, tuple)) and len(v) == shape[0]):
+        return None
+    if not all(isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x) for x in v):
+        return None
+    return [float(x) for x in v]
+
+
+def sdf_script(name, formula, bounds, near="plaza", offset=None, render="shader", color="#b0b8c8"):
+    """(script, None) or (None, error): the generator build_sdf runs."""
+    if not isinstance(formula, str) or "def sdf" not in formula:
+        return None, "formula must be the text of your `def sdf(p): ...` (and optional `def color(p):`)"
+    if len(formula.encode()) > 8000:
+        return None, "formula is over 8000 characters: simplify it"
+    b = _num_list(bounds, (2, 3))
+    if b is None:
+        return None, ("bounds must be [[x0, y0, z0], [x1, y1, z1]]: a box (metres) a little larger than the "
+                      "shape, y0 slightly below 0")
+    if not isinstance(near, str) or not _LANDMARK_RE.match(near):
+        return None, 'near must be a landmark name from describe_world, e.g. "plaza"'
+    off = None
+    if offset is not None:
+        off = _num_list(offset, (3,))
+        if off is None:
+            return None, "offset must be [x, 0, z] metres from the landmark"
+    if render not in SDF_RENDERS:
+        return None, f'render must be one of {", ".join(SDF_RENDERS)} ("shader" = smooth live surface)'
+    if not (isinstance(color, str) and re.match(r"^#[0-9a-fA-F]{6}$", color)):
+        return None, 'color must be "#rrggbb" (used when there is no color(p))'
+    return SDF_SCRIPT.format(formula=formula, bounds=b, render=render, color=color, tag=SDF_ERROR_TAG,
+                             name=name, near=near, offset=off), None
+
+
+def _build_sdf(name, formula, bounds, intent, brief="", near="plaza", offset=None, render="shader",
+               color="#b0b8c8", place=False, force=False, views=None):
+    n = _file_name(name)
+    if not n:
+        return _err('name must be the asset name, e.g. "stone_arch" (lowercase a-z 0-9 _ -, max 40)',
+                    stage="check")
+    script, err = sdf_script(n, formula, bounds, near, offset, render, color)
+    if err:
+        return {"ok": False, "stage": "check", "error": err,
+                "next": f'fix that and call build_sdf again with the same name "{n}"'}
+    d = _build(n, script, intent, brief, place, force, views, tool="build_sdf")
+    out_text = d.get("stdout") or ""
+    if not d.get("ok") and d.get("stage") == "run":
+        msg = next((l[len(SDF_ERROR_TAG):] for l in out_text.splitlines() if l.startswith(SDF_ERROR_TAG)), None)
+        if msg:  # the formula's own error: one line, no wrapper traceback
+            d["error"] = msg
+            d.pop("traceback", None)
+            d.pop("stdout", None)
+            d.pop("line", None)
+            d["next"] = f'fix the formula and call build_sdf again with the WHOLE formula and the same name "{n}"'
+    warns = [l.split("sdf warning:", 1)[1].strip() for l in out_text.splitlines() if "sdf warning:" in l]
+    if warns:
+        d["warnings"] = warns
+    if d.get("ok"):
+        d.pop("stdout", None)
+    return d
+
+
+@server.tool()
+def build_sdf(name: str, formula: str, bounds: list | str, intent: str, brief: str = "", near: str = "plaza",
+              offset: list | str | None = None, render: str = "shader", color: str = "#b0b8c8",
+              place: bool = False, force: bool = False, views: list[str] | str | None = None) -> str:
+    """SDF mode in ONE call: the whole object is ONE signed-distance function.
+    formula = the text of `def sdf(p): ... return <float>` (negative inside,
+    metres, +Y up, ground y = 0) plus optional `def color(p): ... return
+    vec3(r, g, b)` and helpers, in the SDF language (Python syntax, GLSL /
+    Shadertoy names: sdSphere sdBox sdRoundBox sdEllipsoid sdCylinder sdCone
+    sdCapsule sdTorus sdOctahedron, min max smin smax smoothSubtract onion,
+    rotateX/Y/Z twist bend repeat repeatLimited, noise fbm hash3, t = time;
+    full card: skill_view("world-builder", file_path="references/SDF.md")).
+    bounds = [[x0, y0, z0], [x1, y1, z1]], a box a little larger than the
+    shape. near / offset = where (landmark from describe_world, [x, 0, z] m).
+    render = "shader" (smooth live surface, default) | "mesh" | "both".
+    Checks the formula (fix-it errors with the line), meshes it, validates,
+    renders the contact sheet and returns the critique like build_from_code;
+    place=true places it when the score is high enough (force=true: anyway)."""
+    d = _build_sdf(name, formula, bounds, intent, brief, near, offset, render, color, place, force, views)
+    text = build_text(d)
+    if d.get("warnings"):
+        text += "\nwarnings (worth fixing): " + " | ".join(d["warnings"])
+    return text
 
 
 # ---------------------------------------------------------------- main

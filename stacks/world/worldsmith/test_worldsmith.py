@@ -8,6 +8,7 @@ server is exercised end to end by hand (PR notes), and by its own tests.
 import base64
 import json
 import os
+import subprocess
 import sys
 
 import pytest
@@ -943,3 +944,86 @@ def test_bulk_hash_matches_the_world_servers_blob_hash():
               "console.log(c.createHash('sha256').update(JSON.stringify(o)).digest('hex'))") % json.dumps(ws.BULK_KEYS)
         out = subprocess.run(["node", "-e", js, json.dumps(part)], capture_output=True, text=True, timeout=30)
         assert out.stdout.strip() == h
+
+
+# ---------------------------------------------------------------- build_sdf
+
+SDF_FORMULA = ('def sdf(p):\n'
+               '    # PLAN: a blended pair\n'
+               '    return smin(sdSphere(p - vec3(0.0, 0.8, 0.0), 0.8), sdBox(p - vec3(0.9, 0.5, 0.0), vec3(0.5)), 0.3)\n')
+SDF_BOUNDS = [[-1.2, -0.1, -1.0], [1.6, 1.8, 1.0]]
+TOOLKIT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "hermes", "skills", "homelab",
+                           "world-builder", "scripts")
+
+
+def test_sdf_script_is_a_fixed_wrapper_and_really_builds(tmp_path):
+    script, err = ws.sdf_script("pair_demo", SDF_FORMULA, SDF_BOUNDS, near="plaza", offset=[4, 0, 2])
+    assert err is None and "FORMULA = " in script and "def sdf" in script
+    # the formula is data (a string literal), not code: only these top-level statements exist
+    import ast as _ast
+    kinds = [type(n).__name__ for n in _ast.parse(script).body]
+    assert kinds == ["ImportFrom", "Import", "Assign", "Try", "Expr"], kinds
+    # and it really runs against the toolkit (numpy or pure path), writing a valid-looking spec
+    env = dict(os.environ, PYTHONPATH=os.path.abspath(TOOLKIT_DIR), WORLDGEN_OUT=str(tmp_path))
+    p = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=300, env=env,
+                       cwd=str(tmp_path))
+    assert p.returncode == 0, p.stderr + p.stdout
+    spec = json.load(open(tmp_path / "pair_demo.spec.json", encoding="utf-8"))
+    shapes = [q["shape"] for q in spec["parts"]]
+    assert shapes == ["mesh", "sdf"] and spec["placement"] == {"near": "plaza", "offset": [4.0, 0.0, 2.0]}
+    assert spec["parts"][1]["mesh"] == spec["parts"][0]["id"]
+
+
+def test_sdf_script_formula_error_is_one_line(tmp_path):
+    script, _ = ws.sdf_script("bad_one", "def sdf(p):\n    return sdBoxx(p, vec3(1.0))\n", SDF_BOUNDS)
+    env = dict(os.environ, PYTHONPATH=os.path.abspath(TOOLKIT_DIR), WORLDGEN_OUT=str(tmp_path))
+    p = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=120, env=env)
+    assert p.returncode == 3 and p.stdout.startswith(ws.SDF_ERROR_TAG) and "did you mean sdBox" in p.stdout
+
+
+@pytest.mark.parametrize("kw, needle", [
+    ({"formula": "return 1"}, "def sdf"),
+    ({"bounds": [1, 2]}, "bounds must be"),
+    ({"bounds": "[[0, 0, 0], [1, 1]]"}, "bounds must be"),
+    ({"near": "plaza'); import os; ('"}, "landmark name"),
+    ({"offset": ["1", 0, 0]}, "offset must be"),
+    ({"render": "raytrace"}, "render must be"),
+    ({"color": "red"}, "#rrggbb"),
+])
+def test_build_sdf_rejects_bad_inputs_without_running(world, kw, needle):
+    args = dict(name="x_one", formula=SDF_FORMULA, bounds=SDF_BOUNDS, intent="x")
+    args.update(kw)
+    d = ws._build_sdf(**args)
+    assert d["ok"] is False and d["stage"] == "check" and needle in d["error"], d
+    assert "build_sdf" in d["next"] and not world.runs
+
+
+def test_build_sdf_runs_previews_and_names_itself_in_hints(world):
+    text = ws.build_sdf("pair_demo", SDF_FORMULA, json.dumps(SDF_BOUNDS), intent="two blended blobs",
+                        brief="PLAN: sphere + box, smin 0.3", offset="[4, 0, 2]")
+    assert text.startswith("BUILT pair_demo") and "MEDIA:" in text
+    assert "call build_sdf again with the whole formula" in text, text
+    body = world.runs[-1]
+    assert body["name"] == "pair_demo" and "FORMULA = " in body["code"] and "[[-1.2, -0.1, -1.0], [1.6, 1.8, 1.0]]" in body["code"]
+    assert ws._gallery_get("pair_demo")["brief"] == "PLAN: sphere + box, smin 0.3"
+    # warnings printed by the toolkit come back as their own line
+    world.runner_reply = lambda b: {"ok": True, "spec_json": json.dumps(mailbox(b["name"])),
+                                    "stdout": "sdf warning: the shape is cut off by the bounds on +y: make those bounds bigger\n"}
+    text = ws.build_sdf("pair_demo", SDF_FORMULA, SDF_BOUNDS, intent="x")
+    assert "warnings (worth fixing): the shape is cut off by the bounds on +y" in text
+
+
+def test_build_sdf_formula_error_comes_back_clean(world):
+    world.runner_reply = {"ok": False, "exit_code": 3, "error": "the script exited with code 3", "line": 6,
+                          "traceback": "Traceback ... SystemExit: 3",
+                          "stdout": ws.SDF_ERROR_TAG + "line 2 (sdf): unknown function sdBoxx — did you mean sdBox?\n"}
+    d = ws._build_sdf("typo_one", SDF_FORMULA, SDF_BOUNDS, intent="x")
+    assert d["ok"] is False and d["error"] == "line 2 (sdf): unknown function sdBoxx — did you mean sdBox?"
+    assert "traceback" not in d and "WHOLE formula" in d["next"] and "build_sdf" in d["next"]
+    assert "Traceback" not in ws.build_text(d)
+
+
+def test_sdf_is_a_toolkit_module_for_build_from_code(world):
+    code = "from worldgen import sdf as F, spec as S\n" + CODE.format(n="sdf_import")
+    d = ws._build("sdf_import", code, intent="x")
+    assert d["ok"], d
