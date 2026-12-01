@@ -819,7 +819,7 @@ def test_deny_peers_refuses_the_runner(monkeypatch):
 def test_tool_names_everywhere_are_the_runtime_ones():
     src = open(ws.__file__, encoding="utf-8").read()
     assert "mcp_worldsmith_" not in src
-    assert "mcp__worldsmith__build_from_code" in ws.server.instructions
+    assert "mcp__worldsmith__draw_curves" in ws.server.instructions
     assert "tool_call" in ws.server.instructions and "tool_search" in ws.server.instructions
 
 
@@ -1027,3 +1027,87 @@ def test_sdf_is_a_toolkit_module_for_build_from_code(world):
     code = "from worldgen import sdf as F, spec as S\n" + CODE.format(n="sdf_import")
     d = ws._build("sdf_import", code, intent="x")
     assert d["ok"], d
+
+
+# ---------------------------------------------------------------- draw_curves (vibe mode)
+
+VIBE_CODE = (
+    "def curve(i, s):\n"
+    "    return vec3(sin(6.0 * s + 0.7 * t + i), 2.0 * sin(3.0 * s + i * 0.5), cos(5.0 * s + 0.4 * t + i))\n"
+    "def radius(i, s):\n"
+    "    return 0.08 + 0.05 * sin(11.0 * s - 1.1 * t + i) + 0.03 * noise(vec3(s * 9.0, i, 0.3 * t))\n"
+    "def color(i, s):\n"
+    "    return mix(vec3(0.1, 0.3, 0.8), vec3(0.9, 0.5, 0.2), s)\n")
+
+
+def test_tool_surface_is_vibe_only():
+    import asyncio
+    names = sorted(t.name for t in asyncio.run(ws.server.list_tools()))
+    assert names == ["describe_world", "draw_curves", "get_asset", "list_assets", "remove_asset", "restore_asset"]
+    assert len(ws.server.instructions) < 900  # Hermes reads it with every turn's tool list
+
+
+def test_vibe_script_is_a_fixed_wrapper_and_really_builds(tmp_path):
+    script, err = ws.vibe_script("vibe_demo", VIBE_CODE, 3, density=0.4, near="plaza", offset=[4, 0, 2])
+    assert err is None and "CODE = " in script
+    import ast as _ast
+    kinds = [type(n).__name__ for n in _ast.parse(script).body]
+    assert kinds == ["ImportFrom", "Import", "Assign", "Assign", "If", "For", "Try", "Expr"], kinds
+    env = dict(os.environ, PYTHONPATH=os.path.abspath(TOOLKIT_DIR), WORLDGEN_OUT=str(tmp_path))
+    p = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=300, env=env,
+                       cwd=str(tmp_path))
+    assert p.returncode == 0, p.stderr + p.stdout
+    spec = json.load(open(tmp_path / "vibe_demo.spec.json", encoding="utf-8"))
+    shapes = [q["shape"] for q in spec["parts"]]
+    assert shapes == ["mesh", "mesh", "mesh", "flow"] and spec["placement"] == {"near": "plaza", "offset": [4.0, 0.0, 2.0]}
+    flow = spec["parts"][-1]
+    assert flow["meshes"] == [q["id"] for q in spec["parts"][:3]] and all(q["visible"] is False for q in spec["parts"][:3])
+    assert "curveMain" in flow["glsl"] and "colorMain" in flow["glsl"]
+
+
+def test_vibe_script_error_is_one_line(tmp_path):
+    script, _ = ws.vibe_script("bad_one", "def curve(i, s):\n    return vec3(s)\ndef radius(i, s):\n    return sinn(s)\n", 2)
+    env = dict(os.environ, PYTHONPATH=os.path.abspath(TOOLKIT_DIR), WORLDGEN_OUT=str(tmp_path))
+    p = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=120, env=env)
+    assert p.returncode == 3 and p.stdout.startswith(ws.VIBE_ERROR_TAG) and "sinn" in p.stdout, p.stdout + p.stderr
+
+
+@pytest.mark.parametrize("kw, needle", [
+    ({"code": "def curve(i, s):\n    return vec3(s)\n"}, "def radius"),
+    ({"strands": 0}, "strands must be"),
+    ({"strands": 17}, "strands must be"),
+    ({"strands": True}, "strands must be"),
+    ({"density": 2}, "density must be"),
+    ({"density": "thick"}, "density must be"),
+    ({"near": "plaza'); import os; ('"}, "landmark name"),
+    ({"offset": ["1", 0, 0]}, "offset must be"),
+])
+def test_draw_curves_rejects_bad_inputs_without_running(world, kw, needle):
+    args = dict(name="v_one", code=VIBE_CODE, strands=3, intent="calm")
+    args.update(kw)
+    d = ws._draw_curves(**args)
+    assert d["ok"] is False and d["stage"] == "check" and needle in d["error"], d
+    assert "draw_curves" in d["next"] and not world.runs
+
+
+def test_draw_curves_runs_previews_without_critique(world):
+    text = ws.draw_curves("vibe_demo", VIBE_CODE, "3", intent="calm ribbons", density=0.3, offset="[4, 0, 2]")
+    assert text.startswith("BUILT vibe_demo") and "MEDIA:" in text and "place=true" in text, text
+    body = world.runs[-1]
+    assert body["name"] == "vibe_demo" and "CODE = " in body["code"] and "density=0.3" in body["code"]
+    assert world.vlm == []  # mechanical checks are the feedback, not the vision critic
+    world.runner_reply = lambda b: {"ok": True, "spec_json": json.dumps(mailbox(b["name"])),
+                                    "stdout": ws.VIBE_WARNING_TAG + "the paths do not move with time: put t in\n"}
+    text = ws.draw_curves("vibe_demo", VIBE_CODE, 3, intent="x")
+    assert "warnings (fix them):\n- the paths do not move with time" in text and "round 2 of 3" in text, text
+    text = ws.draw_curves("vibe_demo", VIBE_CODE, 3, intent="x", place=True)
+    assert "PLACED in the world" in text, text
+
+
+def test_draw_curves_error_comes_back_clean(world):
+    world.runner_reply = {"ok": False, "exit_code": 3, "error": "the script exited with code 3", "line": 5,
+                          "traceback": "Traceback ... SystemExit: 3",
+                          "stdout": ws.VIBE_ERROR_TAG + "line 4 (radius): unknown function sinn — did you mean sin?\n"}
+    d = ws._draw_curves("typo_one", VIBE_CODE, 3, intent="x")
+    assert d["ok"] is False and d["error"] == "line 4 (radius): unknown function sinn — did you mean sin?"
+    assert "traceback" not in d and "WHOLE code" in d["next"] and "draw_curves" in d["next"]

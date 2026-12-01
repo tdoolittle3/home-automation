@@ -90,6 +90,16 @@
   loop: [creatures.py, architecture.py, maze.py, fractals.py, surfaces.py, curves.py, patterns.py]
   ignore_errors: "{{ ansible_check_mode }}"
 
+# Vibe mode (docs/world.md "Vibe mode: draw_curves"): the whole card is
+# SKILL.md now; the old reference cards must not linger in the live skill
+# (Hermes could still skill_view them and drift back to the retired tools).
+- name: hermes world-builder retired reference cards gone from the live skill
+  ansible.builtin.file:
+    path: "{{ stacks_root }}/hermes/data/skills/homelab/world-builder/references/{{ item }}"
+    state: absent
+  loop: [REFERENCE.md, SDF.md, VIBE.md]
+  ignore_errors: "{{ ansible_check_mode }}"
+
 # world: data/world.json is the live world document — runtime state that
 # converge never touches (the server seeds it from world.seed.json on first
 # start). The container runs as the node image's uid 1000; owning the dir as

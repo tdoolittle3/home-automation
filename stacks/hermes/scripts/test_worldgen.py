@@ -86,11 +86,10 @@ def test_preset_modules_are_gone_from_the_toolkit():
         assert "recipes" not in text or name == "SKILL.md", name
 
 
-def test_skill_tells_the_model_to_build_from_scratch():
+def test_skill_tells_the_model_to_design_itself():
     text = open(os.path.join(SKILL, "SKILL.md"), encoding="utf-8").read()
-    assert "Never copy another asset's spec or geometry; build from scratch." in text
-    for m in ("geometry", "blob", "lsystem", "noise", "grid", "color"):
-        assert f"`{m}`" in text, m
+    assert "Design every piece yourself; never copy another asset." in text
+    assert "You do not build objects." in text
 
 
 # ---------------------------------------------------------------- spec
@@ -476,54 +475,36 @@ def test_toolkit_output_passes_the_world_validator(tmp_path):
     assert set(res) == set(BUILDERS)
 
 
-# ---------------------------------------------------------------- the skill's own examples
-
-SKILL_DOCS = ("SKILL.md", os.path.join("references", "REFERENCE.md"))
-
-
-def _blocks(lang):
-    text = "\n".join(open(os.path.join(SKILL, f), encoding="utf-8").read() for f in SKILL_DOCS)
-    return re.findall(rf"```{lang}\n(.*?)```", text, re.S)
-
+# ---------------------------------------------------------------- the skill (vibe mode)
 
 def test_skill_is_short_and_names_the_runtime_tools():
-    """The skill is read into a 64k context on every world request, and each
-    turn re-processes it (2026-11 diagnosis): the loop + API stay in
-    SKILL.md, under a third of the old 27.6 KB; long material lives in
-    references/REFERENCE.md, which hermes skill_view serves on demand."""
+    """The skill is read into a 64k context on every world request and each
+    turn re-processes it: the whole card lives in SKILL.md (no reference
+    files to fetch) and stays small (docs/world.md "Vibe mode")."""
     text = open(os.path.join(SKILL, "SKILL.md"), encoding="utf-8").read()
-    assert len(text.encode()) < 27616 // 3, len(text.encode())
-    for must in ("mcp__worldsmith__build_from_code", "mcp__worldsmith__describe_world", "tool_call",
-                 "tool_search", "PLAN", 'file_path="references/REFERENCE.md"',
-                 "implement a real named algorithm\nappropriate to the subject, not a decorative pattern"):
+    assert len(text.encode()) < 7000, len(text.encode())
+    for must in ("mcp__worldsmith__draw_curves", "mcp__worldsmith__describe_world", "tool_call", "tool_search",
+                 "PLAN", "def curve(i, s):", "def radius(i, s):", "density", "place=true"):
         assert must in text, must
-    assert os.path.isfile(os.path.join(SKILL, "references", "REFERENCE.md"))
+    for old in ("build_from_code", "build_sdf", "place_from_file", "render_preview", "references/"):
+        assert old not in text, old
+    refs = os.path.join(SKILL, "references")
+    assert not os.path.isdir(refs) or not [f for f in os.listdir(refs) if f.endswith(".md")]
     for name, t in _skill_texts():
         assert "mcp_worldsmith_" not in t, name
 
 
-def test_skill_code_examples_run_and_write_valid_specs(tmp_path):
-    """Every python block in SKILL.md + references/REFERENCE.md that writes a
-    spec runs as worldgen-runner runs it (as a file, toolkit on PYTHONPATH;
-    the sandbox's toolkit path swapped for the repo's) and writes a spec that
-    passes the library's checks -- and, with node, the world's validator.
-    So the worked examples can't rot."""
-    blocks = [b for b in _blocks("python") if "S.write(" in b]
-    assert len(blocks) >= 6
-    out = tmp_path / "gen"
-    for i, code in enumerate(blocks):
-        script = tmp_path / f"ex{i}.py"
-        script.write_text(code.replace("/opt/data/skills/homelab/world-builder/scripts", TOOLKIT.replace(os.sep, "/")),
-                          encoding="utf-8")
-        p = subprocess.run([sys.executable, str(script)], capture_output=True, text=True, timeout=300,
-                           env={**os.environ, "WORLDGEN_OUT": str(out), "PYTHONPATH": TOOLKIT})
-        assert p.returncode == 0, (i, p.stderr[-2000:])
-        assert "wrote " in p.stdout, p.stdout
-    specs = [json.load(open(out / f, encoding="utf-8")) for f in sorted(os.listdir(out)) if f.endswith(".spec.json")]
-    assert len(specs) == len(blocks)
-    hand = [json.loads(b) for b in _blocks("json")]
-    assert len(hand) >= 2
-    for s in specs + hand:
-        assert S.check(s) == [], s["name"]
-    if shutil.which("node"):
-        run_world_validator(specs + hand, tmp_path / "v")
+def test_skill_vocabulary_compiles():
+    """Every call the card's table names exists in the formula language."""
+    from worldgen import vibe as V
+    text = open(os.path.join(SKILL, "SKILL.md"), encoding="utf-8").read()
+    table = text[text.index("| call | does |"):]
+    first = re.findall(r"^\| (.*?) \|", table, re.M)[2:]
+    names = {w for cell in first for w in re.findall(r"[a-zA-Z][a-zA-Z0-9]*", cell)}
+    names -= {"v", "ang", "e", "e0", "e1", "x", "y", "a", "b", "f", "deg", "i", "vec3"}
+    prog = V.Program("def curve(i, s):\n    return vec3(s)\ndef radius(i, s):\n    return 0.1\n")
+    known = set(prog.funcs) | set(V.F.BUILTINS)
+    missing = sorted(n for n in names if n not in known)
+    assert not missing, missing
+
+

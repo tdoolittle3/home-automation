@@ -782,6 +782,11 @@ storage.
 
 ## Code mode
 
+> **Retired from Hermes (2026-12):** the agent now only has vibe mode
+> (["Vibe mode: draw_curves"](#vibe-mode-draw_curves)). build_from_code and the file tools
+> remain in worldsmith as internal helpers (draw_curves runs through the same
+> runner, validation and preview path); this section documents that machinery.
+
 Hand-writing coordinates is where a local model fails most: the live eval's
 "impressive lighthouse" came out with 5 parts, and a maze is 200+ walls no
 model types reliably. Code mode lets the agent write an **algorithm** instead:
@@ -1127,6 +1132,10 @@ measured yet.
 
 ### Hermes: build_sdf
 
+> **Retired from Hermes (2026-12)** with code mode: vibe mode replaced it. The `sdf`
+> part, its raymarcher and `worldgen/sdf.py` stay: the formula language is the one vibe
+> mode compiles, and its GLSL whitelist guards flow parts too.
+
 `mcp__worldsmith__build_sdf(name, formula, bounds, intent, brief, near,
 offset, render="shader", color, place, force)`: the model sends only the
 formula text and a bounds box. worldsmith checks the plain arguments
@@ -1170,6 +1179,95 @@ Compared with tools-only code mode (no algorithm, unpositioned parts, ~10
 min per build): faster, positions right, real maths in 2 of 7, and
 concrete warnings fixed in 3 of 5. Still weak: overall size, parts
 swallowed or detached, turning a curve into a distance.
+
+## Vibe mode: draw_curves
+
+The user's redirect (2026-12-01): stop preparing the agent for ordinary
+objects; let it only **"vibe" geometry** — it defines its own parametric
+function and a tool draws it as mesh tubes, "the old Windows pipes
+screensaver, but much more curvy and fluid". Every earlier route failed at
+*assembly* (sizes, parts touching, floating parts) and at matching a named
+object, never at writing maths; a swept curve has nothing to assemble.
+
+### The functions
+
+The model writes, in the `worldgen/sdf.py` formula language (Python syntax,
+GLSL names, AST whitelist; `t` = seconds):
+
+```
+def curve(i, s):    # required -> vec3: where strand i (0..N-1) passes at s (0..1)
+def radius(i, s):   # required -> float: the tube's radius there (0 at a tip is fine)
+def color(i, s):    # optional -> vec3 rgb 0..1
+```
+
+and calls `mcp__worldsmith__draw_curves(name, code, strands, intent,
+density=None, near="plaza", offset=None, place=False)`. The skill
+(`world-builder/SKILL.md`, ~6 KB, the whole card) teaches technique, not
+shapes: a sum of 2-4 sines per axis with uneven frequencies, amplitude
+envelopes along `s`, `i` changing frequencies or tilting whole strands,
+noise for drift; a thickness that **wobbles** irregularly (several uneven
+sines + noise, own profile per strand, tapers); and `t` inside the phases
+of both functions so the paths sway and bulges travel.
+
+### Checks (worldgen/vibe.py)
+
+`vibe.check(code, strands)` samples 400 points per strand. **Problems**
+(nothing is built): a compile error, a non-finite value (also at t = 1 s), a
+negative radius, every strand a single point, absurd raw numbers.
+**Warnings** (built; fed back as concrete fixes, up to 3 rounds): strands
+identical, every strand only climbing in y (the plain coil every first probe
+produced), jumps in `s`, thickness ratio < 2, fewer than ~6 bulges per strand,
+bulges all the same size, one profile shared by every strand, tubes that
+swallow the path, paths that don't move (< 2 % of the piece per second) or
+jump (> 50 %), a radius that doesn't change with time. No vision critic: it
+could not judge abstract shapes, and mechanical feedback is what the model
+acts on.
+
+### Fit, density, parts
+
+- **Fit:** the piece is scaled so its box over the whole animation (8
+  sample times up to 11 s) is 10 m, centred, bottom on the ground. The
+  model never judges metres.
+- **density** (optional 0..1): rescales every radius by one factor so the
+  tubes fill a target share of the box, log scale: 0 = 0.5 % (wire-thin),
+  0.5 ~ 4 %, 1 = 30 % (packed); a tube never gets fatter than 15 % of the
+  piece. Path and wobble pattern stay the model's. Left out = the model's own
+  radius (probe outputs ranged 0.2 %..67 %).
+- **Parts:** one hidden, coarse `mesh` per strand (6 sides, ~8 k triangles
+  in all: collider, far level of detail, debris) and one **`flow` part**
+  (~40 k triangles, 8 or 16 sides per strand by thickness) — 50 k budget.
+
+### Flow parts (client)
+
+```
+{"id": "vibe", "shape": "flow", "glsl": "...curveMain/radiusMain/colorMain...",
+ "strands": 8, "samples": 157, "sides": [16, 8, ...], "frame": [rest normals],
+ "size": [x, y, z], "at": [box centre], "collider": false, "meshes": ["vibe_0", ...]}
+```
+
+`vibe.py` compiles the functions to GLSL with the fit and density baked in
+as full-precision literals (`curveMain(i, s)` = `(f_curve(i, s) - offset) *
+scale`; `radiusMain` = `max(f_radius * rk * scale, 0.015)`), so the spec's
+3-decimal rounding changes nothing. spec.js checks it with the sdf GLSL
+whitelist (same tokens; entry points `curveMain`/`radiusMain`/`colorMain`).
+build.js builds a tube template — per vertex only (strand, s, angle, cap)
+plus each ring's **rest normal** (parallel transport at t = 0, the `frame`
+array) — and injects the evaluation into `MeshStandardMaterial`'s vertex
+shader: path and radius at `uTime`, tangent by central difference, the rest
+normal projected onto the live ring plane (twist-free while it sways), the
+ring around it. Lights, fog and shadows are the standard ones; the depth
+material gets the same code, so the **shadow moves** too. main.js draws the
+flow part within 90 m (45 m on phones) and the stand-ins beyond; a hit
+flashes it via `emissive`; shot apart, the stand-ins are the debris.
+
+### Probe results (2026-12-01, coder-30b direct, not via Hermes)
+
+`stacks/hermes/scripts/curves_probe.py` (stateless, 10 vibe prompts, the
+SKILL.md card as system prompt, checks fed back): round 1 (vocabulary only)
+9/10 valid but every answer a helix up the y axis; round 2 (wave
+techniques, required radius) left the axis; round 3 (irregular wobble) the
+best looks (13-33 bulges per strand); round 4 (`t` in the phases) 10/10
+valid and all animated, some compact. 30-200 s of model time each.
 
 ## Deploy
 

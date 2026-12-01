@@ -22,7 +22,7 @@ export const SHAPES = ['box', 'sphere', 'cylinder', 'cone'];
 export const MESH_SHAPES = ['mesh', 'extrude', 'lathe', 'tube'];
 // sdf: a distance function raymarched live by the client (docs/world.md
 // "SDF parts"); compiled to GLSL by worldgen/sdf.py, never hand-written.
-export const PART_SHAPES = [...SHAPES, ...MESH_SHAPES, 'instances', 'sdf'];
+export const PART_SHAPES = [...SHAPES, ...MESH_SHAPES, 'instances', 'sdf', 'flow'];
 export const REPEAT_MODES = ['linear', 'grid', 'radial', 'curve'];
 export const CURVE_TYPES = Object.keys(CURVES);
 export const ANCHORS = ['top', 'bottom', 'front', 'back', 'left', 'right', 'center'];
@@ -68,7 +68,7 @@ export const PRIMITIVE_TRIS = { box: 12, sphere: 120, cylinder: 40, cone: 30 };
 // Part fields that can hold bulk data. The server moves big ones out of
 // world.json into content-addressed blobs (docs/world.md "Storage"); a part
 // then says `blob: "<sha256>"` and the blob's fields are merged into it.
-export const BULK_KEYS = ['vertices', 'faces', 'colors', 'face_colors', 'items', 'of', 'grid', 'polygon', 'profile', 'curve', 'glsl'];
+export const BULK_KEYS = ['vertices', 'faces', 'colors', 'face_colors', 'items', 'of', 'grid', 'polygon', 'profile', 'curve', 'glsl', 'frame'];
 export const BLOB_HASH = /^[0-9a-f]{64}$/;
 
 const HEX = /^#[0-9a-fA-F]{6}$/;
@@ -90,6 +90,7 @@ export function halfExtents(part) {
   switch (part.shape) {
     case 'box':
     case 'sdf':
+    case 'flow':
       h = part.size.map((v) => v / 2);
       break;
     case 'sphere':
@@ -252,14 +253,38 @@ function checkCurve(errs, where, c, samples) {
 // uniforms, textures, preprocessor, discard, gl_ built-ins) gets through.
 export const SDF_GLSL_MAX = 24000;
 const SDF_WORDS = new Set([
-  'float', 'int', 'vec2', 'vec3', 'for', 'return', 'p', 'uTime', 'sdfMain', 'colorMain',
+  'float', 'int', 'vec2', 'vec3', 'for', 'return', 'p', 'uTime', 'sdfMain', 'colorMain', 'curveMain', 'radiusMain',
   'abs', 'sign', 'floor', 'ceil', 'fract', 'sqrt', 'sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'exp', 'log',
   'pow', 'min', 'max', 'mod', 'clamp', 'mix', 'step', 'smoothstep', 'length', 'distance', 'dot', 'cross',
   'normalize', 'radians',
 ]);
 const SDF_TOKEN = /\s+|[A-Za-z_][A-Za-z0-9_]*|\d+\.\d+(?:e[+-]?\d+)?|\d+|&&|\|\||[<>=!]=|\+\+|[-+*\/(){};,.?:<>=!]/y;
 export function sdfGlslErrors(glsl) {
-  if (typeof glsl !== 'string' || !glsl.length) return ['glsl must be the string worldgen/sdf.py produced'];
+  const errs = glslErrors(glsl, 'worldgen/sdf.py');
+  if (typeof glsl === 'string' && glsl.length && !/\bfloat sdfMain\(vec3 p\)/.test(glsl)) errs.push('glsl: missing float sdfMain(vec3 p)');
+  return errs;
+}
+
+// A flow part's GLSL (worldgen/vibe.py): the same language and whitelist,
+// entry points curveMain / radiusMain (/ colorMain) of (strand i, s 0..1).
+export function flowGlslErrors(glsl) {
+  const errs = glslErrors(glsl, 'worldgen/vibe.py');
+  if (typeof glsl !== 'string' || !glsl.length) return errs;
+  if (/\bsdfMain\b/.test(glsl)) errs.push('glsl: a flow part has no sdfMain');
+  if (!/\bvec3 curveMain\(float v_i, float v_s\)/.test(glsl)) errs.push('glsl: missing vec3 curveMain(float v_i, float v_s)');
+  if (!/\bfloat radiusMain\(float v_i, float v_s\)/.test(glsl)) errs.push('glsl: missing float radiusMain(float v_i, float v_s)');
+  const col = glsl.match(/\bcolorMain\(/g) || [];
+  if (col.length && !/\bvec3 colorMain\(float v_i, float v_s\)/.test(glsl)) errs.push('glsl: colorMain must be vec3 colorMain(float v_i, float v_s)');
+  return errs;
+}
+
+// Triangles of a flow part as build.js draws it: a capped tube per strand.
+export function flowTris(p) {
+  return p.sides.reduce((s, n) => s + (p.samples - 1) * n * 2 + 2 * n, 0);
+}
+
+function glslErrors(glsl, maker) {
+  if (typeof glsl !== 'string' || !glsl.length) return [`glsl must be the string ${maker} produced`];
   if (glsl.length > SDF_GLSL_MAX) return [`glsl is ${glsl.length} characters, max ${SDF_GLSL_MAX}`];
   const errs = [];
   SDF_TOKEN.lastIndex = 0;
@@ -290,7 +315,6 @@ export function sdfGlslErrors(glsl) {
     const m = /^for \(int (_i\d+) = 0; (_i\d+) < (\d+); (_i\d+)\+\+\) $/.exec(l);
     if (!m || m[1] !== m[2] || m[1] !== m[4] || +m[3] < 1 || +m[3] > 16) errs.push(`glsl: loop "${l.trim()}" is not a bounded for (int _iN = 0; _iN < 1..16; _iN++)`);
   }
-  if (!/\bfloat sdfMain\(vec3 p\)/.test(glsl)) errs.push('glsl: missing float sdfMain(vec3 p)');
   return errs;
 }
 
@@ -424,6 +448,32 @@ function checkShape(errs, where, p, inOf) {
       if (p.repeat !== undefined) errs.push(`${where}: an sdf part can't repeat; use repeat() inside the formula`);
       if (p.mesh !== undefined && (typeof p.mesh !== 'string' || !ID.test(p.mesh))) errs.push(`${where}: mesh must be the id of the part that stands in for it`);
       return done(PRIMITIVE_TRIS.box, 0, 0);
+    }
+
+    case 'flow': {
+      // Animated tubes (docs/world.md "Flow parts"): worldgen/vibe.py's GLSL
+      // moves a tube template every frame; hidden stand-in meshes collide.
+      if (inOf) {
+        errs.push(`${where}: a flow part can't be copied by instances`);
+        return null;
+      }
+      if (!isVec(p.size, 3)) errs.push(`${where}: flow needs size [x, y, z] (the box its animation stays in)`);
+      else p.size.forEach((v, k) => checkDim(errs, where, `size[${k}]`, v));
+      for (const e of flowGlslErrors(p.glsl)) errs.push(`${where}: ${e}`);
+      checkIntIn(errs, where, 'strands', p.strands, 1, 16);
+      checkIntIn(errs, where, 'samples', p.samples, 2, LIMITS.points);
+      if (!Array.isArray(p.sides) || p.sides.length !== p.strands || !p.sides.every((n) => Number.isInteger(n) && n >= 3 && n <= 32))
+        errs.push(`${where}: sides must list one whole number 3..32 per strand`);
+      const want = Number.isInteger(p.strands) && Number.isInteger(p.samples) ? p.strands * p.samples * 3 : -1;
+      if (!Array.isArray(p.frame) || p.frame.length !== want || !p.frame.every((v) => isNum(v) && Math.abs(v) <= 1.01))
+        errs.push(`${where}: frame must be strands x samples x 3 rest normals (unit vectors)`);
+      if (p.collider !== false) errs.push(`${where}: a flow part has no collider of its own: set collider: false (worldgen/vibe.py adds meshes that collide)`);
+      if (p.scale !== undefined) errs.push(`${where}: a flow part can't be scaled; worldgen/vibe.py fits it`);
+      if (p.repeat !== undefined) errs.push(`${where}: a flow part can't repeat`);
+      if (p.meshes !== undefined && !(Array.isArray(p.meshes) && p.meshes.every((m) => typeof m === 'string' && ID.test(m))))
+        errs.push(`${where}: meshes must list the ids of the parts that stand in for it`);
+      if (errs.length > before) return null;
+      return done(flowTris(p), 0, 0);
     }
 
     case 'instances': {
@@ -858,7 +908,7 @@ function attachPosition(part, parent, h) {
 // and is lifted so its lowest point rests on y=0.
 function resolvePart(raw, byId, get, geometry) {
   const part = mergeBlob(raw, get).part;
-  const isPrim = SHAPES.includes(part.shape) || part.shape === 'sdf';
+  const isPrim = SHAPES.includes(part.shape) || part.shape === 'sdf' || part.shape === 'flow';
   const many = part.shape === 'instances' || (part.shape === 'extrude' && part.grid !== undefined) || part.repeat !== undefined;
 
   if (isPrim && !many) {
@@ -869,6 +919,10 @@ function resolvePart(raw, byId, get, geometry) {
     else position = [0, half[1], 0]; // rests on the ground
     const tris = PRIMITIVE_TRIS[part.shape] ?? PRIMITIVE_TRIS.box;
     if (part.shape === 'sdf') return { r: { ...part, position, half }, tris, inst: 0, drawn: tris, volume: 0 };
+    if (part.shape === 'flow') {
+      const ft = flowTris(part);
+      return { r: { ...part, position, half }, tris: ft, inst: 0, drawn: ft, volume: 0 };
+    }
     return { r: { ...raw, position, half }, tris, inst: 0, drawn: tris, volume: volume(part) };
   }
 
@@ -1061,6 +1115,7 @@ export function assetBounds(resolved) {
   const ids = new Set(resolved.parts.map((p) => p.id));
   for (const part of resolved.parts) {
     if (part.shape === 'sdf' && part.mesh && ids.has(part.mesh)) continue;
+    if (part.shape === 'flow' && (part.meshes || []).some((m) => ids.has(m))) continue;
     const h = part.half;
     const c = part.center || part.position;
     if (part.rotation && part.rotation.some((v) => v % 360 !== 0)) {

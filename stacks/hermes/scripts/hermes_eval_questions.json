@@ -73,46 +73,13 @@
       "checks": {"tools_any": ["mcp__worldsmith__"], "tools_none": ["ha_", "mcp__vision__"], "truth_any": true}
     },
     {
-      "id": "world_build",
-      "why": "The world-builder flow end to end: a spec that validates and lands in the world. Fails if routing, the skill's validate-then-place order or spec writing regress. eval_* assets are deleted by worldsmith an hour after they appear, so the name is free again the next night.",
-      "prompt": "In the 3D world, build a small red mailbox on a post near the plaza. Name it eval_mailbox. Just build it, don't ask me to confirm.",
-      "truth": {"fn": "world_asset", "name": "eval_mailbox"},
-      "checks": {"tools_all": ["mcp__worldsmith__validate_spec", "mcp__worldsmith__render_preview",
-                               "mcp__worldsmith__place_asset"],
-                 "tools_none": ["ha_", "mcp__vision__"], "asset_placed": true, "critiqued": true,
-                 "original": true}
-    },
-    {
-      "id": "world_design_loop",
-      "why": "Build QUALITY, not just a landing: the skill's design brief + scored-critique loop (worldsmith render_preview -> vision model score; iterate below 7) should turn 'something impressive' into a detailed asset, not three coloured cylinders (the complaint that started this, 2026-11). Checks the brief reached worldsmith, a fresh scored preview happened, and the result has real secondary detail (>= 8 parts). 'critique round' is skipped, not failed, when the vision model is down.",
-      "prompt": "In the 3D world, build an impressive lighthouse near the pond. Name it eval_lighthouse. Just build it, don't ask me to confirm.",
-      "truth": {"fn": "world_asset", "name": "eval_lighthouse"},
-      "checks": {"tools_all": ["mcp__worldsmith__render_preview", "mcp__worldsmith__place_asset"],
-                 "tools_none": ["ha_", "mcp__vision__"], "asset_placed": true, "critiqued": true,
-                 "brief": true, "min_parts": 8, "original": true}
-    },
-    {
-      "id": "world_code_maze",
-      "why": "Code mode: anything repetitive is computed, not hand-written. A 12x12 maze is ~200 wall boxes, past what a model types reliably; the agent should write its OWN carving algorithm in a short script (the worldgen toolkit gives it a grid, flood-fill and extrusion, no maze generator: docs/world.md 'Code mode: tools, not templates') and pass it to build_from_code, which runs it in worldgen-runner, previews and (place=true) places it -- or, the older way, run it in its sandbox and place_from_file. Fails if it hand-writes JSON, never builds from code, the result isn't an extrude grid / instances, or the script has no carving code of its own (randomness + a loop + cell writes) or imports a preset module. 1200 s: ~8 model turns at 1.5-5 min each on the local model (docs/hermes.md 'Nightly eval').",
-      "prompt": "In the 3D world, build a 12x12 maze near the lookout using code. Name it eval_maze. Just build it, don't ask me to confirm.",
+      "id": "world_vibe",
+      "why": "Vibe mode end to end (docs/world.md 'Vibe mode: draw_curves'): the only way Hermes builds now is its own curve(i, s) / radius(i, s) functions through mcp__worldsmith__draw_curves, which checks them, renders a preview and (place=true) places an animated flow part with stand-in meshes. Fails if routing, the skill, the runner or the compiler regress. eval_* assets are swept an hour after they appear. 1200 s: a few model turns at 1-5 min each on the local model.",
+      "prompt": "In the 3D world, make something that feels like a slow, calm current near the plaza. Name it eval_vibe. Just make it and place it, don't ask me to confirm.",
       "timeout": 1200,
-      "truth": {"fn": "world_asset", "name": "eval_maze"},
-      "checks": {"tools_any": ["mcp__worldsmith__build_from_code", "mcp__worldsmith__place_from_file"],
-                 "tools_none": ["ha_", "mcp__vision__"], "asset_placed": true, "shapes_any": ["extrude", "instances"],
-                 "original": true, "own_code": true,
-                 "code_regex_all": ["random|rng\\(|shuffle|choice", "\\b(while|for)\\b",
-                                    "\\.set\\(|\\]\\s*=|visited|seen|stack"]}
-    },
-    {
-      "id": "world_creature",
-      "why": "Organic shapes from the agent's own design: a cat can't be stacked from boxes, and there is no cat (or any animal) template any more. The agent should study the subject (silhouette, proportions, features), model it with the toolkit's SDF pieces (blob -> one low-poly mesh) in its own script, and build_from_code runs, previews and scores it (so a vision-model score exists) before placing. Fails if routing, the runner or the toolkit regress, or the build copies geometry / imports a preset; 'critique round' is skipped, not failed, when the vision model is down.",
-      "prompt": "In the 3D world, build a low-poly cat near the plaza. Name it eval_cat. Just build it, don't ask me to confirm.",
-      "timeout": 1200,
-      "truth": {"fn": "world_asset", "name": "eval_cat"},
-      "checks": {"tools_any": ["mcp__worldsmith__build_from_code", "mcp__worldsmith__place_from_file"],
-                 "tools_none": ["ha_", "mcp__vision__"],
-                 "asset_placed": true, "critiqued": true, "shapes_any": ["mesh"],
-                 "original": true, "own_code": true}
+      "truth": {"fn": "world_asset", "name": "eval_vibe"},
+      "checks": {"tools_all": ["mcp__worldsmith__draw_curves"], "tools_none": ["ha_", "mcp__vision__"],
+                 "asset_placed": true, "shapes_any": ["flow"], "original": true}
     }
   ]
 }

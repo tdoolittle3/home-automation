@@ -79,6 +79,8 @@ setSdfSteps(touchDevice ? 64 : 128);
 // Beyond this distance an sdf asset shows its stand-in mesh instead of the
 // raymarched shader: only nearby assets pay the per-pixel cost.
 const SDF_LOD = touchDevice ? 20 : 40;
+// Flow parts (animated tubes) cost per vertex, not per pixel: a longer reach.
+const FLOW_LOD = touchDevice ? 45 : 90;
 renderer.setPixelRatio(Math.min(devicePixelRatio, touchDevice ? 1.5 : 2));
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -569,16 +571,23 @@ function flash(entry) {
   flashing.add(entry);
 }
 
-// sdf assets: shader when near, stand-in mesh when far (SDF_LOD).
+// sdf / flow assets: shader when near, stand-in mesh when far (SDF_LOD /
+// FLOW_LOD). Shot-apart assets (fx.debris) keep their debris as it is.
 const lodPos = new THREE.Vector3();
 function updateSdfLod() {
   for (const e of live.assets) {
     const kids = e.group.children;
-    if (!kids.some((m) => m.userData.sdf)) continue;
+    const sdf = kids.some((m) => m.userData.sdf);
+    const flow = kids.some((m) => m.userData.flow);
+    if (!sdf && !flow) continue;
     e.group.getWorldPosition(lodPos);
-    const near = lodPos.distanceTo(camera.position) < SDF_LOD;
+    const d = lodPos.distanceTo(camera.position);
+    const near = d < SDF_LOD;
+    const flowNear = d < FLOW_LOD;
     for (const m of kids) {
       if (m.userData.sdf) m.visible = near;
+      else if (m.userData.flow) m.visible = flowNear;
+      else if (m.userData.flowStandIn) m.visible = !flowNear;
       else if (m.userData.shadowOnly && m.userData.realMat) m.material = near ? m.userData.shadowMat : m.userData.realMat;
     }
   }
@@ -589,6 +598,7 @@ function updateFlashes(t) {
     const on = t < e.fx.until;
     e.group.children.forEach((m) => {
       if (m.userData.sdf) m.material.uniforms.uFlash.value = on ? 1 : 0; // its own shader, not the flash material
+      else if (m.userData.flow) m.material.emissive.set(on ? '#ff2a1a' : '#000000'); // keeps its vertex shader
       else if (!m.userData.shadowOnly) m.material = on ? flashMat : m.userData.mat;
     });
     const shaking = t < e.fx.shakeUntil;
@@ -722,14 +732,15 @@ function explode(entry) {
     const part = entry.a.parts[i];
     // a shadow-only stand-in (an sdf part's collider mesh) flies with its real material
     const mat = obj.userData.realMat || obj.userData.mat || obj.material;
-    if (part.shape === 'sdf') {
+    if (part.shape === 'sdf' || part.shape === 'flow') {
       // the live shader can't fly apart; its stand-in mesh (below) does
       obj.geometry.dispose();
       obj.material.dispose();
+      obj.customDepthMaterial?.dispose();
       entry.group.remove(obj);
       return;
     }
-    const standIn = entry.a.parts.some((q) => q.shape === 'sdf' && q.mesh === part.id);
+    const standIn = entry.a.parts.some((q) => (q.shape === 'sdf' && q.mesh === part.id) || (q.shape === 'flow' && (q.meshes || []).includes(part.id)));
     if (standIn) {
       obj.visible = true; // the hidden collider mesh of an sdf part becomes its debris
       if (obj.userData.realMat) obj.material = obj.userData.realMat;

@@ -131,7 +131,7 @@ PLACE_MIN_SCORE = int(env("WORLDSMITH_PLACE_MIN_SCORE", "5"))
 # What a generator may import from worldgen: the toolkit's own modules. The
 # reference recipes and the preset modules they replaced are refused before
 # anything runs (and aren't in the runner image either).
-TOOLKIT_MODULES = frozenset({"spec", "geometry", "blob", "lsystem", "noise", "grid", "color", "accel", "sdf"})
+TOOLKIT_MODULES = frozenset({"spec", "geometry", "blob", "lsystem", "noise", "grid", "color", "accel", "sdf", "vibe"})
 # The MCP port refuses requests from these hosts' addresses: the runner shares
 # a network with worldsmith, and the agent's generator code must not call the
 # build tools itself (it could place things with no preview, no budget sense).
@@ -187,25 +187,16 @@ FROM SCRATCH: design every asset yourself. Never copy another asset's spec
   refused."""
 
 server = MCPServer("worldsmith", instructions=(
-    "Builds things in the household's low-poly 3D world "
-    f"({WORLD_PUBLIC_URL}). Use these tools whenever the user asks to build, "
-    "make, add, place, change, move or remove something in the world / 3D "
-    "world / game world. Exact tool names are mcp__worldsmith__<tool> (if "
-    "they are deferred, call them through tool_call by that exact name; "
-    "tool_search finds them). Flow for anything beyond ~10 simple parts: "
-    "mcp__worldsmith__describe_world -> a short PLAN (technique/algorithm, "
-    "proportions) -> your own Python generator (worldgen toolkit: tools, no "
-    "ready-made objects) -> mcp__worldsmith__build_from_code(name, code, "
-    "intent, brief) runs it, validates, renders and scores it 1-10 in one "
-    "call -> edit the code per the fixes and call it again while below 7 (at "
-    "most 2 fix rounds) -> place=true. ONE sculptural, organic or "
-    "mathematical object (smooth blends, twists, repetition, noise): "
-    "mcp__worldsmith__build_sdf(name, formula, bounds, intent, brief) with "
-    "one signed-distance function instead of a generator script. Small "
-    "hand-written specs: "
-    "validate_spec -> render_preview -> place_asset. Build from scratch: "
-    "never copy another asset's spec or geometry. Every write is restorable.\n"
-    + CHEATSHEET))
+    "Builds in the household's low-poly 3D world "
+    f"({WORLD_PUBLIC_URL}). Everything you make there is a flowing, animated "
+    "sculpture of tubes from your own parametric functions: "
+    "mcp__worldsmith__draw_curves(name, code, strands, intent) with "
+    "`def curve(i, s):` and `def radius(i, s):` (the world-builder skill has "
+    "the card). Exact tool names are mcp__worldsmith__<tool> (if they are "
+    "deferred, call them through tool_call by that exact name; tool_search "
+    "finds them). describe_world gives landmark names for near=; "
+    "remove_asset / restore_asset undo your own builds. Every write is "
+    "restorable."))
 
 
 def _parse_spec(spec):
@@ -312,7 +303,7 @@ def _ownership(name, spec, force):
 # blob ref or pasted the data inline.
 
 BULK_KEYS = ("vertices", "faces", "colors", "face_colors", "items", "of", "grid", "polygon", "profile",
-             "curve")  # spec.js BULK_KEYS, same order (it is part of the hashed text)
+             "curve", "glsl", "frame")  # spec.js BULK_KEYS, same order (it is part of the hashed text)
 BLOB_INLINE_MAX = 1024  # server.mjs: smaller data stays inline; too small to be worth guarding
 
 
@@ -832,7 +823,6 @@ def vlm_compare(pngs, intent, info, brief=""):
 
 # ---------------------------------------------------------------- tools
 
-@server.tool()
 def spec_reference() -> dict:
     """The asset spec format with a worked example. Read it before writing
     your first spec in a conversation."""
@@ -912,7 +902,6 @@ def get_asset(name: str, force: bool = False) -> dict:
     return out
 
 
-@server.tool()
 def validate_spec(spec: dict[str, Any] | str) -> dict:
     """Check an asset spec without placing it. Returns ok, or a list of errors
     to fix (fix ALL, then validate again), plus its size."""
@@ -969,7 +958,6 @@ def _next_step(media, score, rounds, critiqued=True, code=None):
             + f"ask the user to confirm, then {place} (or place it if they said just build it)")
 
 
-@server.tool()
 def render_preview(spec: dict[str, Any] | str | None = None, name: str = "",
                    intent: str = "", brief: str = "", views: list[str] | str | None = None,
                    critique: bool = True) -> dict:
@@ -1063,7 +1051,6 @@ def render_preview(spec: dict[str, Any] | str | None = None, name: str = "",
     return out
 
 
-@server.tool()
 def compare_previews(candidates: list[dict[str, Any] | str], intent: str, brief: str = "") -> dict:
     """Best-of-N: render 2-3 alternative specs for the SAME request and let
     the vision model pick the one that best matches intent (+ brief), with
@@ -1123,7 +1110,6 @@ def compare_previews(candidates: list[dict[str, Any] | str], intent: str, brief:
     return out
 
 
-@server.tool()
 def place_asset(spec: dict[str, Any] | str) -> dict:
     """Add a new asset to the world (it appears live for everyone). Validate
     and preview first. Fails if the name is taken."""
@@ -1158,7 +1144,6 @@ def place_asset(spec: dict[str, Any] | str) -> dict:
     return out
 
 
-@server.tool()
 def update_asset(name: str, spec: dict[str, Any] | str, force: bool = False) -> dict:
     """Replace an asset you built with a new full spec (send the WHOLE spec,
     not a diff). force=true only when the user asked to change that exact
@@ -1375,7 +1360,6 @@ def _code_errors(out, name):
     return out
 
 
-@server.tool()
 def validate_file(name: str) -> dict:
     """Code mode: check the spec your script wrote to /reports/world/gen/<name>.spec.json
     (pass just the name). Returns ok or the errors to fix IN THE SCRIPT, plus its size."""
@@ -1388,7 +1372,6 @@ def validate_file(name: str) -> dict:
     return _code_errors(out, spec["name"])
 
 
-@server.tool()
 def preview_from_file(name: str, intent: str = "", brief: str = "",
                       views: list[str] | str | None = None, critique: bool = True) -> dict:
     """Code mode: contact sheet + scored critique of the spec your script wrote
@@ -1412,7 +1395,6 @@ def preview_from_file(name: str, intent: str = "", brief: str = "",
     return out
 
 
-@server.tool()
 def place_from_file(name: str, intent: str = "", brief: str = "", critique: bool = True) -> dict:
     """Code mode: add the asset your script wrote to /reports/world/gen/<name>.spec.json
     to the world (pass just the name). If this exact version was not
@@ -1453,7 +1435,6 @@ def place_from_file(name: str, intent: str = "", brief: str = "", critique: bool
     return out
 
 
-@server.tool()
 def update_from_file(name: str, force: bool = False) -> dict:
     """Code mode: replace an asset you built with the spec your script (re)wrote
     to /reports/world/gen/<name>.spec.json (pass just the name). force=true
@@ -1556,7 +1537,8 @@ def _fix_next(n, line=None, tool="build_from_code"):
             f'name "{n}"')
 
 
-def _build(name, code, intent="", brief="", place=False, force=False, views=None, tool="build_from_code"):
+def _build(name, code, intent="", brief="", place=False, force=False, views=None, tool="build_from_code",
+           critique=True):
     """build_from_code's (and build_sdf's) work; returns a dict (the tool
     turns it into text). `tool` names the call to repeat in fix hints."""
     t0 = time.monotonic()
@@ -1602,7 +1584,7 @@ def _build(name, code, intent="", brief="", place=False, force=False, views=None
         if v.get("copied"):
             out["copied"] = True
         return out
-    pre = render_preview(spec=spec, intent=intent, brief=brief, views=views)
+    pre = render_preview(spec=spec, intent=intent, brief=brief, views=views, critique=critique)
     if not pre.get("ok"):
         return {**pre, "stage": "preview"}
     src = _keep_source(n)
@@ -1698,7 +1680,6 @@ def build_text(d):
     return "\n".join(lines)
 
 
-@server.tool()
 def build_from_code(name: str, code: str, intent: str, brief: str = "", place: bool = False,
                     force: bool = False, views: list[str] | str | None = None) -> str:
     """Code mode in ONE call: pass your whole Python generator script (worldgen
@@ -1813,7 +1794,6 @@ def _build_sdf(name, formula, bounds, intent, brief="", near="plaza", offset=Non
     return d
 
 
-@server.tool()
 def build_sdf(name: str, formula: str, bounds: list | str, intent: str, brief: str = "", near: str = "plaza",
               offset: list | str | None = None, render: str = "shader", color: str = "#b0b8c8",
               place: bool = False, force: bool = False, views: list[str] | str | None = None) -> str:
@@ -1835,6 +1815,127 @@ def build_sdf(name: str, formula: str, bounds: list | str, intent: str, brief: s
     text = build_text(d)
     if d.get("warnings"):
         text += "\nwarnings (worth fixing): " + " | ".join(d["warnings"])
+    return text
+
+
+# ---------------------------------------------------------------- draw_curves
+# Vibe mode (docs/world.md "Vibe mode: draw_curves"), the ONLY way Hermes
+# builds now: the model writes curve(i, s) / radius(i, s) (/ color(i, s)) in
+# the worldgen.sdf formula language; worldsmith wraps them in a fixed script
+# that worldgen-runner runs (same isolation as build_from_code). The code
+# travels as a string literal that worldgen.vibe parses with its own AST
+# whitelist: nothing the model sends becomes Python here. Feedback is
+# mechanical (worldgen.vibe.check: finite, continuous, wobble, motion ...),
+# not the vision critic, which could not judge abstract shapes.
+
+VIBE_ERROR_TAG = "VIBE ERROR: "
+VIBE_WARNING_TAG = "VIBE WARNING: "
+MAX_VIBE_ROUNDS = 3
+
+VIBE_SCRIPT = """from worldgen import vibe as V, spec as S
+import sys
+CODE = {code!r}
+r = V.check(CODE, {strands!r})
+if not r["ok"]:
+    print({tag!r} + r["problems"][0])
+    sys.exit(3)
+for w in r["warnings"]:
+    print({wtag!r} + w)
+try:
+    parts = V.parts(CODE, {strands!r}, density={density!r})
+except V.F.SdfError as e:
+    print({tag!r} + str(e))
+    sys.exit(3)
+S.write(S.asset({name!r}, parts, near={near!r}, offset={offset!r}, role="sculpture"))
+"""
+
+
+def vibe_script(name, code, strands, density=None, near="plaza", offset=None):
+    """(script, None) or (None, error): the generator draw_curves runs."""
+    if not isinstance(code, str) or "def curve" not in code or "def radius" not in code:
+        return None, "code must be the text of your `def curve(i, s):` and `def radius(i, s):` (+ optional color)"
+    if len(code.encode()) > 8000:
+        return None, "code is over 8000 characters: simplify it"
+    if isinstance(strands, str) and strands.strip().isdigit():
+        strands = int(strands.strip())
+    if isinstance(strands, float) and strands.is_integer():
+        strands = int(strands)
+    if isinstance(strands, bool) or not isinstance(strands, int) or not 1 <= strands <= 16:
+        return None, "strands must be a whole number 1..16"
+    if density is not None:
+        try:
+            density = float(density)
+        except (TypeError, ValueError):
+            return None, "density must be a number 0..1 (0 wire-thin, 1 packed) or left out"
+        if not (math.isfinite(density) and 0.0 <= density <= 1.0):
+            return None, "density must be a number 0..1 (0 wire-thin, 1 packed) or left out"
+    if not isinstance(near, str) or not _LANDMARK_RE.match(near):
+        return None, 'near must be a landmark name from describe_world, e.g. "plaza"'
+    off = None
+    if offset is not None:
+        off = _num_list(offset, (3,))
+        if off is None:
+            return None, "offset must be [x, 0, z] metres from the landmark"
+    return VIBE_SCRIPT.format(code=code, strands=strands, density=density, name=name, near=near, offset=off,
+                              tag=VIBE_ERROR_TAG, wtag=VIBE_WARNING_TAG), None
+
+
+def _draw_curves(name, code, strands, intent="", density=None, near="plaza", offset=None, place=False,
+                 force=False, views=None):
+    n = _file_name(name)
+    if not n:
+        return _err('name must be the asset name, e.g. "slow_bloom" (lowercase a-z 0-9 _ -, max 40)', stage="check")
+    script, err = vibe_script(n, code, strands, density, near, offset)
+    again = f'call draw_curves again with the WHOLE code and the same name "{n}"'
+    if err:
+        return {"ok": False, "stage": "check", "error": err, "next": f"fix that and {again}"}
+    d = _build(n, script, intent, "", place, force, views, tool="draw_curves", critique=False)
+    out_text = d.get("stdout") or ""
+    if not d.get("ok") and d.get("stage") == "run":
+        msg = next((l[len(VIBE_ERROR_TAG):] for l in out_text.splitlines() if l.startswith(VIBE_ERROR_TAG)), None)
+        if msg:  # the functions' own error: one line, no wrapper traceback
+            d["error"] = msg
+            for k in ("traceback", "stdout", "line"):
+                d.pop(k, None)
+            d["next"] = f"fix exactly that and {again}"
+    warns = [l[len(VIBE_WARNING_TAG):] for l in out_text.splitlines() if l.startswith(VIBE_WARNING_TAG)]
+    if warns:
+        d["warnings"] = warns
+    if d.get("ok"):
+        d.pop("stdout", None)
+        rounds = d.get("preview_round") or 1
+        if d.get("placed"):
+            d["next"] = "show the image line, say it's placed and where (it moves live in the world)"
+        elif warns and rounds < MAX_VIBE_ROUNDS:
+            d["next"] = (f"it built, but fix the warnings (keep everything else) and {again}. "
+                         f"This was round {rounds} of {MAX_VIBE_ROUNDS}")
+        else:
+            d["next"] = (f"show the image line; to put it in the world call draw_curves again with the same "
+                         f"code and place=true")
+    return d
+
+
+@server.tool()
+def draw_curves(name: str, code: str, strands: int, intent: str, density: float | None = None,
+                near: str = "plaza", offset: list | str | None = None, place: bool = False,
+                force: bool = False) -> str:
+    """Draw a flowing, animated sculpture of tubes from YOUR parametric
+    functions (card: skill world-builder). code = the text of
+    `def curve(i, s):` -> vec3 (where strand i passes at s = 0..1) and
+    `def radius(i, s):` -> float (its thickness there), optional
+    `def color(i, s):` -> vec3 rgb 0..1, in the formula language (Python
+    syntax, GLSL names: sin cos mix smoothstep noise fbm hash3 rotateX ...,
+    t = time in seconds, pi). strands = how many strands, 1..16.
+    intent = the vibe in words. density = optional 0..1 (0 wire-thin, 1
+    packed; left out = your own radius). near / offset = where (landmark from
+    describe_world, [x, 0, z] m). The piece is scaled to fit about 10 m and
+    animates live. Returns an image line (MEDIA:...) to put on its own line,
+    plus fix-it errors or warnings to act on. place=true puts it in the
+    world; the same name again replaces your earlier one."""
+    d = _draw_curves(name, code, strands, intent, density, near, offset, place, force)
+    text = build_text(d)
+    if d.get("warnings"):
+        text += "\nwarnings (fix them):\n" + "\n".join(f"- {w}" for w in d["warnings"])
     return text
 
 

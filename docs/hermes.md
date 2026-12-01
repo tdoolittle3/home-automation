@@ -181,26 +181,19 @@ check it out in the `~/src/hermes-agent` clone, rebuild the image, `up -d`, then
   radio-logs). If routing regresses, sharpen those, not the prompt.
 - **World builder** (MCP): `worldsmith` on ladybird `:8772` (world stack,
   [docs/world.md "Hermes: worldsmith"](world.md#hermes-worldsmith)) exposes
-  `mcp__worldsmith__*` — describe_world, list_assets, get_asset, spec_reference,
-  validate_spec, render_preview, compare_previews, place_asset, update_asset,
-  remove_asset, restore_asset, **build_from_code** (code mode in one call),
-  and the older validate_file, preview_from_file, place_from_file,
-  update_from_file — and the `world-builder` skill (~8 KB; long material in
-  `references/REFERENCE.md`, read via `skill_view` on demand) walks the
-  agent through placement → study + a short PLAN naming the technique /
-  algorithm and proportions → its own generator script →
-  `build_from_code` (runs it in the isolated worldgen-runner, validates,
-  renders, scores) → fix while below 7, at most 2 rounds → place. Builds are listed with
-  their contact sheets and scores at `https://ladybird.tail0e6756.ts.net:9123/world/`.
-  **Tools, not templates:** the agent designs every asset itself. The
-  skill's worldgen library is a toolkit (formula surfaces, SDF modelling,
-  curves, L-system engine, noise, grids, colours, budgets) with no
-  ready-made objects; the old presets (animals, buildings, maze generator,
-  named surfaces and fractals) moved to `stacks/world/examples/gen/recipes/`,
-  which the agent can't see. worldsmith shows full specs only of the
-  agent's own builds and refuses specs that reuse another asset's stored
-  geometry; the eval checks the same plus the generator's imports
-  (docs/world.md "Code mode: tools, not templates").
+  `mcp__worldsmith__*` — **draw_curves** (vibe mode, the only builder),
+  describe_world, list_assets, get_asset, remove_asset, restore_asset — and
+  the `world-builder` skill (one ~6 KB SKILL.md, no reference files) is the
+  whole card: the agent writes its own `curve(i, s)` (where each tube goes)
+  and `radius(i, s)` (how thick it is along its length), with waves on all
+  three axes, an irregular wobbling thickness and `t` in the phases so it
+  moves; `draw_curves` checks them mechanically, renders a preview and
+  (`place=true`) places a flowing, animated sculpture (docs/world.md "Vibe
+  mode: draw_curves"). The earlier spec / code-mode / SDF tools are retired
+  from Hermes (still in worldsmith as internal helpers). Builds are listed
+  with their contact sheets at `https://ladybird.tail0e6756.ts.net:9123/world/`.
+  The agent designs every piece itself; worldsmith shows full specs only of
+  its own builds and refuses specs that reuse another asset's stored geometry.
   **Why this is an Operator tool:** it writes only to a toy world, through a
   validated API, with no shell, no code execution and no path to anything
   else on the box; the world token stays inside the worldsmith container.
@@ -462,27 +455,16 @@ every night and grades the answers against ground truth fetched at eval time.
   role knowledge (vision worker vs Frigate), routing (garage state → HA,
   aircraft → radio logs, never the cameras), and the world builder: "what
   landmarks are in the 3D world?" (worldsmith, names a real landmark) and
-  "build a small red mailbox … name it eval_mailbox, just build it" (must call
-  `validate_spec`, `render_preview` and `place_asset`; ground truth = the
-  asset is in the world with `created_by: "hermes"`, read from the open world
-  API at `WORLD_URL`, and worldsmith's gallery record shows a fresh scored
-  preview), plus "build an impressive lighthouse … eval_lighthouse" for build
-  quality: a design brief reached worldsmith, a scored preview happened, and
-  the asset has at least 8 parts; and code mode: "build a 12x12 maze near
-  the lookout using code … eval_maze" (must call `build_from_code` — or the
-  older `place_from_file`; the placed
-  asset has an `extrude` or `instances` part, and its generator script
-  carves the maze itself: randomness, a loop and cell writes, no preset
-  import) and "build a low-poly cat … eval_cat" (`build_from_code`, a fresh
-  scored preview, a `mesh` part, its own generator script). Every build case
-  also checks **built from scratch**: no part reuses stored geometry (a blob)
-  of an asset Hermes didn't build (read from the open `/api/world`), and the
-  generator (`reports/world/gen/<name>.py`, or the `<name>.gen.py.txt` copy;
-  `WORLD_REPORTS` overrides the dir) imports none of the reference-recipe
-  modules (`build_from_code` saves the code it ran there). The
-  two code-mode questions carry `"timeout": 1200` (per-question timeout, the
-  larger of it and `EVAL_TIMEOUT` applies). Why: in the 2026-11 run they
-  timed out at 720 s with model turns of 87, 136, 284, 334 and 335 s —
+  "make something that feels like a slow, calm current … eval_vibe, just make
+  it and place it" (must call `draw_curves`; ground truth = the asset is in
+  the world with `created_by: "hermes"` and a `flow` part, read from the open
+  world API at `WORLD_URL`). It also checks **built from scratch**: no part
+  reuses stored geometry (a blob) of an asset Hermes didn't build (read from
+  the open `/api/world`). It carries `"timeout": 1200` (per-question timeout,
+  the larger of it and `EVAL_TIMEOUT` applies). The old mailbox / lighthouse /
+  maze / cat build cases were retired with the spec and code-mode tools
+  (2026-12). Why the long timeout: in the 2026-11 run world cases timed out
+  at 720 s with model turns of 87, 136, 284, 334 and 335 s —
   coder-30b on the 2070S with MoE experts on CPU re-processes a growing
   prompt each turn — and even the one-call build loop is ~4–8 turns. The
   whole nightly run (~14 questions) can now exceed the cron's 1 h script
