@@ -1,0 +1,188 @@
+"""Tests for worldgen.vibe: the model's curve(i, s) / radius(i, s) / color(i, s)
+functions -> mechanical checks, a fit over the animation, coarse stand-in
+meshes and the animated `flow` part (docs/world.md "Vibe mode").
+
+With node on PATH, every asset it emits must pass the world's real
+validator (stacks/world/public/spec.js), GLSL whitelist included.
+"""
+import json
+import math
+import os
+import shutil
+import subprocess
+import sys
+
+import pytest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
+TOOLKIT = os.path.join(ROOT, "stacks", "hermes", "skills", "homelab", "world-builder", "scripts")
+sys.path.insert(0, TOOLKIT)
+
+np = pytest.importorskip("numpy")
+
+from worldgen import spec as S  # noqa: E402
+from worldgen import vibe as V  # noqa: E402
+
+# Test fixtures only (abstract maths, not shapes for the agent to copy).
+GOOD = """
+def curve(i, s):
+    a = 6.0 * s + 0.7 * t + i
+    return vec3(sin(a) + 0.3 * sin(17.0 * s + i), 2.0 * sin(3.0 * s + 0.5 * i) + s, cos(5.0 * s + 0.4 * t + i))
+
+def radius(i, s):
+    w = 0.6 * sin(17.0 * s - 1.1 * t + i) + sin(31.0 * s + 2.0 * i) + 0.5 * sin(47.0 * s + i * i)
+    return 0.06 + 0.03 * w + 0.04 * noise(vec3(s * 9.0, i, 0.3 * t)) + 0.03
+
+def color(i, s):
+    return mix(vec3(0.1, 0.3, 0.8), vec3(0.9, 0.5, 0.2), s)
+"""
+
+STILL_COIL = """
+def curve(i, s):
+    return vec3(cos(12.0 * s + i), s * 8.0, sin(12.0 * s + i))
+
+def radius(i, s):
+    return 0.1
+"""
+
+
+def test_good_functions_pass_without_warnings():
+    r = V.check(GOOD, 4)
+    assert r["ok"] and r["warnings"] == [], r
+    st = r["stats"]
+    assert st["wobble_turns"] >= V.MIN_WOBBLE_TURNS and st["moves_per_s"] > V.MIN_MOTION
+
+
+def test_the_plain_still_coil_gets_every_warning_it_earns():
+    r = V.check(STILL_COIL, 3)
+    w = "\n".join(r["warnings"])
+    assert r["ok"]
+    for needle in ("only climbs", "barely changes", "do not move with time", "does not change with time"):
+        assert needle in w, needle
+
+
+@pytest.mark.parametrize("code, strands, needle", [
+    ("def curve(i, s):\n    return vec3(s)\n", 2, "def radius(i, s):"),
+    ("def curve(i, s):\n    return s\ndef radius(i, s):\n    return 0.1\n", 2, "must return a vec3"),
+    ("def curve(i, s):\n    return vec3(1.0 / (s - s))\ndef radius(i, s):\n    return 0.1\n", 2, "not a finite number"),
+    ("def curve(i, s):\n    return vec3(1.0)\ndef radius(i, s):\n    return 0.1\n", 2, "single point"),
+    ("def curve(i, s):\n    return vec3(s)\ndef radius(i, s):\n    return 0.1 - s\n", 2, "must not go below 0"),
+    ("def curve(i, s):\n    t = s\n    return vec3(t)\ndef radius(i, s):\n    return 0.1\n", 2, "reserved"),
+    (GOOD, 0, "strands must be"),
+    (GOOD, 17, "strands must be"),
+])
+def test_problems_block_with_a_fix_it_message(code, strands, needle):
+    r = V.check(code, strands)
+    assert not r["ok"] and needle in r["problems"][0], r
+
+
+def test_zero_at_a_tip_is_fine():
+    code = "def curve(i, s):\n    return vec3(sin(5.0 * s + i), s, cos(3.0 * s))\n" \
+           "def radius(i, s):\n    return 0.2 * pow(sin(pi * s), 1.5)\n"
+    assert V.check(code, 2)["ok"]
+
+
+def test_jumps_and_identical_strands_are_warned():
+    code = "def curve(i, s):\n    return vec3(fract(s * 3.0) * 5.0, sin(4.0 * s), cos(2.0 * s))\n" \
+           "def radius(i, s):\n    return 0.1\n"
+    w = "\n".join(V.check(code, 3)["warnings"])
+    assert "jumps" in w and "identical" in w
+
+
+def test_parts_fit_the_whole_animation_into_the_box():
+    ps = V.parts(GOOD, 4)
+    flow = ps[-1]
+    assert [p["shape"] for p in ps] == ["mesh"] * 4 + ["flow"]
+    assert all(p["visible"] is False for p in ps[:4]) and flow["meshes"] == [p["id"] for p in ps[:4]]
+    assert max(flow["size"]) <= V.FIT + 0.05 and flow["at"][1] - flow["size"][1] / 2 >= -0.05
+    prog = V.Program(GOOD)
+    scale, off, rk = V.fit(prog, 4)
+    for t in (0.0, 2.3, 7.7):  # inside the box (with a little slack) at times the fit never sampled
+        P, R, _ = V.sample(prog, 4, 200, t)
+        P = (P - off) * scale
+        assert P[..., 1].min() > -0.5 and np.ptp(P.reshape(-1, 3), axis=0).max() < V.FIT * 1.1
+    assert len(flow["frame"]) == 4 * flow["samples"] * 3
+    n = np.array(flow["frame"]).reshape(-1, 3)
+    assert np.allclose(np.linalg.norm(n, axis=1), 1.0, atol=0.01)
+
+
+def test_budget_and_validator_shape():
+    a = S.asset("vibe_t", V.parts(GOOD, 8), near="plaza")
+    e = S.estimate(a)
+    assert e["triangles"] <= S.LIMITS["triangles"] and not S.check(a), (e, S.check(a))
+    assert e["colliders"] == 8
+
+
+def test_density_scales_thickness_only():
+    prog = V.Program(GOOD)
+    thin = V.parts(GOOD, 4, density=0.0)
+    fat = V.parts(GOOD, 4, density=1.0)
+    r = lambda ps: max(abs(c) for p in ps[:4] for v in p["vertices"] for c in v)  # noqa: E731
+    assert thin[-1]["glsl"] != fat[-1]["glsl"] and r(thin) <= V.FIT and r(fat) <= V.FIT
+    sc0, off0, rk0 = V.fit(prog, 4, density=0.0)
+    sc1, off1, rk1 = V.fit(prog, 4, density=1.0)
+    assert rk1 > 4 * rk0
+    fills = []
+    for sc, off, rk in ((sc0, off0, rk0), (sc1, off1, rk1)):
+        P, R, _ = V.sample(prog, 4, 120)
+        fills.append(V.fill((P - off) * sc, np.maximum(R, 0) * rk * sc))
+    assert fills[0] == pytest.approx(V.density_fill(0.0), rel=0.35)
+    assert fills[1] > 10 * fills[0]
+
+
+def test_static_mode_gives_visible_meshes_only():
+    ps = V.parts(GOOD, 2, animate=False)
+    assert [p["shape"] for p in ps] == ["mesh", "mesh"] and all("visible" not in p for p in ps)
+
+
+def test_glsl_bakes_the_fit():
+    prog = V.Program(GOOD)
+    g = prog.glsl(2.5, [0.1, -0.2, 0.0], 1.5)
+    assert "vec3 curveMain(float v_i, float v_s)" in g and "* 2.5; }" in g
+    assert "* 3.75, 0.015)" in g and "vec3 colorMain(float v_i, float v_s)" in g
+    assert "uTime" in g and "__" not in g
+
+
+def test_shader_formula_matches_numpy():
+    """The client's curveMain/radiusMain = the meshed positions (same maths)."""
+    prog = V.Program(GOOD)
+    scale, off, rk = V.fit(prog, 3)
+    P, R, _ = V.sample(prog, 3, 50, 1.7)
+    I, Sv = np.meshgrid(np.arange(3.0), np.linspace(0, 1, 50), indexing="ij")
+    P2 = prog.eval("curve", I, Sv, 1.7)
+    assert np.allclose(P, P2)
+    assert math.isfinite(scale) and scale > 0 and rk == 1.0
+
+
+VALIDATE_JS = """
+import { validateSpec, resolveSpec } from '%s';
+import fs from 'node:fs';
+const lm = { plaza: { at: [0, 0], radius: 3, kind: 'plaza' } };
+const out = {};
+for (const f of process.argv.slice(2)) {
+  const spec = JSON.parse(fs.readFileSync(f, 'utf8'));
+  const errs = validateSpec(spec, lm);
+  out[spec.name] = errs.length ? errs : resolveSpec(spec, lm, { geometry: false }).stats;
+}
+console.log(JSON.stringify(out));
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+def test_vibe_assets_pass_the_world_validator(tmp_path):
+    files = []
+    for name, (code, n, dens) in {"v_good": (GOOD, 6, None), "v_dense": (GOOD, 3, 0.9),
+                                  "v_plain": (STILL_COIL, 2, 0.2)}.items():
+        a = S.asset(name, V.parts(code, n, density=dens), near="plaza")
+        files.append(S.write(a, out=str(tmp_path), quiet=True))
+    script = tmp_path / "v.mjs"
+    spec_js = "file:///" + os.path.join(ROOT, "stacks", "world", "public", "spec.js").replace("\\", "/").lstrip("/")
+    script.write_text(VALIDATE_JS % spec_js, encoding="utf-8")
+    p = subprocess.run(["node", str(script), *files], capture_output=True, text=True, timeout=120)
+    assert p.returncode == 0, p.stderr
+    res = json.loads(p.stdout)
+    assert not {n: r for n, r in res.items() if isinstance(r, list)}, res
+    for name, stats in res.items():
+        spec = json.load(open(os.path.join(tmp_path, f"{name}.spec.json"), encoding="utf-8"))
+        assert S.estimate(spec)["triangles"] == stats["triangles"], name

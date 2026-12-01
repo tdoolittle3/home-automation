@@ -353,20 +353,19 @@ def test_turn_latencies_leave_tool_time_out():
     assert he.timed_events([(1.0, '{"type": "x"}'), (2.0, "junk"), (3.0, "[1]")]) == [(1.0, {"type": "x"})]
 
 
-def test_world_code_cases_expect_build_from_code_and_the_long_timeout():
+def test_world_vibe_case_expects_draw_curves_and_a_flow_part():
     q = {x["id"]: x for x in json.load(open(he.QUESTIONS, encoding="utf-8"))["questions"]}
-    for cid in ("world_code_maze", "world_creature"):
-        c = q[cid]
-        assert c["timeout"] == 1200
-        assert "mcp__worldsmith__build_from_code" in c["checks"]["tools_any"]
-        assert "terminal" not in json.dumps(c["checks"]), "the runner replaces the sandbox"
-        assert c["checks"]["own_code"] and c["checks"]["original"]
-    run = {"answer": "Built eval_cat.", "tools": ["mcp__worldsmith__describe_world",
-                                                  "mcp__worldsmith__build_from_code"]}
-    t = {"placed": True, "shapes": ["mesh"], "copied": [], "facts": {},
-         "source": "from worldgen import blob as B\nfor i in range(3): pass\n",
-         "gallery": {"score": 7, "rounds": 1, "previewed_at": datetime.datetime.now(he.TZ).isoformat()}}
-    assert he.verdict(he.grade(q["world_creature"], run, t, datetime.date(2026, 11, 29)))
+    world = [x["id"] for x in q.values() if x.get("truth", {}).get("fn") == "world_asset"]
+    assert world == ["world_vibe"], world  # vibe mode is the only way Hermes builds
+    c = q["world_vibe"]
+    assert c["timeout"] == 1200 and c["checks"]["tools_all"] == ["mcp__worldsmith__draw_curves"]
+    run = {"answer": "Made eval_vibe by the plaza.", "tools": ["mcp__worldsmith__describe_world",
+                                                              "mcp__worldsmith__draw_curves"]}
+    t = {"placed": True, "shapes": ["flow", "mesh"], "copied": [], "facts": {}, "source": None}
+    assert he.verdict(he.grade(c, run, t, datetime.date(2026, 12, 1)))
+    assert not he.verdict(he.grade(c, run, {**t, "shapes": ["mesh"]}, datetime.date(2026, 12, 1)))
+    assert not he.verdict(he.grade(c, {**run, "tools": ["mcp__worldsmith__describe_world"]}, t,
+                                   datetime.date(2026, 12, 1)))
 
 
 def test_originality_checks(tmp_path):
@@ -410,7 +409,10 @@ def test_originality_checks(tmp_path):
     assert he.check_original({"copied": [], "source": None}) == (True, "own geometry")
 
     q = json.load(open(he.QUESTIONS, encoding="utf-8"))
-    maze_q = next(x for x in q["questions"] if x["id"] == "world_code_maze")
+    # the retired maze case's patterns: the checker itself stays for any code case
+    maze_q = {"prompt": "build", "checks": {"asset_placed": True, "original": True, "own_code": True,
+                                            "code_regex_all": ["random|rng\\(|shuffle|choice", "\\b(while|for)\\b",
+                                                               "\\.set\\(|\\]\\s*=|visited|seen|stack"]}}
     pats = maze_q["checks"]["code_regex_all"]
     assert he.check_own_code(t_own, pats)[0] is True
     assert he.check_own_code({"source": None}, pats)[0] is False

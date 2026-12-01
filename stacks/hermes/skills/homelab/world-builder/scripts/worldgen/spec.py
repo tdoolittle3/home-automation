@@ -282,6 +282,9 @@ def _tris(p):
         return t, len(p.get("items", []))
     elif shape == "sdf":  # its raymarch box (worldgen.sdf)
         t = PRIMITIVE_TRIS["box"]
+    elif shape == "flow":  # the animated tube template (worldgen.vibe)
+        m, sides = p.get("samples", 0), p.get("sides") or []
+        t = sum((m - 1) * n * 2 + 2 * n for n in sides)
     else:
         t = 0
     rep = p.get("repeat")

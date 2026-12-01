@@ -113,8 +113,8 @@ mcp_servers:
     url: "http://192.168.0.13:8765/mcp"
   # Build tools for the low-poly 3D world (worldsmith, in the world stack on
   # ladybird; docs/world.md "Hermes: worldsmith") -- mcp__worldsmith__*:
-  # describe / build_from_code / validate / preview / place / update / remove
-  # (soft) / restore. With 50+ tools Hermes defers MCP tools behind
+  # describe_world / draw_curves (vibe mode, the only builder) / list /
+  # get / remove (soft) / restore. With 50+ tools Hermes defers MCP tools behind
   # tool_search/tool_call; there is no per-server "always load" switch at the
   # pinned ref, so the skill names the exact tool_call names instead
   # (docs/hermes.md "Tool deferral").

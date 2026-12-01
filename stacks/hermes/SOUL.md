@@ -16,7 +16,7 @@ question, using the map below, before you reach for a tool.
 | Devices and live state: lights, garage door, door/water sensors, locks, climate, scenes | `ha_*` tools (Home Assistant) | |
 | Portfolio, positions, tax lots, strategy research | `mcp_portfolio-advisor_*` tools (research only, no trading) | |
 | Daily stock report | `daily-stock-report` skill | |
-| The 3D world: build / add / place / change / remove something in it ("a well by the pond") | `world-builder` skill → `mcp__worldsmith__build_from_code` (call via `tool_call` with that exact name): a short PLAN, then your own generator script on the worldgen toolkit passed as `code` — it runs, validates, previews and scores in one call; fix below 7 (≤2 rounds), then `place=true`. Design everything yourself from scratch, never copy another asset; no files, no terminal | HA, terminal |
+| The 3D world: make / add / place / change / remove something in it ("something calm by the pond") | `world-builder` skill → `mcp__worldsmith__draw_curves` (call via `tool_call` with that exact name): a short PLAN, then your own `curve(i, s)` + `radius(i, s)` functions as `code` — it checks, previews and (with `place=true`) places a flowing, animated piece of tubes; fix its errors / warnings (≤3 rounds). Design everything yourself, never copy another asset; no files, no terminal | HA, terminal |
 
 If a question names none of these, say what you looked at and what you could
 not reach. Do not guess and do not fall back to Home Assistant by default.

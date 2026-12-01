@@ -282,9 +282,164 @@ function buildSdf(part) {
   return mesh;
 }
 
+// ---- flow parts: tubes moved by the model's own functions (docs/world.md "Flow parts")
+//
+// worldgen/vibe.py compiles curve(i, s) / radius(i, s) / color(i, s) to
+// GLSL (whitelisted by spec.js) as curveMain / radiusMain / colorMain, in
+// the asset's local space. Here a tube template carries only (strand i, s,
+// angle around the tube, cap) per vertex plus the rest normal of its ring;
+// the vertex shader evaluates the path and radius at uTime every frame and
+// builds the ring around the live tangent. The rest normal is projected
+// onto the live ring plane, so the tube stays twist-free while it sways.
+// It's MeshStandardMaterial underneath (lights, fog, shadows as usual); the
+// depth material gets the same code, so the shadow moves with the tubes.
+
+function flowGeometry(part) {
+  const m = part.samples;
+  let nv = 0;
+  let ni = 0;
+  for (const n of part.sides) {
+    nv += m * n + 2;
+    ni += ((m - 1) * n * 2 + 2 * n) * 3;
+  }
+  const flow = new Float32Array(nv * 4);
+  const rest = new Float32Array(nv * 3);
+  const index = new Uint32Array(ni);
+  let v = 0;
+  let x = 0;
+  part.sides.forEach((n, k) => {
+    const base = v;
+    for (let j = 0; j < m; j++) {
+      const s = j / (m - 1);
+      const f = (k * m + j) * 3;
+      for (let q = 0; q < n; q++, v++) {
+        flow.set([k, s, (2 * Math.PI * q) / n, 0], v * 4);
+        rest.set([part.frame[f], part.frame[f + 1], part.frame[f + 2]], v * 3);
+      }
+    }
+    // cap centres: radius 0, normal along -T (start) / +T (end)
+    flow.set([k, 0, 0, -1], v * 4);
+    rest.set(part.frame.slice(k * m * 3, k * m * 3 + 3), v * 3);
+    v++;
+    flow.set([k, 1, 0, 1], v * 4);
+    rest.set(part.frame.slice((k * m + m - 1) * 3, (k * m + m - 1) * 3 + 3), v * 3);
+    v++;
+    // same layout and winding as worldgen/vibe.py tube_faces
+    for (let j = 0; j < m - 1; j++)
+      for (let q = 0; q < n; q++) {
+        const a = base + j * n + q;
+        const b = base + j * n + ((q + 1) % n);
+        index.set([a, a + n, b, b, a + n, b + n], x);
+        x += 6;
+      }
+    const c0 = base + m * n;
+    for (let q = 0; q < n; q++) {
+      index.set([c0, base + ((q + 1) % n), base + q], x);
+      index.set([c0 + 1, base + (m - 1) * n + q, base + (m - 1) * n + ((q + 1) % n)], x + 3);
+      x += 6;
+    }
+  });
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(nv * 3), 3)); // the shader places every vertex
+  g.setAttribute('aFlow', new THREE.BufferAttribute(flow, 4));
+  g.setAttribute('aRest', new THREE.BufferAttribute(rest, 3));
+  g.setIndex(new THREE.BufferAttribute(index, 1));
+  // the box the animation stays in (worldgen/vibe.py fits it), for culling
+  const c = new THREE.Vector3(...(part.at || [0, 0, 0]));
+  const h = new THREE.Vector3(...part.size).multiplyScalar(0.5);
+  g.boundingBox = new THREE.Box3(c.clone().sub(h), c.clone().add(h));
+  g.boundingSphere = new THREE.Sphere(c, h.length());
+  return g;
+}
+
+function flowHeader(glsl, hasColor) {
+  return `
+uniform float uTime;
+attribute vec4 aFlow;
+attribute vec3 aRest;
+vec3 flowPos;
+vec3 flowNrm;
+vec3 flowCol;
+${glsl}
+void flowCompute() {
+  float fi = aFlow.x;
+  float fs = aFlow.y;
+  vec3 P = curveMain(fi, fs);
+  vec3 T = curveMain(fi, min(fs + 0.004, 1.0)) - curveMain(fi, max(fs - 0.004, 0.0));
+  float tl = length(T);
+  T = tl > 1e-7 ? T / tl : vec3(0.0, 1.0, 0.0);
+  vec3 N = aRest - dot(aRest, T) * T;
+  float nl = length(N);
+  N = nl > 1e-4 ? N / nl : normalize(cross(T, abs(T.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
+  vec3 dir = cos(aFlow.z) * N + sin(aFlow.z) * cross(T, N);
+  flowPos = aFlow.w != 0.0 ? P : P + radiusMain(fi, fs) * dir;
+  flowNrm = aFlow.w != 0.0 ? T * aFlow.w : dir;
+  flowCol = ${hasColor ? 'pow(colorMain(fi, fs), vec3(2.2))' : 'vec3(1.0)'};
+}
+`;
+}
+
+const flowPrograms = new Map(); // glsl -> short key, for three's program cache
+function flowKey(glsl) {
+  if (!flowPrograms.has(glsl)) flowPrograms.set(glsl, `flow${flowPrograms.size}`);
+  return flowPrograms.get(glsl);
+}
+
+function flowMaterials(part, uniforms) {
+  const hasColor = /\bvec3 colorMain\(float v_i, float v_s\)/.test(part.glsl);
+  const header = flowHeader(part.glsl, hasColor);
+  const key = flowKey(part.glsl);
+  const inject = (shader, full) => {
+    shader.uniforms.uTime = uniforms.uTime;
+    let vs = shader.vertexShader
+      .replace('#include <common>', `#include <common>\n${header}`)
+      .replace('void main() {', 'void main() {\n  flowCompute();')
+      .replace('#include <begin_vertex>', 'vec3 transformed = flowPos;');
+    if (full) {
+      vs = vs
+        .replace('#include <beginnormal_vertex>', 'vec3 objectNormal = flowNrm;\n#ifdef USE_TANGENT\n  vec3 objectTangent = vec3(1.0, 0.0, 0.0);\n#endif')
+        .replace('#include <color_vertex>', '#include <color_vertex>\n#ifdef USE_COLOR\n  vColor.rgb = flowCol;\n#endif');
+    }
+    shader.vertexShader = vs;
+  };
+  const mat = new THREE.MeshStandardMaterial({
+    color: hasColor ? '#ffffff' : part.color || '#cccccc',
+    vertexColors: hasColor,
+    roughness: 0.6,
+    metalness: 0,
+    side: THREE.DoubleSide,
+  });
+  mat.onBeforeCompile = (shader) => inject(shader, true);
+  mat.customProgramCacheKey = () => key;
+  const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
+  depth.onBeforeCompile = (shader) => inject(shader, false);
+  depth.customProgramCacheKey = () => key;
+  return { mat, depth };
+}
+
+function buildFlow(part) {
+  const uniforms = { uTime: { value: 0 } };
+  const { mat, depth } = flowMaterials(part, uniforms);
+  const mesh = new THREE.Mesh(flowGeometry(part), mat);
+  mesh.customDepthMaterial = depth;
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  mesh.userData.flow = true;
+  mesh.raycast = () => {}; // the stand-in meshes are what collides and gets hit
+  mesh.onBeforeRender = () => {
+    uniforms.uTime.value = sdfClock();
+  };
+  // the shadow pass renders before the camera pass: keep its time current too
+  mesh.onBeforeShadow = () => {
+    uniforms.uTime.value = sdfClock();
+  };
+  return mesh;
+}
+
 // One Object3D per part: a Mesh, or an InstancedMesh for parts with copies.
 export function buildPart(part) {
   let mesh;
+  if (part.shape === 'flow') return buildFlow(part); // asset-local already: no offset of its own
   if (part.shape === 'sdf') {
     mesh = buildSdf(part);
     mesh.position.set(...part.position);
@@ -331,9 +486,13 @@ export function buildMeshes(a) {
   group.position.set(...a.origin);
   group.rotation.y = a.rotateY;
   const standIns = new Set(a.parts.filter((p) => p.shape === 'sdf' && p.mesh).map((p) => p.mesh));
+  // A flow part casts its own (moving) shadow; its stand-ins only show far
+  // away (main.js LOD) and when the asset is shot apart.
+  const flowStandIns = new Set(a.parts.filter((p) => p.shape === 'flow').flatMap((p) => p.meshes || []));
   for (const part of a.parts) {
     const m = buildPart(part);
-    if (standIns.has(part.id) && part.visible === false && !m.isInstancedMesh) makeShadowOnly(m);
+    if (flowStandIns.has(part.id) && !m.isInstancedMesh) m.userData.flowStandIn = true;
+    else if (standIns.has(part.id) && part.visible === false && !m.isInstancedMesh) makeShadowOnly(m);
     group.add(m);
   }
   return group;
