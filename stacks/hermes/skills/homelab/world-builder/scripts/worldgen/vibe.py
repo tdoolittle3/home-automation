@@ -460,10 +460,17 @@ def _hex(rgb):
     return "#%02x%02x%02x" % tuple(int(round(255 * min(1.0, max(0.0, float(c))))) for c in rgb)
 
 
-def parts(code, strands, density=None, size=FIT, animate=True, color=DEFAULT_COLOR, pid="vibe"):
+MERGE_STANDS_ABOVE = 16      # more strands (fractal mode): stand-ins merged into a few meshes
+STAND_GROUP = 64
+
+
+def parts(code, strands, density=None, size=FIT, animate=True, color=DEFAULT_COLOR, pid="vibe",
+          flow_tris=FLOW_TRIS, min_samples=24, sides=None):
     """Asset parts for the functions (see the module docstring). animate=False
     gives visible full-resolution meshes only (no shader); the default gives
-    hidden coarse stand-ins + one `flow` part."""
+    hidden coarse stand-ins + one `flow` part. flow_tris / min_samples /
+    sides=(thin, thick) tune the flow template (fractal mode: many short
+    strands); above MERGE_STANDS_ABOVE strands the stand-ins are merged."""
     from . import spec as S
     np = _np()
     prog = Program(code)
@@ -475,26 +482,40 @@ def parts(code, strands, density=None, size=FIT, animate=True, color=DEFAULT_COL
         return (P - off) * scale, np.maximum(R * rk * scale, MIN_RADIUS), C
 
     P0, R0, _ = at(0.0, 120)
+    thin_sides, thick_sides = sides or (SIDES, SIDES_THICK)
     thick = [bool(R0[k].max() > THICK) for k in range(n)]
-    sides = [SIDES_THICK if th else SIDES for th in thick]
+    sides = [thick_sides if th else thin_sides for th in thick]
     per = sum((s * 2) for s in sides)  # triangles per sample step, all strands
-    m_flow = int(max(24, min(400, FLOW_TRIS // per)))
-    stand_sides = STAND_SIDES if animate else None
-    m_stand = int(max(16, min(200, STAND_TRIS // (n * STAND_SIDES * 2)))) if animate else m_flow
+    m_flow = int(max(min_samples, min(400, flow_tris // per)))
+    merged = animate and n > MERGE_STANDS_ABOVE
+    stand_sides = (4 if merged else STAND_SIDES) if animate else None
+    if not animate:
+        m_stand = m_flow
+    elif merged:
+        m_stand = int(max(3, min(200, STAND_TRIS // (n * stand_sides * 2))))
+    else:
+        m_stand = int(max(16, min(200, STAND_TRIS // (n * STAND_SIDES * 2))))
     out = []
     Ps, Rs, Cs = at(0.0, m_stand)
     ids = []
-    for k in range(n):
-        sd = stand_sides or sides[k]
-        V, faces, seg, _ = tube(Ps[k], Rs[k], sd)
-        fc = None
-        if Cs is not None:
-            c = np.clip(Cs[k], 0.0, 1.0)
-            mid = (c[:-1] + c[1:]) / 2
-            fc = [_hex(mid[s]) for s in seg]
-        pid_k = f"{pid}_{k}"
+    groups = [list(range(g, min(n, g + STAND_GROUP))) for g in range(0, n, STAND_GROUP)] if merged \
+        else [[k] for k in range(n)]
+    for gi, members in enumerate(groups):
+        verts, faces, fcs = [], [], []
+        for k in members:
+            sd = stand_sides or sides[k]
+            Vk, fk, seg, _ = tube(Ps[k], Rs[k], sd)
+            base = sum(len(v) for v in verts)
+            verts.append(Vk)
+            faces += [[a + base, b + base, c + base] for a, b, c in fk]
+            if Cs is not None:
+                c = np.clip(Cs[k], 0.0, 1.0)
+                mid = (c[:-1] + c[1:]) / 2
+                fcs += [_hex(mid[s]) for s in seg]
+        pid_k = f"{pid}_{gi}" if merged else f"{pid}_{members[0]}"
         ids.append(pid_k)
-        out.append(S.mesh(pid_k, np.round(V, 3).tolist(), faces, face_colors=fc,
+        fc = fcs or None
+        out.append(S.mesh(pid_k, np.round(np.vstack(verts), 3).tolist(), faces, face_colors=fc,
                           color=None if fc else color, at=[0, 0, 0], visible=False if animate else None))
     if not animate:
         return out

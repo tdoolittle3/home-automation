@@ -156,6 +156,28 @@ bulges travel along the strands.
 | `radians(deg)` | degrees to radians |
 | `meaning(k)` | the words' k-th meaning number, -1..1 (k = 0..15) |
 
+## Fractal mode: self-similar rules
+
+For frost, crystals, branching growth, detail that repeats inside itself:
+`mcp__worldsmith__grow_fractal(name, code, copies, depth, intent, levels)`.
+You write the rule; the tool repeats it level after level:
+
+```
+def motif(s):             # -> vec3: the piece every copy is made of (s 0..1, ~1 long)
+def child(k, p):          # -> vec3: where copy k (0..copies-1) puts point p of its parent
+def thickness(level, s):  # -> float: tube radius in motif units (shrinks with each copy)
+def tint(level, s):       # optional -> vec3
+```
+
+- `child` usually shrinks (`0.3..0.7 * p`), turns (`rotateX/Y/Z` by an
+  angle that depends on `k`) and shifts (adds an offset): differently
+  for every `k`.
+- copies^depth pieces, at most 256. `levels="all"` draws every level
+  (branching), `"leaves"` only the deepest (each piece replaced).
+- `t` in `child` (a slow turn, a breathing scale) animates every level;
+  let `mood_*` / `meaning(k)` set angles, scales or spacing.
+- `inspire("grow_fractal")` draws known self-similar rules.
+
 ## SDF mode: one intricate solid
 
 For a dense, porous, folded or lattice-like form (not a pile of spheres,

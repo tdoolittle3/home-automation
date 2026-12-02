@@ -1067,14 +1067,14 @@ VIBE_CODE = (
 def test_tool_surface_is_formula_only():
     import asyncio
     tools = {t.name: t for t in asyncio.run(ws.server.list_tools())}
-    assert sorted(tools) == ["build_sdf", "describe_world", "draw_curves", "get_asset", "inspire", "list_assets",
-                             "remove_asset", "restore_asset"]
+    assert sorted(tools) == ["build_sdf", "describe_world", "draw_curves", "get_asset", "grow_fractal", "inspire",
+                             "list_assets", "remove_asset", "restore_asset"]
     assert len(ws.server.instructions) < 1300  # Hermes reads it with every turn's tool list
     for must in ("skill_view", "`if` blocks", "ONE `return`", "MEANING", "execute_code"):
         assert must in ws.server.instructions, must
 
 
-@pytest.mark.parametrize("tool", ["draw_curves", "build_sdf"])
+@pytest.mark.parametrize("tool", ["draw_curves", "build_sdf", "grow_fractal"])
 def test_the_rules_lead_the_description(tool):
     """Hermes's tool_search shows only the first 500 characters of a
     description (and it skipped the skill in every traced run): the rules
@@ -1241,7 +1241,7 @@ def test_inspiration_library_is_big_named_and_formula_free():
     assert len(INS.LIBRARY) >= 100 and len(set(names)) == len(names)
     assert len(INS.FAMILIES) >= 8
     for name, fam, tools, idea in INS.LIBRARY:
-        assert tools in ("curves", "sdf", "both") and fam and 10 < len(idea) < 140, name
+        assert tools in ("curves", "sdf", "both", "fractal", "all") and fam and 10 < len(idea) < 140, name
         assert "def " not in idea and "return" not in idea, name  # ideas, not code
     assert len(INS.for_tool("draw_curves")) >= 40 and len(INS.for_tool("build_sdf")) >= 40
 
@@ -1296,3 +1296,62 @@ def test_missing_ideas_line_assigns_two_and_holds(world):
     assert "names no concept I know" in vague, vague
     ok = ws.draw_curves("idea_three", MEANING_ONLY + IDEAS + VIBE_CODE, 3, intent="joy", place=True)
     assert "IDEAS" not in ok.split("warnings")[-1] and "PLACED in the world" in ok, ok
+
+
+# ---------------------------------------------------------------- grow_fractal
+
+FRACTAL_CODE = (
+    "# MEANING: frost, slow, spreading -> three-way copies, small slow turn\n"
+    "# IDEAS: three-way branching + breathing self-similarity\n"
+    "def motif(s):\n"
+    "    return vec3(0.0, s, 0.0)\n"
+    "def child(k, p):\n"
+    "    q = rotateY(rotateX(0.55 * p, 0.6 + 0.1 * mood_energy), 2.0 * pi * k / 3.0 + 0.3 * sin(0.5 * t))\n"
+    "    return q + vec3(0.0, 1.0, 0.0)\n"
+    "def thickness(level, s):\n"
+    "    return 0.08 * (1.0 - 0.5 * s)\n")
+
+
+def test_fractal_script_is_a_fixed_wrapper_and_really_builds(tmp_path):
+    script, err = ws.fractal_script("frost_demo", FRACTAL_CODE, 3, 4, "all", near="pond", offset=[2, 0, 1])
+    assert err is None and "CODE = " in script
+    import ast as _ast
+    kinds = [type(n).__name__ for n in _ast.parse(script).body]
+    assert kinds == ["ImportFrom", "Import", "Expr", "Assign", "Assign", "If", "For", "Expr", "Try", "Expr"], kinds
+    env = dict(os.environ, PYTHONPATH=os.path.abspath(TOOLKIT_DIR), WORLDGEN_OUT=str(tmp_path))
+    p = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=300, env=env,
+                       cwd=str(tmp_path))
+    assert p.returncode == 0, p.stderr + p.stdout
+    assert ws.VIBE_METER_TAG + "fractal meter: 121 pieces" in p.stdout, p.stdout
+    spec = json.load(open(tmp_path / "frost_demo.spec.json", encoding="utf-8"))
+    assert [q["shape"] for q in spec["parts"]] == ["mesh", "mesh", "flow"] and spec["parts"][-1]["strands"] == 121
+
+
+@pytest.mark.parametrize("kw, needle", [
+    ({"code": "def curve(i, s):\n    return vec3(s)\n"}, "def motif"),
+    ({"copies": 0}, "copies must be"),
+    ({"copies": "9"}, "copies must be"),
+    ({"depth": 7}, "depth must be"),
+    ({"levels": "tips"}, "levels must be"),
+    ({"copies": 5, "depth": 4}, "at most 256"),
+    ({"near": "pond'); import os; ('"}, "landmark name"),
+])
+def test_grow_fractal_rejects_bad_inputs_without_running(world, kw, needle):
+    args = dict(name="f_one", code=FRACTAL_CODE, copies=3, depth=3, intent="frost")
+    args.update(kw)
+    d = ws._grow_fractal(**args)
+    assert d["ok"] is False and d["stage"] == "check" and needle in d["error"], d
+    assert "grow_fractal" in d["next"] and not world.runs
+
+
+def test_grow_fractal_runs_and_places_when_clean(world):
+    world.runner_reply = lambda b: {"ok": True, "spec_json": json.dumps(mailbox(b["name"])),
+                                    "stdout": ws.VIBE_METER_TAG + "fractal meter: 40 pieces over 3 levels\n"}
+    text = ws.grow_fractal("frost_one", FRACTAL_CODE, "3", 3, intent="frost spreading", place=True)
+    assert "PLACED in the world" in text and "fractal meter: 40 pieces" in text, text
+    assert "FR.check(CODE, 3, 3, 'all')" in world.runs[-1]["code"]
+
+
+def test_inspire_knows_the_fractal_rules():
+    text = ws.inspire("grow_fractal", 5)
+    assert text.count("\n- ") == 5 and "grow_fractal" in text
