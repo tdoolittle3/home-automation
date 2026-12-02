@@ -1456,6 +1456,18 @@ canopies, frost dendrite, spiral of chambers ...) for
 `inspire("grow_fractal")`; the IDEAS line works the same way. Eval:
 `world_fractal` ("frost spreading across glass").
 
+First Hermes run (2026-12-02): world_fractal passed but built a pillar --
+a vertical motif turned around its own axis by `child` and never moved, so
+40 copies sat inside the first; the "same place" warning fired three
+rounds and round 4 placed it anyway. Since then copies that all land in one
+place are a blocking problem whose message gives the fix (move the copy to
+a point on its parent, `+ motif(1.0)` / `motif(0.6)`, tilt it out of line,
+turn it by k; turning around the motif's own direction changes nothing),
+the skill says the same, and the world evals (`world_vibe`,
+`world_fractal`) also require `clean_build`: the result that placed the
+asset must list no warnings (hermes_eval.py `placed_warnings`), so a pass
+means a clean shape, not only a placed one.
+
 ### Probe results (2026-12-01, coder-30b direct, not via Hermes)
 
 `stacks/hermes/scripts/curves_probe.py` (stateless, 10 vibe prompts, the
