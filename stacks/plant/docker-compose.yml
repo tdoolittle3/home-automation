@@ -13,7 +13,7 @@
 # Open: http://192.168.0.13:8774  (LAN / tailnet).
 services:
   plant:
-    image: ghcr.io/tdoolittle3/semantic-plant:latest@sha256:1e222f4f8456677fe0a4786a3e611828a562b865ace2410d77daab564ceed306
+    image: ghcr.io/tdoolittle3/semantic-plant:latest@sha256:c9424955f25ed99190f6f0bc6a10de3e5856925a9ead352d6e601631d52f30b5
     container_name: plant
     restart: unless-stopped
     ports:
