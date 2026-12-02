@@ -1,3 +1,32 @@
+# Caveling 2 Mini — 2026-12-02
+
+caveman-so's Caveling 2 Mini (Inkling 2 Mini with only the attention layers
+fine-tuned for shorter reasoning) vs. Inkling 2 Mini vs. coder-30b, on the same
+suite and build as 11-23. Report: `report-2026-12-02.html`.
+
+- New runs: Caveling Q4_K_M (high + low effort, 16k cap, quality + vision), and
+  speed for Caveling + Inkling with the vision captioner paused. Inkling and
+  coder-30b quality rows are reused from 11-23 (temperature 0, fixed seed).
+- One Caveling item was re-asked after a load-race HTTP 500 (the captioner's
+  vlm-8b loading as Caveling started); see `results/merge_2026_12_02.py`.
+- Reproduce: `python results/merge_2026_12_02.py`, then
+  `python make_report.py results/compare-2026-12-02.json --findings results/findings-2026-12-02.html --build 2392423 --date 2026-12-02 --title "Caveling 2 Mini vs. Inkling 2 Mini vs. coder-30b" --highlight caveling --highlight-name Caveling --out report-2026-12-02.html`.
+
+| Model | Text | Vision | Decode t/s | Prefill t/s | Tok/answer | Suite min |
+|---|---|---|---|---|---|---|
+| caveling-mini (high) | 42/42 | 6/6 | 10.1 | 33 | 304 | 31 |
+| caveling-mini@low | 42/42 | 6/6 | 10.1 | 33 | 223 | 33 |
+| inkling-mini (high) | 41/42 | 6/6 | 10.6 | 20 | 821 | 68 |
+| inkling-mini@low | 41/42 | 6/6 | 10.6 | 20 | 273 | 27 |
+| coder-30b | 38/42 | — | 20.9 | 305 | 380 | 13 |
+
+Takeaways: Caveling matches or beats Inkling everywhere on quality at 37% of
+Inkling's high-effort tokens, and reads prompts ~65% faster (BF16 attention
+tensors). Prefill is still ~9× behind coder-30b, so agent use needs a Hermes A/B
+before any switch. Suite minutes are noisy (the captioner shared the CPU).
+
+---
+
 # Model comparison — 2026-11-23
 
 Inkling 2 Mini vs. the Snibbly lineup (Qwen3.6-35B stock + heretic, Qwen3-VL-30B,

@@ -1,0 +1,966 @@
+[
+ {
+  "spec": "caveling-mini",
+  "model": "caveling-mini",
+  "effort": null,
+  "started": "2026-12-02T21:52:54",
+  "quality": [
+   {
+    "kind": "math",
+    "tier": "easy",
+    "ok": false,
+    "tokens": 0,
+    "wall": 0.0,
+    "err": "<HTTPError 500: 'Internal Server Error'>",
+    "tail": ""
+   },
+   {
+    "kind": "math",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 325,
+    "wall": 66.8,
+    "err": null,
+    "tail": "From 9:40 to 13:15: 13:15 is 3 hours 35 minutes after 9:40? Let's compute: 9:40 \u2192 12:40 is 3 hours (180 min), then 12:40 \u2192 13:15 is 35 min, total 215 min.\n\nANSWER: 215 minutes"
+   },
+   {
+    "kind": "math",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 405,
+    "wall": 69.2,
+    "err": null,
+    "tail": "Multiples of 3: \\(3(1+\\cdots+66)=6633\\)  \nMultiples of 5: \\(5(1+\\cdots+40)=4100\\)  \nMultiples of 15: \\(15(1+\\cdots+13)=1365\\)\n\nBy inclusion-exclusion: \\(6633+4100-1365=9368\\)\n\nANSWER: 9368"
+   },
+   {
+    "kind": "math",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 163,
+    "wall": 18.3,
+    "err": null,
+    "tail": "Pipe A adds 40 L/h; pipe B removes 24 L/h; net fill rate is 16 L/h.  \nTime to fill 240 L: 240 / 16 = 15 hours.\n\nANSWER: 15 hours"
+   },
+   {
+    "kind": "math",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 230,
+    "wall": 24.1,
+    "err": null,
+    "tail": "Each machine makes 1 widget in 5 minutes, so 100 machines make 100 widgets in 5 minutes.\n\nANSWER: 5 minutes"
+   },
+   {
+    "kind": "math",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 213,
+    "wall": 21.9,
+    "err": null,
+    "tail": "360 = 2^3 \u00b7 3^2 \u00b7 5^1, so the number of positive divisors is (3+1)(2+1)(1+1) = 24.\n\nANSWER: 24"
+   },
+   {
+    "kind": "math",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 255,
+    "wall": 25.9,
+    "err": null,
+    "tail": "17^3 = 4913, 13^3 = 2197, so 4913 - 2197 = 2716.\nANSWER: 2716"
+   },
+   {
+    "kind": "math",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 163,
+    "wall": 17.7,
+    "err": null,
+    "tail": "After the discounts, the price is \\(0.80 \\times 0.85 = 0.68\\) of the original, so the total discount is \\(1 - 0.68 = 0.32\\).\n\nANSWER: 32%"
+   },
+   {
+    "kind": "math",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 192,
+    "wall": 19.9,
+    "err": null,
+    "tail": "The number of trailing zeros is determined by the number of factors of 5 in 1000!:\n\n\u230a1000/5\u230b + \u230a1000/25\u230b + \u230a1000/125\u230b + \u230a1000/625\u230b = 200 + 40 + 8 + 1 = 249.\n\nANSWER: 249"
+   },
+   {
+    "kind": "math",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 247,
+    "wall": 25.4,
+    "err": null,
+    "tail": "By Fermat\u2019s little theorem, \\(2^{12}\\equiv 1 \\pmod{13}\\). Since \\(100\\equiv 4 \\pmod{12}\\),\n\n\\[\n2^{100}\\equiv 2^4=16\\equiv 3 \\pmod{13}.\n\\]\n\nANSWER: 3"
+   },
+   {
+    "kind": "math",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 276,
+    "wall": 30.8,
+    "err": null,
+    "tail": "For a \\(2\\times n\\) rectangle, the number of domino tilings satisfies \\(a_n=a_{n-1}+a_{n-2}\\), with \\(a_0=1\\) and \\(a_1=1\\). Thus \\(a_{10}=89\\).\n\nANSWER: 89"
+   },
+   {
+    "kind": "math",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 553,
+    "wall": 67.7,
+    "err": null,
+    "tail": "2^50 = 1,125,899,906,842,624. The digit sum is 76.\n\nANSWER: 76"
+   },
+   {
+    "kind": "math",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 411,
+    "wall": 81.4,
+    "err": null,
+    "tail": "The number of trailing zeros in \\(n!\\) is \\(\\sum_{i\\ge1}\\lfloor n/5^i\\rfloor\\).\n\nFor \\(n=404\\): \\(80+16+3=99\\).  \nFor \\(n=405\\): \\(81+16+3=100\\).\n\nANSWER: 405"
+   },
+   {
+    "kind": "math",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 245,
+    "wall": 49.1,
+    "err": null,
+    "tail": "These are Dyck paths of semilength 6, counted by the Catalan number \\(C_6=\\frac{1}{7}\\binom{12}{6}=132\\).\n\nANSWER: 132"
+   },
+   {
+    "kind": "math",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 498,
+    "wall": 87.8,
+    "err": null,
+    "tail": "01\\) is divisible by 7, we need \\(110b\\) divisible by 7. Because \\(\\gcd(110,7)=1\\), \\(b\\) must be divisible by 7, so \\(b=0\\) or \\(7\\). There are 9 choices for \\(a\\), giving \\(9\\cdot2=18\\).\n\nANSWER: 18"
+   },
+   {
+    "kind": "math",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 331,
+    "wall": 46.3,
+    "err": null,
+    "tail": "This is the coupon collector problem with 6 faces: \\(6H_6 = 6\\cdot \\frac{49}{20} = 14.7\\).\n\nANSWER: 14.7"
+   },
+   {
+    "kind": "logic",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 109,
+    "wall": 12.5,
+    "err": null,
+    "tail": "ANSWER: Bob"
+   },
+   {
+    "kind": "logic",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 393,
+    "wall": 39.3,
+    "err": null,
+    "tail": "ANSWER: quarter and nickel"
+   },
+   {
+    "kind": "logic",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 120,
+    "wall": 13.2,
+    "err": null,
+    "tail": "ANSWER: 9"
+   },
+   {
+    "kind": "logic",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 98,
+    "wall": 11.1,
+    "err": null,
+    "tail": "ANSWER: Friday"
+   },
+   {
+    "kind": "logic",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 397,
+    "wall": 40.4,
+    "err": null,
+    "tail": "ANSWER: knave"
+   },
+   {
+    "kind": "logic",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 492,
+    "wall": 49.5,
+    "err": null,
+    "tail": "ANSWER: Cal"
+   },
+   {
+    "kind": "logic",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 126,
+    "wall": 13.5,
+    "err": null,
+    "tail": "ANSWER: Saturday"
+   },
+   {
+    "kind": "logic",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 625,
+    "wall": 62.3,
+    "err": null,
+    "tail": "ANSWER: Finn"
+   },
+   {
+    "kind": "code",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 305,
+    "wall": 31.0,
+    "err": null,
+    "tail": " for ch in s:\n        if ch in '([{':\n            stack.append(ch)\n        elif ch in ')]}':\n            if not stack or stack.pop() != pairs[ch]:\n                return False\n    return not stack\n```"
+   },
+   {
+    "kind": "code",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 278,
+    "wall": 29.0,
+    "err": null,
+    "tail": "[0][:]]\n    for start, end in iv[1:]:\n        if start <= merged[-1][1]:\n            merged[-1][1] = max(merged[-1][1], end)\n        else:\n            merged.append([start, end])\n    return merged\n```"
+   },
+   {
+    "kind": "code",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 463,
+    "wall": 49.1,
+    "err": null,
+    "tail": " (5, 'V'), (4, 'IV'), (1, 'I')\n    ]\n    result = []\n    for value, numeral in table:\n        while n >= value:\n            result.append(numeral)\n            n -= value\n    return ''.join(result)\n```"
+   },
+   {
+    "kind": "code",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 295,
+    "wall": 31.3,
+    "err": null,
+    "tail": "if k <= 0:\n        return []\n    words = re.findall(r\"[a-z]+\", text.lower())\n    counts = Counter(words)\n    return [w for w, _ in sorted(counts.items(), key=lambda item: (-item[1], item[0]))[:k]]\n```"
+   },
+   {
+    "kind": "code",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 1098,
+    "wall": 115.7,
+    "err": null,
+    "tail": "oken\")\n\n    if not tokens:\n        raise ValueError(\"Empty expression\")\n    result = parse_expr()\n    if pos != len(tokens):\n        raise ValueError(\"Unexpected trailing input\")\n    return result\n```"
+   },
+   {
+    "kind": "code",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 486,
+    "wall": 50.4,
+    "err": null,
+    "tail": "cache:\n            del self.cache[key]\n        self.cache[key] = value\n        self.cache.move_to_end(key)\n        while len(self.cache) > self.capacity:\n            self.cache.popitem(last=False)\n```"
+   },
+   {
+    "kind": "code",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 505,
+    "wall": 50.6,
+    "err": null,
+    "tail": "        for j, cb in enumerate(b, 1):\n            cost = 0 if ca == cb else 1\n            curr.append(min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost))\n        prev = curr\n    return prev[-1]\n```"
+   },
+   {
+    "kind": "code",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 670,
+    "wall": 69.6,
+    "err": null,
+    "tail": " r < n and s[l] == s[r]:\n            if r - l + 1 > max_len:\n                max_len = r - l + 1\n                start = l\n            l -= 1\n            r += 1\n    return s[start:start + max_len]\n```"
+   },
+   {
+    "kind": "long",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 144,
+    "wall": 168.0,
+    "err": null,
+    "tail": "ANSWER: 4721"
+   },
+   {
+    "kind": "long",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 2122,
+    "wall": 213.6,
+    "err": null,
+    "tail": "ANSWER: 40"
+   },
+   {
+    "kind": "instr",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 66,
+    "wall": 7.6,
+    "err": null,
+    "tail": "[\"red\",\"green\",\"blue\"]"
+   },
+   {
+    "kind": "instr",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 49,
+    "wall": 5.5,
+    "err": null,
+    "tail": "ACKNOWLEDGED"
+   },
+   {
+    "kind": "tool",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 54,
+    "wall": 16.1,
+    "err": null,
+    "calls": [
+     [
+      "get_garage_door_state",
+      {}
+     ]
+    ]
+   },
+   {
+    "kind": "tool",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 72,
+    "wall": 7.4,
+    "err": null,
+    "calls": [
+     [
+      "set_light",
+      {
+       "area": "kitchen",
+       "state": "off"
+      }
+     ]
+    ]
+   },
+   {
+    "kind": "tool",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 103,
+    "wall": 10.6,
+    "err": null,
+    "calls": [
+     [
+      "search_camera_events",
+      {
+       "camera": "driveway",
+       "label": "person",
+       "since_hours": 6
+      }
+     ]
+    ]
+   },
+   {
+    "kind": "tool",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 111,
+    "wall": 11.3,
+    "err": null,
+    "calls": [
+     [
+      "set_light",
+      {
+       "area": "kitchen",
+       "state": "on"
+      }
+     ],
+     [
+      "set_light",
+      {
+       "area": "living room",
+       "state": "on"
+      }
+     ]
+    ]
+   },
+   {
+    "kind": "tool",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 51,
+    "wall": 5.5,
+    "err": null,
+    "calls": []
+   },
+   {
+    "kind": "tool",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 111,
+    "wall": 11.4,
+    "err": null,
+    "calls": [
+     [
+      "search_camera_events",
+      {
+       "camera": "backyard",
+       "label": "car",
+       "since_hours": 24
+      }
+     ]
+    ]
+   }
+  ],
+  "vision": [
+   {
+    "kind": "vision",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 88,
+    "wall": 12.9,
+    "err": null
+   },
+   {
+    "kind": "vision",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 81,
+    "wall": 11.7,
+    "err": null
+   },
+   {
+    "kind": "vision",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 91,
+    "wall": 12.6,
+    "err": null
+   },
+   {
+    "kind": "vision",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 135,
+    "wall": 16.6,
+    "err": null
+   },
+   {
+    "kind": "vision",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 115,
+    "wall": 12.9,
+    "err": null
+   },
+   {
+    "kind": "vision",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 143,
+    "wall": 19.2,
+    "err": null
+   }
+  ]
+ },
+ {
+  "spec": "caveling-mini@low",
+  "model": "caveling-mini",
+  "effort": "low",
+  "started": "2026-12-02T22:24:15",
+  "quality": [
+   {
+    "kind": "math",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 111,
+    "wall": 14.5,
+    "err": null,
+    "tail": "27 pens is 9 groups of 3 pens. Each group costs $4, so 9 \u00d7 $4 = $36.\n\nANSWER: 36"
+   },
+   {
+    "kind": "math",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 183,
+    "wall": 22.1,
+    "err": null,
+    "tail": "From 9:40 to 13:15: 9:40 \u2192 13:40 is 4 hours (240 minutes), but 13:15 is 25 minutes earlier, so 240 \u2212 25 = 215 minutes.\n\nANSWER: 215 minutes"
+   },
+   {
+    "kind": "math",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 323,
+    "wall": 40.9,
+    "err": null,
+    "tail": "Multiples of 3: 6633  \nMultiples of 5: 4100  \nMultiples of 15: 1365  \n\nUnion sum: 6633 + 4100 \u2212 1365 = 9368\n\nANSWER: 9368"
+   },
+   {
+    "kind": "math",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 149,
+    "wall": 16.6,
+    "err": null,
+    "tail": "Pipe A: 240/6 = 40 L/h. Pipe B: 240/10 = 24 L/h. Net rate = 16 L/h. Time = 240/16 = 15 h.\n\nANSWER: 15 hours"
+   },
+   {
+    "kind": "math",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 149,
+    "wall": 16.0,
+    "err": null,
+    "tail": "Each machine makes 1 widget in 5 minutes, so 100 machines make 100 widgets in 5 minutes.\n\nANSWER: 5 minutes"
+   },
+   {
+    "kind": "math",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 200,
+    "wall": 20.1,
+    "err": null,
+    "tail": "360 = 2^3 \u00b7 3^2 \u00b7 5^1, so it has (3+1)(2+1)(1+1) = 24 positive divisors.\n\nANSWER: 24"
+   },
+   {
+    "kind": "math",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 136,
+    "wall": 14.2,
+    "err": null,
+    "tail": "17^3 = 4913, 13^3 = 2197, so 4913 - 2197 = 2716.\nANSWER: 2716"
+   },
+   {
+    "kind": "math",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 162,
+    "wall": 17.2,
+    "err": null,
+    "tail": "After both discounts, the price is \\(0.80 \\times 0.85 = 0.68\\) of the original, so the equivalent discount is \\(1 - 0.68 = 0.32\\).\n\nANSWER: 32%"
+   },
+   {
+    "kind": "math",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 172,
+    "wall": 17.6,
+    "err": null,
+    "tail": "Trailing zeros are determined by factors of 5:\n\u230a1000/5\u230b + \u230a1000/25\u230b + \u230a1000/125\u230b + \u230a1000/625\u230b = 200 + 40 + 8 + 1 = 249.\n\nANSWER: 249"
+   },
+   {
+    "kind": "math",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 173,
+    "wall": 17.8,
+    "err": null,
+    "tail": "By Fermat\u2019s little theorem, \\(2^{12}\\equiv 1 \\pmod{13}\\). Since \\(100\\equiv 4 \\pmod{12}\\), \\(2^{100}\\equiv 2^4=16\\equiv 3 \\pmod{13}\\).\n\nANSWER: 3"
+   },
+   {
+    "kind": "math",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 254,
+    "wall": 25.8,
+    "err": null,
+    "tail": "The number of domino tilings of a \\(2\\times n\\) rectangle follows the Fibonacci recurrence \\(a_n=a_{n-1}+a_{n-2}\\), with \\(a_1=1,a_2=2\\). Thus \\(a_{10}=89\\).\n\nANSWER: 89"
+   },
+   {
+    "kind": "math",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 437,
+    "wall": 42.8,
+    "err": null,
+    "tail": "2^50 = 1125899906842624, and the digit sum is 76.\n\nANSWER: 76"
+   },
+   {
+    "kind": "math",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 285,
+    "wall": 28.6,
+    "err": null,
+    "tail": "The number of trailing zeros in \\(n!\\) is \\(\\sum_{i\\ge1}\\lfloor n/5^i\\rfloor\\).\n\nFor \\(n=404\\): \\(80+16+3=99\\).  \nFor \\(n=405\\): \\(81+16+3=100\\).\n\nANSWER: 405"
+   },
+   {
+    "kind": "math",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 225,
+    "wall": 23.3,
+    "err": null,
+    "tail": "These are Dyck paths of semilength 6, counted by the Catalan number \\(C_6=\\frac{1}{7}\\binom{12}{6}=132\\).\n\nANSWER: 132"
+   },
+   {
+    "kind": "math",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 377,
+    "wall": 37.2,
+    "err": null,
+    "tail": " 1001a + 110b\\).  \nModulo 7: \\(1001a \\equiv 0\\), and \\(110b \\equiv 5b\\), so \\(5b \\equiv 0 \\pmod 7\\), hence \\(b \\equiv 0 \\pmod 7\\).  \nThus \\(b=0\\) or \\(7\\), with \\(a=1..9\\): \\(9\\cdot2=18\\).\n\nANSWER: 18"
+   },
+   {
+    "kind": "math",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 230,
+    "wall": 23.6,
+    "err": null,
+    "tail": "Coupon collector: \\(6\\left(1+\\frac12+\\frac13+\\frac14+\\frac15+\\frac16\\right)=6(2.45)=14.7\\).\n\nANSWER: 14.7"
+   },
+   {
+    "kind": "logic",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 99,
+    "wall": 11.3,
+    "err": null,
+    "tail": "ANSWER: Bob"
+   },
+   {
+    "kind": "logic",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 248,
+    "wall": 25.5,
+    "err": null,
+    "tail": "ANSWER: quarter and nickel"
+   },
+   {
+    "kind": "logic",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 104,
+    "wall": 11.7,
+    "err": null,
+    "tail": "ANSWER: 9"
+   },
+   {
+    "kind": "logic",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 71,
+    "wall": 9.1,
+    "err": null,
+    "tail": "ANSWER: Friday"
+   },
+   {
+    "kind": "logic",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 287,
+    "wall": 35.3,
+    "err": null,
+    "tail": "ANSWER: knave"
+   },
+   {
+    "kind": "logic",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 366,
+    "wall": 61.3,
+    "err": null,
+    "tail": "ANSWER: Cal"
+   },
+   {
+    "kind": "logic",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 73,
+    "wall": 23.1,
+    "err": null,
+    "tail": "ANSWER: Saturday"
+   },
+   {
+    "kind": "logic",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 435,
+    "wall": 89.9,
+    "err": null,
+    "tail": "ANSWER: Finn"
+   },
+   {
+    "kind": "code",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 181,
+    "wall": 38.8,
+    "err": null,
+    "tail": " for ch in s:\n        if ch in '([{':\n            stack.append(ch)\n        elif ch in ')]}':\n            if not stack or stack.pop() != pairs[ch]:\n                return False\n    return not stack\n```"
+   },
+   {
+    "kind": "code",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 212,
+    "wall": 41.8,
+    "err": null,
+    "tail": "[0][:]]\n    for start, end in iv[1:]:\n        if start <= merged[-1][1]:\n            merged[-1][1] = max(merged[-1][1], end)\n        else:\n            merged.append([start, end])\n    return merged\n```"
+   },
+   {
+    "kind": "code",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 334,
+    "wall": 64.7,
+    "err": null,
+    "tail": "'XL'),\n        (10, 'X'), (9, 'IX'), (5, 'V'), (4, 'IV'), (1, 'I')\n    ]\n    s = []\n    for v, sym in vals:\n        while n >= v:\n            s.append(sym)\n            n -= v\n    return ''.join(s)\n```"
+   },
+   {
+    "kind": "code",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 287,
+    "wall": 54.5,
+    "err": null,
+    "tail": "t[str]:\n    if k <= 0:\n        return []\n    counts = Counter(re.findall(r\"[a-z]+\", text.lower()))\n    return [word for word, _ in sorted(counts.items(), key=lambda item: (-item[1], item[0]))[:k]]\n```"
+   },
+   {
+    "kind": "code",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 1199,
+    "wall": 268.7,
+    "err": null,
+    "tail": "raise ValueError(\"expected number\")\n        return int(s[start:i])\n\n    skip()\n    result = parse_expr()\n    skip()\n    if i != n:\n        raise ValueError(\"trailing characters\")\n    return result\n```"
+   },
+   {
+    "kind": "code",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 404,
+    "wall": 75.3,
+    "err": null,
+    "tail": "cache:\n            del self.cache[key]\n        self.cache[key] = value\n        self.cache.move_to_end(key)\n        while len(self.cache) > self.capacity:\n            self.cache.popitem(last=False)\n```"
+   },
+   {
+    "kind": "code",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 205,
+    "wall": 44.6,
+    "err": null,
+    "tail": "    for j, cb in enumerate(b, 1):\n            cost = 0 if ca == cb else 1\n            curr.append(min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost))\n        prev = curr\n    return prev[len(b)]\n```"
+   },
+   {
+    "kind": "code",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 391,
+    "wall": 75.7,
+    "err": null,
+    "tail": "       r += 1\n        return s[l + 1:r]\n\n    for i in range(n):\n        for sub in (expand(i, i), expand(i, i + 1)):\n            if len(sub) > len(best):\n                best = sub\n    return best\n```"
+   },
+   {
+    "kind": "long",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 86,
+    "wall": 193.1,
+    "err": null,
+    "tail": "ANSWER: 4721"
+   },
+   {
+    "kind": "long",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 1091,
+    "wall": 229.8,
+    "err": null,
+    "tail": "ANSWER: 40"
+   },
+   {
+    "kind": "instr",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 66,
+    "wall": 20.6,
+    "err": null,
+    "tail": "[\"red\",\"green\",\"blue\"]"
+   },
+   {
+    "kind": "instr",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 58,
+    "wall": 18.7,
+    "err": null,
+    "tail": "ACKNOWLEDGED"
+   },
+   {
+    "kind": "tool",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 54,
+    "wall": 26.4,
+    "err": null,
+    "calls": [
+     [
+      "get_garage_door_state",
+      {}
+     ]
+    ]
+   },
+   {
+    "kind": "tool",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 65,
+    "wall": 12.1,
+    "err": null,
+    "calls": [
+     [
+      "set_light",
+      {
+       "area": "kitchen",
+       "state": "off"
+      }
+     ]
+    ]
+   },
+   {
+    "kind": "tool",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 91,
+    "wall": 20.6,
+    "err": null,
+    "calls": [
+     [
+      "search_camera_events",
+      {
+       "camera": "driveway",
+       "label": "person",
+       "since_hours": 6
+      }
+     ]
+    ]
+   },
+   {
+    "kind": "tool",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 107,
+    "wall": 20.4,
+    "err": null,
+    "calls": [
+     [
+      "set_light",
+      {
+       "area": "kitchen",
+       "state": "on"
+      }
+     ],
+     [
+      "set_light",
+      {
+       "area": "living room",
+       "state": "on"
+      }
+     ]
+    ]
+   },
+   {
+    "kind": "tool",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 41,
+    "wall": 15.6,
+    "err": null,
+    "calls": []
+   },
+   {
+    "kind": "tool",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 101,
+    "wall": 10.6,
+    "err": null,
+    "calls": [
+     [
+      "search_camera_events",
+      {
+       "camera": "backyard",
+       "label": "car",
+       "since_hours": 24
+      }
+     ]
+    ]
+   }
+  ],
+  "vision": [
+   {
+    "kind": "vision",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 36,
+    "wall": 8.4,
+    "err": null
+   },
+   {
+    "kind": "vision",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 88,
+    "wall": 14.0,
+    "err": null
+   },
+   {
+    "kind": "vision",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 79,
+    "wall": 12.8,
+    "err": null
+   },
+   {
+    "kind": "vision",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 103,
+    "wall": 15.3,
+    "err": null
+   },
+   {
+    "kind": "vision",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 93,
+    "wall": 11.5,
+    "err": null
+   },
+   {
+    "kind": "vision",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 101,
+    "wall": 13.3,
+    "err": null
+   }
+  ]
+ }
+]

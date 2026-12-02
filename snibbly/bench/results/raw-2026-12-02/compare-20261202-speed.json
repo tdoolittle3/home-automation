@@ -1,0 +1,56 @@
+[
+ {
+  "spec": "caveling-mini",
+  "model": "caveling-mini",
+  "effort": null,
+  "started": "2026-12-02T21:38:16",
+  "load_and_first_s": 22.5,
+  "speed": [
+   {
+    "prompt_n": 2861,
+    "prefill_tps": 31.289581224553906,
+    "decode_tps": 10.084424428509736,
+    "completion_tokens": 256
+   },
+   {
+    "prompt_n": 2861,
+    "prefill_tps": 33.5836400320229,
+    "decode_tps": 10.153460193717669,
+    "completion_tokens": 256
+   },
+   {
+    "prompt_n": 2861,
+    "prefill_tps": 33.0612626004896,
+    "decode_tps": 10.155902259915267,
+    "completion_tokens": 256
+   }
+  ]
+ },
+ {
+  "spec": "inkling-mini",
+  "model": "inkling-mini",
+  "effort": null,
+  "started": "2026-12-02T21:44:17",
+  "load_and_first_s": 19.5,
+  "speed": [
+   {
+    "prompt_n": 2861,
+    "prefill_tps": 20.26300818018561,
+    "decode_tps": 10.629950013389568,
+    "completion_tokens": 256
+   },
+   {
+    "prompt_n": 2861,
+    "prefill_tps": 20.2891262183209,
+    "decode_tps": 10.605634553207283,
+    "completion_tokens": 256
+   },
+   {
+    "prompt_n": 2861,
+    "prefill_tps": 20.173602700546624,
+    "decode_tps": 10.484977925420887,
+    "completion_tokens": 256
+   }
+  ]
+ }
+]

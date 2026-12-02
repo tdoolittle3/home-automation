@@ -1,0 +1,10 @@
+{
+ "kind": "math",
+ "tier": "easy",
+ "ok": true,
+ "tokens": 110,
+ "wall": 19.1,
+ "err": null,
+ "tail": "27 pens is 9 groups of 3 pens. Each group costs $4, so 9 \u00d7 $4 = $36.\n\nANSWER: 36",
+ "note": "retry 2026-12-02: first attempt hit a load race with vlm-8b (HTTP 500)"
+}

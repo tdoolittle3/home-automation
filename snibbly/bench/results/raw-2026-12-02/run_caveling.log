@@ -1,0 +1,9 @@
+[21:36:41] download done
+-rw-rw-r-- 1 thomas thomas 18398579616 Dec  2 21:25 /opt/models/Caveling-2-Mini-Q4_K_M.gguf
+-rw-rw-r-- 1 thomas thomas   641806400 Dec  2 21:29 /opt/models/mmproj-Caveling-2-Mini-BF16.gguf
+[21:36:41] waiting for the box to be idle 10 min
+[21:38:02] box idle 10 min, starting
+[21:38:02] config deployed
+[21:38:12] speed (captioner paused)
+[21:52:54] speed done; quality+vision
+[22:56:48] ALL DONE rc=0
