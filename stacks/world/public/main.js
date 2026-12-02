@@ -15,8 +15,9 @@
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { resolveWorld, resolveSpec, resolvedKey, blobRefs, halfExtents, boxFallbackOffset } from './spec.js';
-import { buildMeshes, material, setSdfSteps } from './build.js';
+import { buildMeshes, setSdfSteps } from './build.js';
 import { createControls } from './controls.js';
+import { createAmbience, landmarkMesh } from './ambience.js';
 
 const STEP = 1 / 60;
 const WALK_SPEED = 4.5;
@@ -86,41 +87,15 @@ renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
 
 const scene = new THREE.Scene();
-const SKY = new THREE.Color('#8ec5e8');
-scene.background = SKY;
-scene.fog = new THREE.Fog(SKY, 60, 180);
 
 const camera = new THREE.PerspectiveCamera(75, 1, 0.05, 400);
 camera.rotation.order = 'YXZ';
 
-scene.add(new THREE.HemisphereLight('#dff1ff', '#55703a', 1.1));
-const sun = new THREE.DirectionalLight('#fff4e0', 2.0);
-sun.castShadow = true;
-sun.shadow.mapSize.set(touchDevice ? 1024 : 2048, touchDevice ? 1024 : 2048);
-Object.assign(sun.shadow.camera, { left: -40, right: 40, top: 40, bottom: -40, near: 1, far: 150 });
-sun.shadow.bias = -0.0005;
-scene.add(sun, sun.target);
-
-// Low-poly ground: a coarse grid with a little height noise for the faceted
-// look. Visual only — physics uses a flat slab, and the noise is kept small
-// (±4 cm) so feet don't visibly float or sink.
-{
-  const g = new THREE.PlaneGeometry(400, 400, 80, 80);
-  g.rotateX(-Math.PI / 2);
-  const pos = g.attributes.position;
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i);
-    const z = pos.getZ(i);
-    pos.setY(i, (Math.sin(x * 1.7 + z * 0.9) + Math.cos(z * 1.3 - x * 0.6)) * 0.02);
-  }
-  g.computeVertexNormals();
-  const ground = new THREE.Mesh(
-    g,
-    new THREE.MeshStandardMaterial({ color: '#6aa84f', flatShading: true, roughness: 1 }),
-  );
-  ground.receiveShadow = true;
-  scene.add(ground);
-}
+// Sky dome, haze, lights, ground and drifting motes (ambience.js). The ground
+// is visual only — physics uses the flat slab below, and the mesh's height
+// noise is kept small (±4 cm) so feet don't visibly float or sink.
+const ambience = createAmbience(scene, { touchDevice, pixelRatio: renderer.getPixelRatio() });
+const { sun } = ambience;
 
 function resize() {
   const w = window.innerWidth;
@@ -359,17 +334,13 @@ function removeAsset(entry) {
   scene.remove(entry.group);
 }
 
-const LANDMARK_STYLE = {
-  pond: { color: '#3d85c6', y: 0.03 },
-  plaza: { color: '#b7b7b7', y: 0.02 },
-  path: { color: '#c9a66b', y: 0.015 },
-};
+const LANDMARK_Y = { pond: 0.03, plaza: 0.02, path: 0.015 };
 
 function buildLandmark(name, lm) {
-  const style = LANDMARK_STYLE[lm.kind];
-  if (!style || !lm.radius) return null; // "marker" and friends: named point only
-  const mesh = new THREE.Mesh(new THREE.CylinderGeometry(lm.radius, lm.radius, 0.04, 20), material(style.color));
-  mesh.position.set(lm.at[0], style.y, lm.at[1]);
+  const y = LANDMARK_Y[lm.kind];
+  if (y === undefined || !lm.radius) return null; // "marker" and friends: named point only
+  const mesh = landmarkMesh(lm.kind, lm.radius);
+  mesh.position.set(lm.at[0], y, lm.at[1]);
   mesh.receiveShadow = true;
   mesh.name = `landmark:${name}`;
   scene.add(mesh);
@@ -380,7 +351,7 @@ function setLandmarks(landmarks) {
   const key = JSON.stringify(landmarks);
   if (key === live.landmarksKey) return;
   for (const m of live.landmarks) {
-    m.geometry.dispose();
+    m.traverse((o) => o.geometry?.dispose()); // disc + its glowing rim
     scene.remove(m);
   }
   live.landmarks = [];
@@ -1033,6 +1004,7 @@ function frame(ms) {
   // Shadow frustum follows the player so shadows work anywhere in the world.
   sun.position.set(p.x + 30, 60, p.z + 20);
   sun.target.position.set(p.x, 0, p.z);
+  ambience.update(t, camera);
 
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
