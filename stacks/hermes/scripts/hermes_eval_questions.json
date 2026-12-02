@@ -80,6 +80,15 @@
       "truth": {"fn": "world_asset", "name": "eval_vibe"},
       "checks": {"tools_all": ["skill_view"], "tools_any": ["mcp__worldsmith__draw_curves", "mcp__worldsmith__build_sdf"], "tools_none": ["ha_", "mcp__vision__", "execute_code"],
                  "asset_placed": true, "shapes_any": ["flow"], "original": true}
+    },
+    {
+      "id": "world_fractal",
+      "why": "Fractal mode end to end (docs/world.md 'Fractal mode: grow_fractal'): Hermes writes its own motif(s) + child(k, p) rule, mcp__worldsmith__grow_fractal repeats it level by level into an animated flow part with merged stand-ins. Fails if routing, the skill, the fractal wrapper or the raised flow strand limit regress. eval_* assets are swept an hour after they appear.",
+      "prompt": "In the 3D world, grow a self-similar fractal that feels like frost spreading across glass, near the pond. Name it eval_fractal. Just make it and place it, don't ask me to confirm.",
+      "timeout": 1500,
+      "truth": {"fn": "world_asset", "name": "eval_fractal"},
+      "checks": {"tools_all": ["skill_view", "mcp__worldsmith__grow_fractal"], "tools_none": ["ha_", "mcp__vision__", "execute_code"],
+                 "asset_placed": true, "shapes_any": ["flow"], "original": true}
     }
   ]
 }

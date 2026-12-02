@@ -460,7 +460,7 @@ function checkShape(errs, where, p, inOf) {
       if (!isVec(p.size, 3)) errs.push(`${where}: flow needs size [x, y, z] (the box its animation stays in)`);
       else p.size.forEach((v, k) => checkDim(errs, where, `size[${k}]`, v));
       for (const e of flowGlslErrors(p.glsl)) errs.push(`${where}: ${e}`);
-      checkIntIn(errs, where, 'strands', p.strands, 1, 16);
+      checkIntIn(errs, where, 'strands', p.strands, 1, 256); // draw_curves sends <= 16, grow_fractal <= 256
       checkIntIn(errs, where, 'samples', p.samples, 2, LIMITS.points);
       if (!Array.isArray(p.sides) || p.sides.length !== p.strands || !p.sides.every((n) => Number.isInteger(n) && n >= 3 && n <= 32))
         errs.push(`${where}: sides must list one whole number 3..32 per strand`);

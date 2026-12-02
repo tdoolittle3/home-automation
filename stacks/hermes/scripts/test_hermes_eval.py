@@ -356,7 +356,9 @@ def test_turn_latencies_leave_tool_time_out():
 def test_world_vibe_case_expects_draw_curves_and_a_flow_part():
     q = {x["id"]: x for x in json.load(open(he.QUESTIONS, encoding="utf-8"))["questions"]}
     world = [x["id"] for x in q.values() if x.get("truth", {}).get("fn") == "world_asset"]
-    assert world == ["world_vibe"], world  # vibe mode is the only way Hermes builds
+    assert world == ["world_vibe", "world_fractal"], world  # the formula tools are the only way Hermes builds
+    f = q["world_fractal"]
+    assert f["checks"]["tools_all"] == ["skill_view", "mcp__worldsmith__grow_fractal"] and f["timeout"] == 1500
     c = q["world_vibe"]
     assert c["timeout"] == 1200 and c["checks"]["tools_all"] == ["skill_view"]
     assert c["checks"]["tools_any"] == ["mcp__worldsmith__draw_curves", "mcp__worldsmith__build_sdf"]

@@ -827,11 +827,15 @@ class _FuncCompiler:
 
     def check_name(self, node, name):
         if name in RESERVED or name.startswith("_") or "__" in name:
+            if name == "t":
+                raise self.err(node, "`t` is reserved: the built-in time in seconds (read it, never assign it); name your "
+                                     "variable something else, e.g. `u` or `phase`")
             raise self.err(node, f"`{name}` is reserved; pick another name")
         if name in MEANING_CONSTS:
             raise self.err(node, f"`{name}` is a meaning number (read it, don't assign it); pick another name")
         if name in self.prog.funcs:
-            raise self.err(node, f"`{name}` is a function name; pick another variable name")
+            alt = {"radius": "r", "curve": "pos", "color": "col", "sdf": "d"}.get(name, name + "_v")
+            raise self.err(node, f"`{name}` is a function name; call the variable something else, e.g. `{alt}`")
 
     # ------------------------------------------------------------ expressions
 
@@ -911,6 +915,9 @@ class _FuncCompiler:
             return Expr(a.type, f"({c.glsl} ? {a.glsl} : {b.glsl})",
                         lambda env: _where(w, ec(env), ea(env), eb(env)))
         if isinstance(e, ast.Attribute):
+            if _module_prefix(e) and e.attr in ("pi", "PI", "tau"):
+                v = math.tau if e.attr == "tau" else math.pi
+                return Expr(FLOAT, _fmt(v), lambda env, v=v: v)
             base = self.expr(e.value)
             return self.swizzle(e, base, e.attr)
         if isinstance(e, ast.Call):
@@ -957,8 +964,18 @@ class _FuncCompiler:
         return Expr(typ, f"({a.glsl} {g} {b.glsl})", lambda env: _cw(fn, ea(env), eb(env)))
 
     def call(self, e):
+        if isinstance(e.func, ast.Attribute) and _module_prefix(e.func):
+            if e.func.attr in BUILTINS or e.func.attr in self.prog.funcs:
+                e = ast.Call(func=ast.Name(id=e.func.attr, ctx=ast.Load()), args=e.args, keywords=e.keywords,
+                             lineno=getattr(e, "lineno", 1), col_offset=getattr(e, "col_offset", 0))
+            else:
+                raise self.err(e, f"no modules: write `{e.func.attr}(...)` if it exists; every function is "
+                                  "built in (sin cos sqrt pow mix noise ...)")
+        if isinstance(e.func, ast.Attribute):
+            raise self.err(e, f"`.{e.func.attr}(...)` is not a call here: there are no methods; call functions by "
+                              "name, e.g. length(v), normalize(v)")
         if not isinstance(e.func, ast.Name):
-            raise self.err(e, "call functions by name, e.g. sdBox(p, vec3(1.0, 1.0, 1.0))")
+            raise self.err(e, "call functions by name, e.g. sin(x) or length(v)")
         if e.keywords:
             raise self.err(e, "no keyword arguments; pass arguments in order")
         name = e.func.id
@@ -991,6 +1008,11 @@ class _FuncCompiler:
             raise self.err(e, "range() only in `for i in range(N)`")
         known = list(BUILTINS) + list(self.prog.funcs)
         raise self.err(e, f"unknown function {name}{_close(name, known)}")
+
+
+def _module_prefix(node):
+    """math.x / np.x / numpy.x: a module name the language doesn't have."""
+    return isinstance(node.value, ast.Name) and node.value.id in ("math", "np", "numpy")
 
 
 def _where(w, c, a, b):

@@ -23,12 +23,13 @@ functions, told apart by their index `i`. Think fluid, wavy, alive.
 1. If the user names a place, `mcp__worldsmith__describe_world` for its
    landmark name (else `near` = "plaza").
 2. `mcp__worldsmith__inspire(tool)` gives a random handful of well-known
-   geometric ideas (curves, spirals, surfaces, folds ...): recall
-   them and combine 1 to 3 with the meaning, in your own way (or none).
-3. MEANING, then PLAN, as comments (see "Meaning first"): one
-   `# MEANING:` line, then AT MOST 6 short PLAN lines (never repeat a
-   line): the waves on each axis, how strands differ (use `i`), the
-   thickness profile, how it moves with `t`, colour.
+   geometric ideas (curves, spirals, surfaces, folds ...): pick 1 or 2,
+   recall how they are built, and combine them with the meaning.
+3. Comments first: one `# MEANING:` line (see "Meaning first"), one
+   `# IDEAS:` line naming the 1 or 2 concepts you build in (if it is
+   missing the tool assigns two), then AT MOST 6 short PLAN lines: how
+   the ideas become the path, the waves on each axis, how strands differ
+   (use `i`), the thickness, how it moves with `t`, colour.
 4. Call `mcp__worldsmith__draw_curves(name, code, strands, intent)`;
    `code` = your comments + the functions; `strands` 1..16; `intent` =
    the user's words. Optional: `density` 0..1 (0 wire-thin, 1 packed;
@@ -154,6 +155,28 @@ bulges travel along the strands.
 | `hash3(v)` | random 0..1 per vec3 (`hash3(vec3(i, 0.0, 0.0))` per strand) |
 | `radians(deg)` | degrees to radians |
 | `meaning(k)` | the words' k-th meaning number, -1..1 (k = 0..15) |
+
+## Fractal mode: self-similar rules
+
+For frost, crystals, branching growth, detail that repeats inside itself:
+`mcp__worldsmith__grow_fractal(name, code, copies, depth, intent, levels)`.
+You write the rule; the tool repeats it level after level:
+
+```
+def motif(s):             # -> vec3: the piece every copy is made of (s 0..1, ~1 long)
+def child(k, p):          # -> vec3: where copy k (0..copies-1) puts point p of its parent
+def thickness(level, s):  # -> float: tube radius in motif units (shrinks with each copy)
+def tint(level, s):       # optional -> vec3
+```
+
+- `child` usually shrinks (`0.3..0.7 * p`), turns (`rotateX/Y/Z` by an
+  angle that depends on `k`) and shifts (adds an offset): differently
+  for every `k`.
+- copies^depth pieces, at most 256. `levels="all"` draws every level
+  (branching), `"leaves"` only the deepest (each piece replaced).
+- `t` in `child` (a slow turn, a breathing scale) animates every level;
+  let `mood_*` / `meaning(k)` set angles, scales or spacing.
+- `inspire("grow_fractal")` draws known self-similar rules.
 
 ## SDF mode: one intricate solid
 
