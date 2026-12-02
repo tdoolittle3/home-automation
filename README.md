@@ -56,6 +56,7 @@ in over Tailscale.
 | **Automations** (n8n) | `http://192.168.0.13:5678` | |
 | **Dev agents** (Collie) | `https://ladybird.tail0e6756.ts.net:8787` | tailnet only, via `tailscale serve` — the phone UI for the devbox coding agents ([devbox.md](docs/devbox.md)) |
 | **3D world** | `http://192.168.0.13:8770` | walk/fly, phone or desktop — change it through the validated write API (or edit `data/world.json`) and it updates live; `/api/preview/<asset>` renders thumbnails ([world.md](docs/world.md)) |
+| **Semantic plant** | `http://192.168.0.13:8774` | type text, a 3D plant grows from its embeddings; hover shows which sentence grew what. App repo [semantic-plant](https://github.com/tdoolittle3/semantic-plant) ([plant.md](docs/plant.md)) |
 | **TV alert bus** (ntfy) | `http://192.168.0.13:8090` | LAN only, token auth — TV banners, not phone alerts ([tv-fleet.md](docs/tv-fleet.md)) |
 | **Aircraft map** (tar1090) | `http://192.168.0.13:8080` | [setup notes](docs/sdr.md) |
 | **File share** (Samba) | `//192.168.0.13/files` | serves `/srv/storage/files` |
@@ -136,6 +137,7 @@ Full notes, the hardware inventory and what is still unconfirmed: [system atlas]
 | the LoRa mesh node | [meshtastic.md](docs/meshtastic.md) |
 | run coding agents on the server | [devbox.md](docs/devbox.md) — herdr, pi, collie, the phone workflow |
 | build things in the 3D world | [world.md](docs/world.md) — asset spec, controls, worldsmith (Hermes builds from Telegram) |
+| deploy / update the semantic plant | [plant.md](docs/plant.md) — image pin, Renovate bump, data files |
 | add a TV, or change what the TVs show | [tv-fleet.md](docs/tv-fleet.md) — inventory, provisioning, watchdog, ntfy topics + priorities |
 
 ## The machines

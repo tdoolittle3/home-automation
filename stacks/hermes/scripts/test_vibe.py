@@ -318,3 +318,49 @@ def test_meaning_glsl_passes_the_world_validator(tmp_path, meaning):
     assert p.returncode == 0, p.stderr
     res = json.loads(p.stdout)
     assert not isinstance(res["v_meaning"], list), res
+
+
+# ---------------------------------------------------------------- round-4 fixes
+
+RING = """
+def curve(i, s):
+    a = 2.0 * pi * 1.5 * s + i
+    return vec3(3.0 * cos(a), 0.2 * sin(2.0 * pi * 4.0 * s), 3.0 * sin(a))
+
+def radius(i, s):
+    return 0.2
+"""
+
+
+def test_a_single_ring_is_called_a_ring():
+    r = V.check(RING, 3)
+    w = " | ".join(r["warnings"])
+    assert "goes round one ring or coil" in w and r["stats"]["coil_steady"] > V.COIL_STEADY, w
+
+
+def test_good_functions_are_not_a_ring():
+    r = V.check(GOOD, 4)
+    assert not [w for w in r["warnings"] if "ring or coil" in w], r["warnings"]
+
+
+def test_a_flat_axis_gets_its_own_warning_even_with_too_few_waves():
+    flat_z = "def curve(i, s):\n    return vec3(sin(2.0 * pi * 2.0 * s + i), cos(2.0 * pi * 1.5 * s), 0.3 * s)\n" \
+             "def radius(i, s):\n    return 0.1\n"
+    w = " | ".join(V.check(flat_z, 2)["warnings"])
+    assert "z never turns back" in w and "barely wave" in w, w
+
+
+def test_python_habits_compile_or_explain_themselves():
+    mathy = "def curve(i, s):\n    return vec3(math.cos(2.0 * math.pi * s), np.sin(s), s)\n" \
+            "def radius(i, s):\n    return 0.1\n"
+    assert V.check(mathy, 1)["ok"]
+    for code, needle in [
+        ("def curve(i, s):\n    t = s * 2.0\n    return vec3(t)\ndef radius(i, s):\n    return 0.1\n",
+         "`t` is reserved: the built-in time"),
+        ("def curve(i, s):\n    radius = 2.0\n    return vec3(s * radius)\ndef radius(i, s):\n    return 0.1\n",
+         "e.g. `r`"),
+        ("def curve(i, s):\n    return vec3(math.lerp(s, 1.0, 0.5))\ndef radius(i, s):\n    return 0.1\n",
+         "no modules"),
+    ]:
+        r = V.check(code, 1)
+        assert not r["ok"] and needle in r["problems"][0], r["problems"]

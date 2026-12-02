@@ -138,7 +138,7 @@ PLACE_MIN_SCORE = int(env("WORLDSMITH_PLACE_MIN_SCORE", "5"))
 # What a generator may import from worldgen: the toolkit's own modules. The
 # reference recipes and the preset modules they replaced are refused before
 # anything runs (and aren't in the runner image either).
-TOOLKIT_MODULES = frozenset({"spec", "geometry", "blob", "lsystem", "noise", "grid", "color", "accel", "sdf", "vibe"})
+TOOLKIT_MODULES = frozenset({"spec", "geometry", "blob", "lsystem", "noise", "grid", "color", "accel", "sdf", "vibe", "fractal"})
 # The MCP port refuses requests from these hosts' addresses: the runner shares
 # a network with worldsmith, and the agent's generator code must not call the
 # build tools itself (it could place things with no preview, no budget sense).
@@ -197,7 +197,8 @@ server = MCPServer("worldsmith", instructions=(
     "Builds in the household's 3D world "
     f"({WORLD_PUBLIC_URL}). Everything you make there is YOUR OWN maths, never an object: "
     "mcp__worldsmith__draw_curves (flowing, animated tubes from `def curve(i, s)` + `def radius(i, s)`) or "
-    "mcp__worldsmith__build_sdf (one intricate solid from `def sdf(p)`). FIRST load the card: "
+    "mcp__worldsmith__build_sdf (one intricate solid from `def sdf(p)`) or mcp__worldsmith__grow_fractal "
+    "(self-similar copies from `def motif(s)` + `def child(k, p)`). FIRST load the card: "
     "skill_view(\"world-builder\"). The formula language is Python syntax but NOT Python: no `if` blocks "
     "(use `a if c else b`), no lists, ONE `return` as the last line, write 1.0 not 1, t = time (never a "
     "variable). Start the code with `# MEANING:` the request's qualities -> your parameters; draw the "
@@ -1775,11 +1776,67 @@ def _comment_free(code):
     return "\n".join(line.split("#", 1)[0] for line in str(code or "").splitlines())
 
 
-def _formula_extra_warnings(code, meaning_real):
+def _formula_extra_warnings(code, meaning_real, name=None, tool="draw_curves"):
     out = [] if MEANING_RE.search(code or "") else [MEANING_WARNING]
     if meaning_real and not MEANING_USE_RE.search(_comment_free(code)):
         out.append(MEANING_UNUSED_WARNING)
+    if name:
+        w = ideas_warning(name, tool, code)
+        if w:
+            out.append(w)
     return out
+
+
+# ---- IDEAS: known geometric concepts the piece builds in (inspiration.py).
+# The 2026-12-02 runs called inspire and then ignored the draw, so the code
+# must name 1-2 concepts in an `# IDEAS:` line; without one, worldsmith
+# assigns two at random to that piece (kept for its later rounds) and holds
+# placement until the line is there.
+
+IDEAS_RE = re.compile(r"^\s*#\s*IDEAS?\s*:(.*)$", re.M | re.I)
+_GENERIC_WORDS = {"curve", "curves", "surface", "surfaces", "spiral", "spirals", "symmetry", "proportions",
+                  "counts", "pattern", "repetition", "operations", "classic", "closed", "strange", "attractor",
+                  "domain"}
+_assigned_ideas = collections.OrderedDict()
+
+
+def _idea_keys(entry_name):
+    main = re.sub(r"\(.*?\)", "", entry_name).strip().lower()
+    words = [w for w in re.findall(r"[a-z']{5,}", main) if w not in _GENERIC_WORDS]
+    return main, words
+
+
+def named_ideas(line):
+    """Library entries an IDEAS line names (full name, or a distinctive word of it)."""
+    low = (line or "").lower()
+    out = []
+    for e in INS.LIBRARY:
+        main, words = _idea_keys(e[0])
+        if main in low or any(re.search(rf"\b{re.escape(w)}\b", low) for w in words):
+            out.append(e[0])
+    return out
+
+
+def assigned_ideas(name, tool):
+    key = (name, tool)
+    if key not in _assigned_ideas:
+        _assigned_ideas[key] = INS.draw(tool, 2)
+        while len(_assigned_ideas) > 512:
+            _assigned_ideas.popitem(last=False)
+    return _assigned_ideas[key]
+
+
+def ideas_warning(name, tool, code):
+    m = IDEAS_RE.search(code or "")
+    if m and named_ideas(m.group(1)):
+        return None
+    picks = assigned_ideas(name, tool)
+    pair = " + ".join(f"{n} ({idea})" for n, _, _, idea in picks)
+    head = ("your `# IDEAS:` line names no concept I know" if m else
+            "start the code (after # MEANING) with an `# IDEAS:` line naming the 1 or 2 known geometric concepts "
+            "you build in")
+    return (f"{head}. For this piece: {pair}. Recall them and weave them into your functions your own way, "
+            "driven by the meaning; or name others from inspire")
 
 
 # ---------------------------------------------------------------- build_sdf
@@ -1885,7 +1942,7 @@ def _build_sdf(name, formula, bounds, intent, brief="", near="plaza", offset=Non
     if err:
         return {"ok": False, "stage": "check", "error": err, "next": f"fix that and {again}",
                 "recap": LANGUAGE_RECAP}
-    extra = _formula_extra_warnings(formula, mreal)
+    extra = _formula_extra_warnings(formula, mreal, n, "build_sdf")
     d = _build(n, script, intent, brief, place, force, views, tool="build_sdf", critique=False,
                place_gate=_hold_until_clean("build_sdf", again, extra, SDF_WARNING_TAG))
     d["meaning"] = mline
@@ -1933,7 +1990,8 @@ DRAW_CURVES_DOC = (
     "`def color(i, s):` -> vec3 rgb 0..1; i = strand 0..N-1, s = 0..1 along it, t = time in s. Formula "
     "language, not Python: no `if` blocks (use `a if c else b`), no lists, ONE return last. x, y AND z "
     "each a sum of 2-4 sines of s, uneven frequencies; t in the phases; radius wobbles."
-    "\n\nStart code with `# MEANING: <qualities of the request> -> <what each sets>`, then a PLAN comment "
+    "\n\nStart code with `# MEANING: <qualities of the request> -> <what each sets>`, then `# IDEAS: <1-2 "
+    "known geometric concepts you combine, from inspire>`, then a PLAN comment "
     "(at most 6 lines), then the functions. intent = the user's own words plus the vibe: they are embedded "
     "into numbers your code may use, mood_energy mood_weight mood_rise mood_tangle mood_warmth mood_bright "
     "and meaning(k) for k = 0..15 (all -1..1; the result lists them). strands = how many, 1..16. "
@@ -2057,7 +2115,7 @@ def _draw_curves(name, code, strands, intent="", density=None, near="plaza", off
     if err:
         return {"ok": False, "stage": "check", "error": err, "next": f"fix that and {again}",
                 "recap": LANGUAGE_RECAP}
-    extra = _formula_extra_warnings(code, mreal)
+    extra = _formula_extra_warnings(code, mreal, n, "draw_curves")
     d = _build(n, script, intent, "", place, force, views, tool="draw_curves", critique=False,
                place_gate=_hold_until_clean("draw_curves", again, extra, VIBE_WARNING_TAG))
     d["meaning"] = mline
@@ -2086,6 +2144,121 @@ def draw_curves(name: str, code: str, strands: int, intent: str, density: float 
     return formula_text(_draw_curves(name, code, strands, intent, density, near, offset, place, force))
 
 
+# ---------------------------------------------------------------- grow_fractal
+# Fractal mode (docs/world.md "Fractal mode: grow_fractal"): the model writes
+# motif(s) + child(k, p) + thickness(level, s) (+ tint); worldgen.fractal
+# writes that rule into curve/radius/color (one strand per copy, up to 256)
+# and reuses vibe's compiler, fit, stand-ins and animated flow part. Same
+# runner isolation, MEANING / IDEAS / meaning numbers, warnings and hold.
+
+FRACTAL_LEVELS = ("all", "leaves")
+
+GROW_FRACTAL_DOC = (
+    "Grow a self-similar fractal from YOUR rule (load skill_view(\"world-builder\") first). code: "
+    "`def motif(s):` -> vec3 (the piece every copy is made of, s 0..1, about 1 long), `def child(k, p):` "
+    "-> vec3 (where copy k = 0..copies-1 puts point p of its parent: shrink, turn, shift), `def "
+    "thickness(level, s):` -> float, optional `def tint(level, s):` -> vec3. Formula language, not Python: "
+    "no `if` blocks (use `a if c else b`), ONE return last, t = time. copies 1..8, depth 1..6."
+    "\n\nStart code with `# MEANING: ...` and `# IDEAS: <1-2 known concepts, inspire(\"grow_fractal\")>`, "
+    "then a short PLAN. levels = \"all\" (every level drawn: branching forms) or \"leaves\" (only the "
+    "deepest: curves that replace each piece). At most 256 pieces (copies^depth). Thickness is in motif "
+    "units and shrinks with each copy by itself. intent = the user's words: mood_* and meaning(k) work here "
+    "too. t in child (a slow turn, a breathing scale) animates every level. near / offset / density / "
+    "place as in draw_curves; it places once the warnings are fixed (round "
+    f"{MAX_VIBE_ROUNDS} places it as it is).")
+
+FRACTAL_SCRIPT = """from worldgen import fractal as FR, spec as S
+import sys
+FR.F.set_meaning({mood!r}, {fingerprint!r})
+CODE = {code!r}
+r = FR.check(CODE, {copies!r}, {depth!r}, {levels!r})
+if not r["ok"]:
+    print({tag!r} + r["problems"][0])
+    sys.exit(3)
+for w in r["warnings"]:
+    print({wtag!r} + w)
+print({mtag!r} + FR.meter(r["stats"]))
+try:
+    parts = FR.parts(CODE, {copies!r}, {depth!r}, {levels!r}, density={density!r})
+except FR.F.SdfError as e:
+    print({tag!r} + str(e))
+    sys.exit(3)
+S.write(S.asset({name!r}, parts, near={near!r}, offset={offset!r}, role="sculpture"))
+"""
+
+
+def _whole(v, lo, hi):
+    if isinstance(v, str) and v.strip().isdigit():
+        v = int(v.strip())
+    if isinstance(v, float) and v.is_integer():
+        v = int(v)
+    return v if isinstance(v, int) and not isinstance(v, bool) and lo <= v <= hi else None
+
+
+def fractal_script(name, code, copies, depth, levels="all", density=None, near="plaza", offset=None, mood=None,
+                   fingerprint=None):
+    """(script, None) or (None, error): the generator grow_fractal runs."""
+    if not isinstance(code, str) or "def motif" not in code or "def child" not in code or "def thickness" not in code:
+        return None, ("code must be the text of your `def motif(s):`, `def child(k, p):` and "
+                      "`def thickness(level, s):` (+ optional `def tint(level, s):`)")
+    if len(code.encode()) > 8000:
+        return None, "code is over 8000 characters: simplify it"
+    c, d = _whole(copies, 1, 8), _whole(depth, 1, 6)
+    if c is None:
+        return None, "copies must be a whole number 1..8 (children per piece)"
+    if d is None:
+        return None, "depth must be a whole number 1..6 (levels of copies)"
+    if levels not in FRACTAL_LEVELS:
+        return None, 'levels must be "all" (every level: branching) or "leaves" (only the deepest)'
+    total = c ** d if levels == "leaves" else sum(c ** k for k in range(d + 1))
+    if total > 256:
+        return None, f"{c} copies x {d} levels = {total} pieces; at most 256: fewer copies or one level less"
+    if density is not None:
+        try:
+            density = float(density)
+        except (TypeError, ValueError):
+            return None, "density must be a number 0..1 or left out"
+        if not (math.isfinite(density) and 0.0 <= density <= 1.0):
+            return None, "density must be a number 0..1 or left out"
+    if not isinstance(near, str) or not _LANDMARK_RE.match(near):
+        return None, 'near must be a landmark name from describe_world, e.g. "plaza"'
+    off = None
+    if offset is not None:
+        off = _num_list(offset, (3,))
+        if off is None:
+            return None, "offset must be [x, 0, z] metres from the landmark"
+    return FRACTAL_SCRIPT.format(code=code, copies=c, depth=d, levels=levels, density=density, name=name,
+                                 near=near, offset=off, tag=VIBE_ERROR_TAG, wtag=VIBE_WARNING_TAG,
+                                 mtag=VIBE_METER_TAG, mood=_clean_mood(mood),
+                                 fingerprint=_clean_fp(fingerprint)), None
+
+
+def _grow_fractal(name, code, copies, depth, intent="", levels="all", density=None, near="plaza", offset=None,
+                  place=False, force=False, views=None):
+    n = _file_name(name)
+    if not n:
+        return _err('name must be the asset name, e.g. "frost_rule" (lowercase a-z 0-9 _ -, max 40)', stage="check")
+    mood, fp, mline, mreal = _meaning_args(intent)
+    script, err = fractal_script(n, code, copies, depth, levels, density, near, offset, mood, fp)
+    again = f'call grow_fractal again with the WHOLE code and the same name "{n}"'
+    if err:
+        return {"ok": False, "stage": "check", "error": err, "next": f"fix that and {again}",
+                "recap": LANGUAGE_RECAP}
+    extra = _formula_extra_warnings(code, mreal, n, "grow_fractal")
+    d = _build(n, script, intent, "", place, force, views, tool="grow_fractal", critique=False,
+               place_gate=_hold_until_clean("grow_fractal", again, extra, VIBE_WARNING_TAG))
+    d["meaning"] = mline
+    return _formula_result(d, n, "grow_fractal", VIBE_ERROR_TAG, VIBE_WARNING_TAG, extra, again)
+
+
+@server.tool(description=GROW_FRACTAL_DOC)
+def grow_fractal(name: str, code: str, copies: int, depth: int, intent: str, levels: str = "all",
+                 density: float | None = None, near: str = "plaza", offset: list | str | None = None,
+                 place: bool = False, force: bool = False) -> str:
+    return formula_text(_grow_fractal(name, code, copies, depth, intent, levels, density, near, offset, place,
+                                      force))
+
+
 # build_sdf's tool entry sits here: its description shares the vibe constants.
 
 BUILD_SDF_DOC = (
@@ -2094,7 +2267,8 @@ BUILD_SDF_DOC = (
     "`def color(p):` -> vec3 rgb 0..1. Same formula language as draw_curves: no `if` blocks (use `a if c "
     "else b`), no lists, ONE return last, t = time. For lattices, folds, porous, twisted and warped forms: "
     "never a stack of spheres, boxes or cylinders."
-    "\n\nStart the formula with `# MEANING: <qualities of the request> -> <what each sets>`. intent = the "
+    "\n\nStart the formula with `# MEANING: <qualities of the request> -> <what each sets>` and `# IDEAS: "
+    "<1-2 known concepts from inspire>`. intent = the "
     "user's words: mood_* and meaning(k) work here too (see draw_curves). Vocabulary: "
     "everything draw_curves has, plus sdSphere sdBox sdRoundBox sdEllipsoid sdCylinder sdCone sdCapsule "
     "sdTorus sdOctahedron, min max smin smax smoothSubtract onion, twist bend repeat repeatLimited. "
@@ -2120,13 +2294,16 @@ def build_sdf(name: str, formula: str, bounds: list | str, intent: str, brief: s
 INSPIRE_DOC = (
     "A random handful of well-known geometric ideas (knots, spirals, roulettes, minimal surfaces, fractal "
     "folds, waves, lattices, space operations) to recall and combine with your MEANING before you write the "
-    "code; call again for different ones. tool = \"draw_curves\" (paths) or \"build_sdf\" (fields); "
+    "code; call again for different ones. tool = \"draw_curves\" (paths), \"build_sdf\" (fields) or "
+    "\"grow_fractal\" (self-similar rules); "
     "count = 3..10.")
 
 
 @server.tool(description=INSPIRE_DOC)
 def inspire(tool: str = "draw_curves", count: int = 6) -> str:
-    tool = "build_sdf" if str(tool).strip().lower() in ("build_sdf", "sdf") else "draw_curves"
+    low = str(tool).strip().lower()
+    tool = ("build_sdf" if low in ("build_sdf", "sdf") else
+            "grow_fractal" if low in ("grow_fractal", "fractal") else "draw_curves")
     try:
         count = max(3, min(10, int(count)))
     except (TypeError, ValueError):

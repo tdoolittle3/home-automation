@@ -26,6 +26,12 @@
       "enabled": false
     },
     {
+      "description": "Our own app (github.com/tdoolittle3/semantic-plant): its main publishes often, so bump outside the monthly window. Still a PR + gated deploy.",
+      "matchPackageNames": ["ghcr.io/tdoolittle3/semantic-plant"],
+      "schedule": ["at any time"],
+      "prBodyNotes": ["New build of semantic-plant main — see that repo's commits. Merging rolls it out to ladybird :8774 via the gated deploy (docs/plant.md)."]
+    },
+    {
       "description": "ghcr returns 403 for this package (2026-11-24); profile-only service, never auto-started",
       "matchPackageNames": ["ghcr.io/sdr-enthusiasts/docker-rtl-tcp"],
       "enabled": false
