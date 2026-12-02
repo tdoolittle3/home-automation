@@ -482,7 +482,7 @@ def test_skill_is_short_and_names_the_runtime_tools():
     turn re-processes it: the whole card lives in SKILL.md (no reference
     files to fetch) and stays small (docs/world.md "Vibe mode")."""
     text = open(os.path.join(SKILL, "SKILL.md"), encoding="utf-8").read()
-    assert len(text.encode()) < 9500, len(text.encode())
+    assert len(text.encode()) < 10500, len(text.encode())
     for must in ("mcp__worldsmith__draw_curves", "mcp__worldsmith__build_sdf", "mcp__worldsmith__describe_world",
                  "tool_call", "tool_search", "PLAN", "# MEANING:", "def curve(i, s):", "def radius(i, s):",
                  "def sdf(p):", "density", "place=true", "shape meter", "mcp__worldsmith__inspire",

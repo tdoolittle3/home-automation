@@ -127,7 +127,8 @@ def test_question_file_is_valid():
     assert len(ids) == len(set(ids))
     known = {"tools_any", "tools_none", "time", "day", "regex_all", "regex_none",
              "truth_word", "truth_any", "no_stale", "judge", "tools_all", "asset_placed",
-             "critiqued", "brief", "min_parts", "shapes_any", "original", "own_code", "code_regex_all"}
+             "critiqued", "brief", "min_parts", "shapes_any", "original", "own_code", "code_regex_all",
+             "clean_build"}
     fns = {"none", "fixed", "tag_latest", "tag_in_window", "timeline", "ha_state",
            "adsb_recent", "world_landmarks", "world_asset"}
     for q in qs:
@@ -356,12 +357,15 @@ def test_turn_latencies_leave_tool_time_out():
 def test_world_vibe_case_expects_draw_curves_and_a_flow_part():
     q = {x["id"]: x for x in json.load(open(he.QUESTIONS, encoding="utf-8"))["questions"]}
     world = [x["id"] for x in q.values() if x.get("truth", {}).get("fn") == "world_asset"]
-    assert world == ["world_vibe"], world  # vibe mode is the only way Hermes builds
+    assert world == ["world_vibe", "world_fractal"], world  # the formula tools are the only way Hermes builds
+    f = q["world_fractal"]
+    assert f["checks"]["tools_all"] == ["skill_view", "mcp__worldsmith__grow_fractal"] and f["timeout"] == 1500
     c = q["world_vibe"]
     assert c["timeout"] == 1200 and c["checks"]["tools_all"] == ["skill_view"]
     assert c["checks"]["tools_any"] == ["mcp__worldsmith__draw_curves", "mcp__worldsmith__build_sdf"]
     run = {"answer": "Made eval_vibe by the plaza.", "tools": ["skill_view", "mcp__worldsmith__describe_world",
-                                                              "mcp__worldsmith__draw_curves"]}
+                                                              "mcp__worldsmith__draw_curves"],
+           "placed_warnings": []}
     t = {"placed": True, "shapes": ["flow", "mesh"], "copied": [], "facts": {}, "source": None}
     assert he.verdict(he.grade(c, run, t, datetime.date(2026, 12, 1)))
     assert not he.verdict(he.grade(c, run, {**t, "shapes": ["mesh"]}, datetime.date(2026, 12, 1)))
@@ -444,3 +448,30 @@ def test_originality_checks(tmp_path):
     for x in q["questions"]:
         if x.get("truth", {}).get("fn") == "world_asset":
             assert x["checks"].get("original"), x["id"]
+
+
+def _tool_result(text):
+    return json.dumps({"type": "tool_result", "tool_call_id": "c", "output": json.dumps({"result": text})})
+
+
+def test_placed_warnings_reads_the_build_that_placed():
+    built = "BUILT eval_vibe: 4 parts; not placed yet\nwarnings (fix them):\n- the paths barely wave"
+    placed_dirty = "BUILT eval_vibe: 4 parts; PLACED in the world\nwarnings (fix them):\n- the paths barely wave\n- x never turns back"
+    placed_clean = "BUILT eval_vibe: 4 parts; PLACED in the world\nshape meter: ..."
+    run = he.parse_stream([_tool_result(built), _tool_result(placed_dirty)])
+    assert run["placed_warnings"] == ["the paths barely wave", "x never turns back"]
+    assert he.parse_stream([_tool_result(placed_dirty), _tool_result(placed_clean)])["placed_warnings"] == []
+    assert he.parse_stream([_tool_result(built)])["placed_warnings"] is None
+
+
+def test_world_evals_require_a_clean_build():
+    q = {x["id"]: x for x in json.load(open(he.QUESTIONS, encoding="utf-8"))["questions"]}
+    for case in ("world_vibe", "world_fractal"):
+        c = q[case]
+        assert c["checks"]["clean_build"] is True
+        run = {"answer": "Made it.", "tools": ["skill_view", "mcp__worldsmith__draw_curves",
+                                                "mcp__worldsmith__grow_fractal"], "placed_warnings": []}
+        t = {"placed": True, "shapes": ["flow", "mesh"], "copied": [], "facts": {}, "source": None}
+        assert he.verdict(he.grade(c, run, t, datetime.date(2026, 12, 2)))
+        dirty = {**run, "placed_warnings": ["every copy lands in the same place"]}
+        assert not he.verdict(he.grade(c, dirty, t, datetime.date(2026, 12, 2)))

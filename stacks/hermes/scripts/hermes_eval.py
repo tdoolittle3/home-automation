@@ -410,9 +410,37 @@ def parse_stream(lines):
     if text is None:
         text = "".join(e.get("text", "") for e in events if e.get("type") == "text")
     return {"answer": (text or "").strip(), "tools": flatten_tools(events),
-            "calls": call_transcript(events),
+            "calls": call_transcript(events), "placed_warnings": placed_warnings(events),
             "session_id": result.get("session_id"), "exit_code": result.get("exit_code"),
             "usage": result.get("tokens") or {}}
+
+
+def _tool_text(out):
+    """A tool result as plain text (MCP results arrive as {"result": "..."} JSON)."""
+    text = out if isinstance(out, str) else json.dumps(out)
+    try:
+        j = json.loads(text)
+        if isinstance(j, dict) and isinstance(j.get("result"), str):
+            return j["result"]
+    except (TypeError, ValueError):
+        pass
+    return text
+
+
+def placed_warnings(events):
+    """The warnings still listed on the build result that PLACED the asset
+    (last one wins); [] = placed clean, None = nothing was placed. The world
+    evals check this so a pass means a clean shape, not just a placed one."""
+    found = None
+    for e in events:
+        if e.get("type") != "tool_result":
+            continue
+        text = _tool_text(e.get("output", ""))
+        if "PLACED in the world" not in text:
+            continue
+        block = text.split("warnings (fix them):", 1)
+        found = [ln[2:].strip() for ln in block[1].splitlines() if ln.startswith("- ")] if len(block) == 2 else []
+    return found
 
 
 def call_transcript(events, cap=400):
@@ -702,6 +730,10 @@ def grade(q, run, truth, today, judge_call=None):
     if c.get("asset_placed"):
         out.append(("asset placed", bool(truth.get("placed")),
                     json.dumps(truth.get("facts"), ensure_ascii=False)[:160], "rule"))
+    if c.get("clean_build"):
+        w = run.get("placed_warnings")
+        out.append(("placed without warnings", w == [],
+                    "nothing placed" if w is None else ("; ".join(w)[:200] or "clean"), "rule"))
     if c.get("shapes_any"):
         have = truth.get("shapes") or []
         hit = [x for x in c["shapes_any"] if x in have]

@@ -101,6 +101,17 @@
   loop: [REFERENCE.md, SDF.md, VIBE.md]
   ignore_errors: "{{ ansible_check_mode }}"
 
+# plant: data/plants/*.jsonl are the pots — runtime state converge never
+# touches. The image runs as uid 1000 (= the admin user). docs/plant.md
+- name: plant data dir
+  ansible.builtin.file:
+    path: "{{ stacks_root }}/plant/data"
+    state: directory
+    owner: "{{ admin_user }}"
+    group: "{{ admin_user }}"
+    mode: "0755"
+  ignore_errors: "{{ ansible_check_mode }}"
+
 # world: data/world.json is the live world document — runtime state that
 # converge never touches (the server seeds it from world.seed.json on first
 # start). The container runs as the node image's uid 1000; owning the dir as

@@ -1388,6 +1388,86 @@ meaning numbers, so code that never reads `mood_*` / `meaning(k)` gets a
 warning that holds placement; it fixed one warning per round, so the hold
 asks for all of them at once and allows 4 rounds.
 
+### IDEAS line, ring check, friendlier errors (round 4, 2026-12-02)
+
+Round 4 (inspire live) passed the world_vibe eval and placed 5 of 6
+pieces, but: no code used the concepts `inspire` drew; every piece kept
+`y` climbing (`y = s * 8`); single rings and coils dominated; and the same
+Python habits cost rounds (`t` or `radius` as variable names, `math.cos`).
+
+- **`# IDEAS:` line.** The code must name 1-2 known concepts it builds in
+  (matched against the library by name or a distinctive word). Without
+  one, worldsmith assigns two at random to that piece -- the same two for
+  all its rounds -- and holds placement until the line is there.
+- **Per-axis warning** on its own: "y never turns back" no longer hides
+  behind the total-waviness warning.
+- **Ring / coil check:** per strand, in its best-fit plane, how steadily
+  it turns one way (> 0.9), how many turns (>= 0.9) and how much its
+  distance from the centre varies (< 0.3) = one plain ring or coil.
+  Calibrated on the round-4 pieces (the ring, the wire loops and the flat
+  ribbon loop caught; joy_burst_2 and every probe piece the user liked
+  pass).
+- **Errors:** `math.` / `np.` prefixes are accepted (`math.cos`,
+  `math.pi`); an unknown module function says "no modules"; `t` says it is
+  the built-in time; a function name used as a variable suggests one
+  (`radius` -> `r`).
+
+### Fractal mode: grow_fractal
+
+The user's call (2026-12-02): bring in fractal geometry, "snowflake type of
+generative function behaviour, the same way we do with the parametric
+functions". The model writes a RULE; the tool repeats it:
+
+```
+def motif(s):             # -> vec3: the piece every copy is made of (s 0..1, ~1 long)
+def child(k, p):          # -> vec3: where copy k (0..copies-1) puts point p of its parent
+def thickness(level, s):  # -> float: tube radius in motif units
+def tint(level, s):       # optional -> vec3
+```
+
+`mcp__worldsmith__grow_fractal(name, code, copies, depth, intent,
+levels="all"|"leaves", density, near, offset, place)`. Every path of
+choices k1 .. kL gives one copy, `child(k1, child(k2, ... motif(s)))`;
+`levels="all"` draws every level (branching), `"leaves"` only the deepest
+(curves that replace each piece). At most 256 copies.
+
+[`worldgen/fractal.py`](../stacks/hermes/skills/homelab/world-builder/scripts/worldgen/fractal.py)
+writes the rule into vibe's `curve(i, s)` / `radius(i, s)` / `color(i, s)`
+(strand i = one copy: its level from i by literal comparisons, its child
+choices from i's base-`copies` digits, applied innermost first), in the
+formula language itself, so vibe's compiler, fit, GLSL and `flow` part are
+reused unchanged and `t` animates every level. A copy's radius is
+`thickness` times its own scale (a finite difference of the composed
+rule), so thickness shrinks with depth by itself. Checks: compile errors
+with the model's own line numbers (its code comes first), finite values,
+motif not a point, thickness >= 0; warnings when copies don't shrink with
+depth (arc length per level), when every copy lands in one place (k
+unused), or when nothing moves. A `fractal meter` line gives the piece
+count and size per level.
+
+Many strands: the client's `flow` limit is now 256 strands (spec.js);
+fractal parts use a 30 k triangle template with 6 sides and >= 6 samples
+per copy, and above 16 strands vibe merges the hidden stand-ins into
+meshes of 64 copies (4 sides, 3+ samples) so parts and triangle budgets
+hold (a 256-copy rule = 5 parts, ~34 k triangles). The inspire library
+gained ~25 self-similar rules (Koch curve and snowflake, Sierpinski,
+Vicsek, Cantor dust, Levy C, dragon, Hilbert / Peano rules, flowsnake,
+canopies, frost dendrite, spiral of chambers ...) for
+`inspire("grow_fractal")`; the IDEAS line works the same way. Eval:
+`world_fractal` ("frost spreading across glass").
+
+First Hermes run (2026-12-02): world_fractal passed but built a pillar --
+a vertical motif turned around its own axis by `child` and never moved, so
+40 copies sat inside the first; the "same place" warning fired three
+rounds and round 4 placed it anyway. Since then copies that all land in one
+place are a blocking problem whose message gives the fix (move the copy to
+a point on its parent, `+ motif(1.0)` / `motif(0.6)`, tilt it out of line,
+turn it by k; turning around the motif's own direction changes nothing),
+the skill says the same, and the world evals (`world_vibe`,
+`world_fractal`) also require `clean_build`: the result that placed the
+asset must list no warnings (hermes_eval.py `placed_warnings`), so a pass
+means a clean shape, not only a placed one.
+
 ### Probe results (2026-12-01, coder-30b direct, not via Hermes)
 
 `stacks/hermes/scripts/curves_probe.py` (stateless, 10 vibe prompts, the

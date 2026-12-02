@@ -58,6 +58,10 @@ MIN_PULSE = 0.05            # radius change over 1 s / fattest radius
 # variety < 0.5; the fluid pieces 9+ and > 0.8 (docs/world.md "Shape meter")
 MIN_REVERSALS = 9           # direction reversals summed over x, y, z (median strand)
 MIN_BEND_VARIETY = 0.5      # spread of curvature along a strand / its mean
+# a plain ring / coil (calibrated on the 2026-12-02 Hermes pieces: the ring,
+# the wire loops and the flat ribbon loop scored steady 1.0, >= 1 turn,
+# radius spread 0.15-0.18; no probe piece the user liked had steady > 0.9)
+COIL_STEADY, COIL_TURNS, COIL_RADIUS_SPREAD = 0.9, 0.9, 0.3
 
 
 class VibeError(F.SdfError):
@@ -181,6 +185,24 @@ def waviness(P):
     return {"reversals": rev, "bend_variety": round(bend, 2), "turns": round(turns, 1)}
 
 
+def coil(P):
+    """Per strand, in its own best-fit plane: how steadily it turns one way
+    around its centre (1 = always), how many turns, and how much its distance
+    from the centre varies (median over strands)."""
+    np = _np()
+    res = []
+    for p in P:
+        q = p - p.mean(axis=0)
+        vt = np.linalg.svd(q, full_matrices=False)[2]
+        xy = q @ vt[:2].T
+        r = np.linalg.norm(xy, axis=1)
+        d = np.diff(np.unwrap(np.arctan2(xy[:, 1], xy[:, 0])))
+        res.append((abs(d.sum()) / max(float(np.abs(d).sum()), 1e-9), abs(d.sum()) / (2 * math.pi),
+                    float(r.std() / max(r.mean(), 1e-9))))
+    a = np.median(np.array(res), axis=0)
+    return {"steady": round(float(a[0]), 2), "loops": round(float(a[1]), 1), "radius_spread": round(float(a[2]), 2)}
+
+
 def meter(stats):
     """One line of numbers the model can steer by (shown with every build)."""
     rv = stats.get("reversals")
@@ -252,9 +274,17 @@ def check(code, strands):
                         "Give EACH axis its own sum of 2 to 4 sines of s with uneven wave counts and different "
                         "phases: s runs 0..1, so sin(2.0 * pi * 3.0 * s) is 3 full waves while sin(3.0 * s) "
                         "is less than half of one")
-    elif not climbs and min(rv) == 0:
-        flat = "xyz"[rv.index(0)]
-        warnings.append(f"{flat} never turns back along a strand: give {flat} its own waves too")
+    flat = [ax for ax, n_rev in zip("xyz", rv) if n_rev == 0 and not (ax == "y" and climbs)]
+    if flat:  # its own warning: the 2026-12-02 runs kept y = s * h under the total-count warning
+        what = " and ".join(flat)
+        warnings.append(f"{what} never turns back along a strand (e.g. y = s * h only climbs): give {what} its own "
+                        "waves too, like sin(2.0 * pi * 2.0 * s + i)")
+    cl = coil(P)
+    stats.update(coil_steady=cl["steady"], coil_loops=cl["loops"], coil_radius_spread=cl["radius_spread"])
+    if cl["steady"] > COIL_STEADY and cl["loops"] >= COIL_TURNS and cl["radius_spread"] < COIL_RADIUS_SPREAD:
+        warnings.append(f"each strand just goes round one ring or coil ({cl['loops']:g} turns, always the same way, "
+                        "at a nearly constant distance from its centre): break it up -- let that distance swell and "
+                        "shrink along s, let the direction wander or reverse, or build in one of your IDEAS")
     if wav["bend_variety"] < MIN_BEND_VARIETY:
         warnings.append(f"the paths bend evenly everywhere (bending variety {wav['bend_variety']}, a coil or a "
                         "circle): change the wave amplitudes along s (multiply by sin(pi * s), smoothstep, exp) "
@@ -430,10 +460,17 @@ def _hex(rgb):
     return "#%02x%02x%02x" % tuple(int(round(255 * min(1.0, max(0.0, float(c))))) for c in rgb)
 
 
-def parts(code, strands, density=None, size=FIT, animate=True, color=DEFAULT_COLOR, pid="vibe"):
+MERGE_STANDS_ABOVE = 16      # more strands (fractal mode): stand-ins merged into a few meshes
+STAND_GROUP = 64
+
+
+def parts(code, strands, density=None, size=FIT, animate=True, color=DEFAULT_COLOR, pid="vibe",
+          flow_tris=FLOW_TRIS, min_samples=24, sides=None):
     """Asset parts for the functions (see the module docstring). animate=False
     gives visible full-resolution meshes only (no shader); the default gives
-    hidden coarse stand-ins + one `flow` part."""
+    hidden coarse stand-ins + one `flow` part. flow_tris / min_samples /
+    sides=(thin, thick) tune the flow template (fractal mode: many short
+    strands); above MERGE_STANDS_ABOVE strands the stand-ins are merged."""
     from . import spec as S
     np = _np()
     prog = Program(code)
@@ -445,26 +482,40 @@ def parts(code, strands, density=None, size=FIT, animate=True, color=DEFAULT_COL
         return (P - off) * scale, np.maximum(R * rk * scale, MIN_RADIUS), C
 
     P0, R0, _ = at(0.0, 120)
+    thin_sides, thick_sides = sides or (SIDES, SIDES_THICK)
     thick = [bool(R0[k].max() > THICK) for k in range(n)]
-    sides = [SIDES_THICK if th else SIDES for th in thick]
+    sides = [thick_sides if th else thin_sides for th in thick]
     per = sum((s * 2) for s in sides)  # triangles per sample step, all strands
-    m_flow = int(max(24, min(400, FLOW_TRIS // per)))
-    stand_sides = STAND_SIDES if animate else None
-    m_stand = int(max(16, min(200, STAND_TRIS // (n * STAND_SIDES * 2)))) if animate else m_flow
+    m_flow = int(max(min_samples, min(400, flow_tris // per)))
+    merged = animate and n > MERGE_STANDS_ABOVE
+    stand_sides = (4 if merged else STAND_SIDES) if animate else None
+    if not animate:
+        m_stand = m_flow
+    elif merged:
+        m_stand = int(max(3, min(200, STAND_TRIS // (n * stand_sides * 2))))
+    else:
+        m_stand = int(max(16, min(200, STAND_TRIS // (n * STAND_SIDES * 2))))
     out = []
     Ps, Rs, Cs = at(0.0, m_stand)
     ids = []
-    for k in range(n):
-        sd = stand_sides or sides[k]
-        V, faces, seg, _ = tube(Ps[k], Rs[k], sd)
-        fc = None
-        if Cs is not None:
-            c = np.clip(Cs[k], 0.0, 1.0)
-            mid = (c[:-1] + c[1:]) / 2
-            fc = [_hex(mid[s]) for s in seg]
-        pid_k = f"{pid}_{k}"
+    groups = [list(range(g, min(n, g + STAND_GROUP))) for g in range(0, n, STAND_GROUP)] if merged \
+        else [[k] for k in range(n)]
+    for gi, members in enumerate(groups):
+        verts, faces, fcs = [], [], []
+        for k in members:
+            sd = stand_sides or sides[k]
+            Vk, fk, seg, _ = tube(Ps[k], Rs[k], sd)
+            base = sum(len(v) for v in verts)
+            verts.append(Vk)
+            faces += [[a + base, b + base, c + base] for a, b, c in fk]
+            if Cs is not None:
+                c = np.clip(Cs[k], 0.0, 1.0)
+                mid = (c[:-1] + c[1:]) / 2
+                fcs += [_hex(mid[s]) for s in seg]
+        pid_k = f"{pid}_{gi}" if merged else f"{pid}_{members[0]}"
         ids.append(pid_k)
-        out.append(S.mesh(pid_k, np.round(V, 3).tolist(), faces, face_colors=fc,
+        fc = fcs or None
+        out.append(S.mesh(pid_k, np.round(np.vstack(verts), 3).tolist(), faces, face_colors=fc,
                           color=None if fc else color, at=[0, 0, 0], visible=False if animate else None))
     if not animate:
         return out
