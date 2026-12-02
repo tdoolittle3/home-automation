@@ -10,13 +10,15 @@ no formulas, no code, nothing to paste. The model knows these from
 mathematics and graphics and writes the equations itself.
 
 Entries: (name, family, tools, idea). tools: "curves" (draw_curves: paths of
-s), "sdf" (build_sdf: fields of p) or "both". Every idea must be doable in
-the formula language (closed form, loops of at most 16 steps).
+s), "sdf" (build_sdf: fields of p), "both" (curves and sdf), "fractal"
+(grow_fractal: a motif + a child rule applied level by level) or "all".
+Every idea must be doable in the formula language (closed form, loops of
+at most 16 steps).
 """
 
 import random
 
-C, S, B = "curves", "sdf", "both"
+C, S, B, FR, A = "curves", "sdf", "both", "fractal", "all"
 
 LIBRARY = (
     # ---- closed curves and knots
@@ -45,7 +47,7 @@ LIBRARY = (
     ("harmonograph", "roulettes and plane classics", C, "decaying sines on each axis, like two damped pendulums drawing"),
     ("catenary", "roulettes and plane classics", C, "a hanging chain: cosh between two anchors"),
     # ---- spirals and helices
-    ("logarithmic spiral", "spirals and helices", B, "radius grows exponentially with the angle, like a nautilus"),
+    ("logarithmic spiral", "spirals and helices", A, "radius grows exponentially with the angle, like a nautilus"),
     ("golden spiral", "spirals and helices", B, "a logarithmic spiral growing by the golden ratio every quarter turn"),
     ("Fermat spiral", "spirals and helices", C, "radius = sqrt(angle): two interleaved arms"),
     ("Archimedean spiral", "spirals and helices", C, "radius grows evenly with the angle"),
@@ -57,7 +59,7 @@ LIBRARY = (
     ("supercoil", "spirals and helices", C, "a small helix wound along a larger helix"),
     ("toroidal spiral", "spirals and helices", C, "a helix wrapped around a ring"),
     ("spring with changing pitch", "spirals and helices", C, "a helix whose turns bunch up and stretch out along its length"),
-    ("phyllotaxis", "spirals and helices", B, "successive elements turned by the golden angle (~137.5 degrees), radius ~ sqrt(index)"),
+    ("phyllotaxis", "spirals and helices", A, "successive elements turned by the golden angle (~137.5 degrees), radius ~ sqrt(index)"),
     ("Fibonacci sphere", "spirals and helices", B, "points or strands spread evenly over a sphere with the golden angle"),
     ("seashell", "spirals and helices", B, "a tube swept along a logarithmic spiral while it grows"),
     # ---- waves and fields of motion
@@ -107,16 +109,16 @@ LIBRARY = (
     ("domain repetition", "space operations", S, "fract or mod of the position repeats one cell, limited to a region"),
     ("polar repetition", "space operations", B, "fold the angle so one sector repeats n times around an axis"),
     ("mirror symmetry", "space operations", B, "abs() of a coordinate mirrors everything across a plane"),
-    ("n-fold rotational symmetry", "space operations", B, "the same idea turned 2*pi/n apart, n times"),
-    ("twist", "space operations", B, "turn the cross-section by an angle that grows along an axis"),
-    ("bend", "space operations", B, "turn by an angle that grows across the form, curling it"),
+    ("n-fold rotational symmetry", "space operations", A, "the same idea turned 2*pi/n apart, n times"),
+    ("twist", "space operations", A, "turn the cross-section by an angle that grows along an axis"),
+    ("bend", "space operations", A, "turn by an angle that grows across the form, curling it"),
     ("domain warping", "space operations", B, "evaluate at position + fbm(position): organic, flowing distortion"),
     ("shell (onion)", "space operations", S, "abs(field) - thickness: a solid becomes a thin membrane, layers nest"),
     ("soft envelope", "space operations", S, "intersect an endless pattern with a smooth blob so the form has edges"),
     ("smooth blending", "space operations", S, "smin / smax melt fields into each other instead of hard joins"),
     ("cut-away", "space operations", S, "subtract a half-space or slab to open a form and show its inside"),
-    ("golden ratio proportions", "space operations", B, "sizes, spacings or counts in ratios of 1.618"),
-    ("Fibonacci counts", "space operations", B, "3, 5, 8, 13 strands, petals or repeats"),
+    ("golden ratio proportions", "space operations", A, "sizes, spacings or counts in ratios of 1.618"),
+    ("Fibonacci counts", "space operations", A, "3, 5, 8, 13 strands, petals or repeats"),
     # ---- cellular, lattice and natural patterns
     ("Voronoi foam", "cells and lattices", S, "distance to the nearest of jittered points in neighbouring cells: bubbles, cells"),
     ("Truchet tiles", "cells and lattices", S, "each cell holds a randomly turned piece so tubes join into endless paths"),
@@ -128,14 +130,44 @@ LIBRARY = (
     ("reaction-diffusion look", "cells and lattices", S, "labyrinth bands from a thresholded sum of sines, warped by noise"),
     ("coral growth", "cells and lattices", S, "a porous field shell-thinned and warped, denser towards its base"),
     ("erosion", "cells and lattices", S, "subtract a repeated, warped pattern of holes from a solid"),
+    # ---- self-similar rules (grow_fractal: motif + child(k, p))
+    ("Koch curve", "self-similar rules", FR, "each segment becomes four at a third of the size, the middle two raised into a peak"),
+    ("Koch snowflake", "self-similar rules", FR, "Koch curves on the sides of a triangle, or copies turned 120 degrees apart"),
+    ("Cesaro fractal", "self-similar rules", FR, "a Koch rule with a sharper, narrower peak"),
+    ("Sierpinski triangle", "self-similar rules", FR, "three half-size copies at the corners of a triangle"),
+    ("Sierpinski tetrahedron rule", "self-similar rules", FR, "four half-size copies at the corners of a tetrahedron"),
+    ("Vicsek fractal", "self-similar rules", FR, "five third-size copies in a plus shape"),
+    ("Cantor dust", "self-similar rules", FR, "copies at the ends at a third of the size, leaving gaps between"),
+    ("T-square", "self-similar rules", FR, "four half-size copies at the corners of a square"),
+    ("Levy C curve", "self-similar rules", FR, "two copies scaled by 1/sqrt(2), turned +45 and -45 degrees"),
+    ("Heighway dragon", "self-similar rules", FR, "two copies scaled by 1/sqrt(2), turned 45 and 135 degrees, folding like paper"),
+    ("Hilbert curve rule", "self-similar rules", FR, "four half-size copies turned so their ends join into one path"),
+    ("Peano curve rule", "self-similar rules", FR, "nine third-size copies snaking back and forth"),
+    ("Gosper flowsnake", "self-similar rules", FR, "seven copies on a hexagonal grid, scaled by 1/sqrt(7) and slightly turned"),
+    ("Minkowski sausage", "self-similar rules", FR, "eight quarter-size copies along a square wave"),
+    ("pentaflake and hexaflake", "self-similar rules", FR, "n copies around a centre plus one in the middle, scaled to just touch"),
+    ("H-tree", "self-similar rules", FR, "each piece spawns two half-length copies at right angles at its ends"),
+    ("binary canopy", "self-similar rules", FR, "two copies at the tip, each turned outward and shrunk by about 0.7"),
+    ("three-way branching", "self-similar rules", FR, "three copies around the tip, turned out of line and shrunk"),
+    ("Pythagoras tree", "self-similar rules", FR, "two copies on a right angle at the top, scaled by cos and sin of that angle"),
+    ("frond rule", "self-similar rules", FR, "one big copy slightly turned and shrunk, smaller ones off both sides"),
+    ("spiral of chambers", "self-similar rules", FR, "one copy per level, turned a little and shrunk a little: a growing spiral"),
+    ("frost dendrite", "self-similar rules", FR, "a main arm with side copies at 60 degrees, shrinking along the arm"),
+    ("crystal growth", "self-similar rules", FR, "six copies along +-x, +-y, +-z, each a third of the size"),
+    ("rosette of rings", "self-similar rules", FR, "a circle motif; children are smaller circles spaced around it"),
+    ("breathing self-similarity", "self-similar rules", FR, "the child's scale or turn swings slowly with t, so every level pulses"),
 )
 
 FAMILIES = sorted({f for _, f, _, _ in LIBRARY})
 
 
+TOOL_TAGS = {"draw_curves": ("curves", "both", "all"), "build_sdf": ("sdf", "both", "all"),
+             "grow_fractal": ("fractal", "all")}
+
+
 def for_tool(tool):
-    want = "curves" if tool == "draw_curves" else "sdf"
-    return [e for e in LIBRARY if e[2] in (want, "both")]
+    tags = TOOL_TAGS.get(tool, TOOL_TAGS["draw_curves"])
+    return [e for e in LIBRARY if e[2] in tags]
 
 
 def draw(tool="draw_curves", count=6, rng=None):

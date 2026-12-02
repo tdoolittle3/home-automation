@@ -1412,6 +1412,50 @@ Python habits cost rounds (`t` or `radius` as variable names, `math.cos`).
   the built-in time; a function name used as a variable suggests one
   (`radius` -> `r`).
 
+### Fractal mode: grow_fractal
+
+The user's call (2026-12-02): bring in fractal geometry, "snowflake type of
+generative function behaviour, the same way we do with the parametric
+functions". The model writes a RULE; the tool repeats it:
+
+```
+def motif(s):             # -> vec3: the piece every copy is made of (s 0..1, ~1 long)
+def child(k, p):          # -> vec3: where copy k (0..copies-1) puts point p of its parent
+def thickness(level, s):  # -> float: tube radius in motif units
+def tint(level, s):       # optional -> vec3
+```
+
+`mcp__worldsmith__grow_fractal(name, code, copies, depth, intent,
+levels="all"|"leaves", density, near, offset, place)`. Every path of
+choices k1 .. kL gives one copy, `child(k1, child(k2, ... motif(s)))`;
+`levels="all"` draws every level (branching), `"leaves"` only the deepest
+(curves that replace each piece). At most 256 copies.
+
+[`worldgen/fractal.py`](../stacks/hermes/skills/homelab/world-builder/scripts/worldgen/fractal.py)
+writes the rule into vibe's `curve(i, s)` / `radius(i, s)` / `color(i, s)`
+(strand i = one copy: its level from i by literal comparisons, its child
+choices from i's base-`copies` digits, applied innermost first), in the
+formula language itself, so vibe's compiler, fit, GLSL and `flow` part are
+reused unchanged and `t` animates every level. A copy's radius is
+`thickness` times its own scale (a finite difference of the composed
+rule), so thickness shrinks with depth by itself. Checks: compile errors
+with the model's own line numbers (its code comes first), finite values,
+motif not a point, thickness >= 0; warnings when copies don't shrink with
+depth (arc length per level), when every copy lands in one place (k
+unused), or when nothing moves. A `fractal meter` line gives the piece
+count and size per level.
+
+Many strands: the client's `flow` limit is now 256 strands (spec.js);
+fractal parts use a 30 k triangle template with 6 sides and >= 6 samples
+per copy, and above 16 strands vibe merges the hidden stand-ins into
+meshes of 64 copies (4 sides, 3+ samples) so parts and triangle budgets
+hold (a 256-copy rule = 5 parts, ~34 k triangles). The inspire library
+gained ~25 self-similar rules (Koch curve and snowflake, Sierpinski,
+Vicsek, Cantor dust, Levy C, dragon, Hilbert / Peano rules, flowsnake,
+canopies, frost dendrite, spiral of chambers ...) for
+`inspire("grow_fractal")`; the IDEAS line works the same way. Eval:
+`world_fractal` ("frost spreading across glass").
+
 ### Probe results (2026-12-01, coder-30b direct, not via Hermes)
 
 `stacks/hermes/scripts/curves_probe.py` (stateless, 10 vibe prompts, the
