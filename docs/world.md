@@ -1311,6 +1311,56 @@ Calibrated on the 40 probe outputs below: the round-1 helices, plain loops
 and the eval's loop scored 0-7 reversals and < 0.5 variety; the pieces the
 user liked (rounds 3-4: pipes, molten, splash, swell) 9-54 and above 1.
 
+### Meaning numbers
+
+The user's idea (2026-12-02): "words can be encoded and their meanings,
+that's what LLMs do: I'd like that somehow expressed in a 3D complex
+shape". worldsmith embeds each build's `intent` words with the CLIP text
+tower snibbly's vision-mcp already holds (`POST :8097/embed`, CPU,
+[docs/vision.md](vision.md#agent-search-vision-mcp)) and
+[`worldsmith/meaning.py`](../stacks/world/worldsmith/meaning.py) turns the
+512-dim vector into numbers the formula language exposes, all -1..1:
+
+- six **mood scores**, `mood_energy` (calm .. violent), `mood_weight`
+  (light .. heavy), `mood_rise` (sinking .. rising), `mood_tangle`
+  (smooth .. tangled), `mood_warmth` (cold .. warm), `mood_bright`
+  (dark .. bright): the prompt's position between two anchor phrases,
+  scaled so the anchors are exactly -1 and +1;
+- **`meaning(k)`**, k = 0..15: how much more or less the words resemble
+  each of 16 fixed concepts (water, fire, stone, air and wind, growth,
+  decay, order, chaos, motion, stillness, love, fear, light, night,
+  machine, life) than they resemble them on average (z-scored cosine
+  similarities, tanh-squashed).
+
+The fixed generator script passes them in with `F.set_meaning(...)` before
+compiling; `mood_*` compile to literals and `meaning(k)` is a prelude
+function written in the language itself (round(k) mod 16 as a chain of
+`a if c else b`: the language and the GLSL whitelist have no arrays), so
+both run identically in numpy and in the client's shader. Without
+set_meaning everything is 0, so code that uses them always compiles; an
+unreachable service gives zeros and a note in the result. Every result
+lists the values (`meaning of "...": mood_energy -0.82, ...` and
+`meaning(k): 0 water +0.41, ...`), so the model can steer by them from
+round 2 on, and the same code drawn for other words gives another,
+related-if-the-meaning-is-related shape. The agent still writes every
+function; the numbers are only material.
+
+Calibration (CLIP ViT-B-16 text tower): "something ominous and
+overwhelming" -> `mood_bright` -0.63, `mood_weight` +0.26; "a slow, calm
+current" -> `mood_energy` -0.82; "a frantic electric storm" -> +0.64;
+"grief" -> `mood_rise` -0.51; "a cold winter night" -> `mood_warmth` -0.47.
+Fingerprint distance (RMS): ominous ~ "a menacing dark presence" 0.10 vs
+ominous ~ "joy" 0.50; calm current ~ "gentle drifting water" 0.21 vs ~
+the storm 0.66; "joy" ~ "happiness and laughter" 0.42 vs ~ "grief" 0.61. A
+first version projected the centred vector on 16 random directions: it did
+not track meaning (joy came out nearer grief than laughter), hence the
+concept similarities.
+
+Config: `WORLDSMITH_MEANING_URL` (default `http://192.168.0.19:8097/embed`,
+empty = off), `WORLDSMITH_MEANING_TIMEOUT_S` (30: the first call loads the
+tower). The 18 reference phrases are embedded once per worldsmith process;
+prompts are cached (256).
+
 ### Probe results (2026-12-01, coder-30b direct, not via Hermes)
 
 `stacks/hermes/scripts/curves_probe.py` (stateless, 10 vibe prompts, the

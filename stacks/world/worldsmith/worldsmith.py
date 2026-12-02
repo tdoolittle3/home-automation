@@ -61,6 +61,8 @@ import httpx
 from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 
+import meaning as MN
+
 log = logging.getLogger("worldsmith")
 
 
@@ -127,6 +129,10 @@ GEN_KEEP = int(env("WORLDSMITH_GEN_KEEP", "100"))  # newest N spec files kept in
 # so a build that is fine but not great still lands after its fix rounds.
 RUNNER_URL = env("WORLDSMITH_RUNNER_URL", "http://worldgen-runner:8773").rstrip("/")
 RUN_TIMEOUT_S = int(env("WORLDSMITH_RUN_TIMEOUT_S", "60"))
+# Meaning numbers (meaning.py): the CLIP text tower on snibbly's vision-mcp
+# embeds the build's intent words. Empty = off (all numbers 0).
+MEANING_URL = env("WORLDSMITH_MEANING_URL", "http://192.168.0.19:8097/embed").strip()
+MEANING_TIMEOUT_S = float(env("WORLDSMITH_MEANING_TIMEOUT_S", "30"))
 PLACE_MIN_SCORE = int(env("WORLDSMITH_PLACE_MIN_SCORE", "5"))
 # What a generator may import from worldgen: the toolkit's own modules. The
 # reference recipes and the preset modules they replaced are refused before
@@ -194,7 +200,8 @@ server = MCPServer("worldsmith", instructions=(
     "skill_view(\"world-builder\"). The formula language is Python syntax but NOT Python: no `if` blocks "
     "(use `a if c else b`), no lists, ONE `return` as the last line, write 1.0 not 1, t = time (never a "
     "variable). Start the code with `# MEANING:` the request's qualities -> your parameters; draw the "
-    "feeling, never the thing the words name. Fix every error and warning: it is placed only when the "
+    "feeling, never the thing the words name; your intent words also become numbers for your code "
+    "(mood_energy ... and meaning(k)). Fix every error and warning: it is placed only when the "
     "warnings are gone (or on round 3). Call the tools through tool_call with the exact name "
     "mcp__worldsmith__<tool> (tool_search finds them). describe_world gives landmark names for near=; "
     "remove_asset / restore_asset undo your own builds. Never use execute_code, a terminal or files for "
@@ -1699,6 +1706,61 @@ def build_from_code(name: str, code: str, intent: str, brief: str = "", place: b
     return build_text(_build(name, code, intent, brief, place, force, views))
 
 
+# ---------------------------------------------------------------- meaning numbers
+# docs/world.md "Meaning numbers": the intent words -> mood_* and meaning(k)
+# for the formula language. The reference phrases are embedded once per
+# process; prompts are cached. Unreachable = neutral numbers and a note.
+
+_meaning_lock = threading.Lock()
+_meaning_refs = []
+_meaning_cache = collections.OrderedDict()
+
+
+def _embed(texts):
+    with _client(MEANING_URL, MEANING_TIMEOUT_S) as c:
+        r = c.post(MEANING_URL, json={"texts": texts})
+    r.raise_for_status()
+    vecs = (r.json() or {}).get("vectors")
+    if not (isinstance(vecs, list) and len(vecs) == len(texts)
+            and all(isinstance(v, list) and v and all(isinstance(x, (int, float)) for x in v) for v in vecs)):
+        raise ValueError("the embed service answered without one vector per text")
+    return vecs
+
+
+def meaning_for(text):
+    """(numbers, None) or (neutral numbers, why not)."""
+    text = " ".join(str(text or "").split())[:MN.MAX_TEXT]
+    if not text:
+        return MN.neutral(), "no intent words to read the meaning from"
+    if not MEANING_URL:
+        return MN.neutral(), "meaning numbers are off here (all 0)"
+    with _meaning_lock:
+        if text in _meaning_cache:
+            _meaning_cache.move_to_end(text)
+            return _meaning_cache[text], None
+    try:
+        if not _meaning_refs:
+            refs = _embed(MN.reference_texts())
+            with _meaning_lock:
+                _meaning_refs[:] = refs
+        m = MN.compute(_embed([text])[0], _meaning_refs)
+    except (httpx.HTTPError, ValueError) as e:
+        log.warning("meaning service at %s: %s", MEANING_URL, e)
+        return MN.neutral(), (f"the meaning service is unreachable ({type(e).__name__}): mood_* and meaning(k) "
+                              "are all 0 this time")
+    with _meaning_lock:
+        _meaning_cache[text] = m
+        while len(_meaning_cache) > 256:
+            _meaning_cache.popitem(last=False)
+    return m, None
+
+
+def _meaning_args(intent):
+    m, why = meaning_for(intent)
+    line = MN.summary(m, " ".join(str(intent or "").split())) if why is None else f"meaning: {why}"
+    return m["mood"], m["fingerprint"], line
+
+
 # ---------------------------------------------------------------- build_sdf
 # SDF mode (docs/world.md "SDF parts"): the model sends ONE signed-distance
 # formula; worldsmith wraps it in a fixed generator script and runs it like
@@ -1713,6 +1775,7 @@ _LANDMARK_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
 
 SDF_SCRIPT = """from worldgen import sdf as F, spec as S
 import sys
+F.set_meaning({mood!r}, {fingerprint!r})
 FORMULA = {formula!r}
 try:
     parts = F.parts(FORMULA, {bounds!r}, render={render!r}, color={color!r})
@@ -1745,7 +1808,8 @@ def _num_list(v, shape):
     return [float(x) for x in v]
 
 
-def sdf_script(name, formula, bounds, near="plaza", offset=None, render="shader", color="#b0b8c8"):
+def sdf_script(name, formula, bounds, near="plaza", offset=None, render="shader", color="#b0b8c8",
+               mood=None, fingerprint=None):
     """(script, None) or (None, error): the generator build_sdf runs."""
     if not isinstance(formula, str) or "def sdf" not in formula:
         return None, "formula must be the text of your `def sdf(p): ...` (and optional `def color(p):`)"
@@ -1767,7 +1831,19 @@ def sdf_script(name, formula, bounds, near="plaza", offset=None, render="shader"
     if not (isinstance(color, str) and re.match(r"^#[0-9a-fA-F]{6}$", color)):
         return None, 'color must be "#rrggbb" (used when there is no color(p))'
     return SDF_SCRIPT.format(formula=formula, bounds=b, render=render, color=color, tag=SDF_ERROR_TAG,
-                             name=name, near=near, offset=off), None
+                             name=name, near=near, offset=off, mood=_clean_mood(mood),
+                             fingerprint=_clean_fp(fingerprint)), None
+
+
+def _clean_mood(mood):
+    """Only known names and plain floats reach the script text."""
+    return {k: float(v) for k, v in (mood or {}).items()
+            if k in {name for name, _, _ in MN.MOOD_AXES} and isinstance(v, (int, float)) and math.isfinite(v)}
+
+
+def _clean_fp(fp):
+    fp = [float(x) for x in (fp or []) if isinstance(x, (int, float)) and math.isfinite(x)]
+    return fp if len(fp) == len(MN.CONCEPTS) else [0.0] * len(MN.CONCEPTS)
 
 
 SDF_WARNING_TAG = "sdf warning: "
@@ -1783,13 +1859,15 @@ def _build_sdf(name, formula, bounds, intent, brief="", near="plaza", offset=Non
         return _err('name must be the asset name, e.g. "folded_field" (lowercase a-z 0-9 _ -, max 40)',
                     stage="check")
     again = f'call build_sdf again with the WHOLE formula and the same name "{n}"'
-    script, err = sdf_script(n, formula, bounds, near, offset, render, color)
+    mood, fp, mline = _meaning_args(intent)
+    script, err = sdf_script(n, formula, bounds, near, offset, render, color, mood, fp)
     if err:
         return {"ok": False, "stage": "check", "error": err, "next": f"fix that and {again}",
                 "recap": LANGUAGE_RECAP}
     extra = [] if MEANING_RE.search(formula) else [MEANING_WARNING]
     d = _build(n, script, intent, brief, place, force, views, tool="build_sdf", critique=False,
                place_gate=_hold_until_clean("build_sdf", again, extra, SDF_WARNING_TAG))
+    d["meaning"] = mline
     return _formula_result(d, n, "build_sdf", SDF_ERROR_TAG, SDF_WARNING_TAG, extra, again)
 
 
@@ -1835,7 +1913,9 @@ DRAW_CURVES_DOC = (
     "language, not Python: no `if` blocks (use `a if c else b`), no lists, ONE return last. x, y AND z "
     "each a sum of 2-4 sines of s, uneven frequencies; t in the phases; radius wobbles."
     "\n\nStart code with `# MEANING: <qualities of the request> -> <what each sets>`, then a PLAN comment "
-    "(at most 6 lines), then the functions. strands = how many, 1..16. intent = the vibe in words. "
+    "(at most 6 lines), then the functions. intent = the user's own words plus the vibe: they are embedded "
+    "into numbers your code may use, mood_energy mood_weight mood_rise mood_tangle mood_warmth mood_bright "
+    "and meaning(k) for k = 0..15 (all -1..1; the result lists them). strands = how many, 1..16. "
     "density = optional 0..1 (0 wire-thin, 1 packed; left out = your own radius). near / offset = where "
     "(landmark from describe_world, [x, 0, z] m). The piece is scaled to about 10 m and animates live. "
     "Returns an image line (MEDIA:...) for its own line in your reply, a shape meter (numbers to steer "
@@ -1844,6 +1924,7 @@ DRAW_CURVES_DOC = (
 
 VIBE_SCRIPT = """from worldgen import vibe as V, spec as S
 import sys
+V.F.set_meaning({mood!r}, {fingerprint!r})
 CODE = {code!r}
 r = V.check(CODE, {strands!r})
 if not r["ok"]:
@@ -1861,7 +1942,7 @@ S.write(S.asset({name!r}, parts, near={near!r}, offset={offset!r}, role="sculptu
 """
 
 
-def vibe_script(name, code, strands, density=None, near="plaza", offset=None):
+def vibe_script(name, code, strands, density=None, near="plaza", offset=None, mood=None, fingerprint=None):
     """(script, None) or (None, error): the generator draw_curves runs."""
     if not isinstance(code, str) or "def curve" not in code or "def radius" not in code:
         return None, "code must be the text of your `def curve(i, s):` and `def radius(i, s):` (+ optional color)"
@@ -1888,7 +1969,8 @@ def vibe_script(name, code, strands, density=None, near="plaza", offset=None):
         if off is None:
             return None, "offset must be [x, 0, z] metres from the landmark"
     return VIBE_SCRIPT.format(code=code, strands=strands, density=density, name=name, near=near, offset=off,
-                              tag=VIBE_ERROR_TAG, wtag=VIBE_WARNING_TAG, mtag=VIBE_METER_TAG), None
+                              tag=VIBE_ERROR_TAG, wtag=VIBE_WARNING_TAG, mtag=VIBE_METER_TAG,
+                              mood=_clean_mood(mood), fingerprint=_clean_fp(fingerprint)), None
 
 
 def _tagged(text, tag):
@@ -1948,7 +2030,8 @@ def _draw_curves(name, code, strands, intent="", density=None, near="plaza", off
     n = _file_name(name)
     if not n:
         return _err('name must be the asset name, e.g. "slow_bloom" (lowercase a-z 0-9 _ -, max 40)', stage="check")
-    script, err = vibe_script(n, code, strands, density, near, offset)
+    mood, fp, mline = _meaning_args(intent)
+    script, err = vibe_script(n, code, strands, density, near, offset, mood, fp)
     again = f'call draw_curves again with the WHOLE code and the same name "{n}"'
     if err:
         return {"ok": False, "stage": "check", "error": err, "next": f"fix that and {again}",
@@ -1956,6 +2039,7 @@ def _draw_curves(name, code, strands, intent="", density=None, near="plaza", off
     extra = [] if MEANING_RE.search(code) else [MEANING_WARNING]
     d = _build(n, script, intent, "", place, force, views, tool="draw_curves", critique=False,
                place_gate=_hold_until_clean("draw_curves", again, extra, VIBE_WARNING_TAG))
+    d["meaning"] = mline
     return _formula_result(d, n, "draw_curves", VIBE_ERROR_TAG, VIBE_WARNING_TAG, extra, again)
 
 
@@ -1963,6 +2047,8 @@ def formula_text(d):
     """A formula tool's result as text: build_text plus meter, warnings and
     (after a failure) the language recap."""
     text = build_text(d)
+    if d.get("meaning"):
+        text += "\n" + d["meaning"]
     if d.get("meter"):
         text += "\n" + d["meter"]
     if d.get("warnings"):
@@ -1987,7 +2073,8 @@ BUILD_SDF_DOC = (
     "`def color(p):` -> vec3 rgb 0..1. Same formula language as draw_curves: no `if` blocks (use `a if c "
     "else b`), no lists, ONE return last, t = time. For lattices, folds, porous, twisted and warped forms: "
     "never a stack of spheres, boxes or cylinders."
-    "\n\nStart the formula with `# MEANING: <qualities of the request> -> <what each sets>`. Vocabulary: "
+    "\n\nStart the formula with `# MEANING: <qualities of the request> -> <what each sets>`. intent = the "
+    "user's words: mood_* and meaning(k) work here too (see draw_curves). Vocabulary: "
     "everything draw_curves has, plus sdSphere sdBox sdRoundBox sdEllipsoid sdCylinder sdCone sdCapsule "
     "sdTorus sdOctahedron, min max smin smax smoothSubtract onion, twist bend repeat repeatLimited. "
     "bounds = [[x0, y0, z0], [x1, y1, z1]], a box a little larger than the form. near / offset = where "

@@ -74,6 +74,11 @@ def db():
 
 
 def _text_embed(prompt):
+    return _text_embed_many([prompt])[0]
+
+
+def _text_embed_many(prompts):
+    """L2-normalized CLIP text vectors (numpy rows) for a list of prompts."""
     with _clip_lock:
         if not _clip:
             import open_clip
@@ -87,9 +92,45 @@ def _text_embed(prompt):
             log.info("CLIP text tower loaded in %.1fs", time.time() - t0)
         torch = _clip["torch"]
         with torch.no_grad():
-            feats = _clip["model"].encode_text(_clip["tok"]([prompt]))
+            feats = _clip["model"].encode_text(_clip["tok"](list(prompts)))
         feats = feats / feats.norm(dim=-1, keepdim=True)
-        return feats.numpy()[0]
+        return feats.numpy()
+
+
+# POST /embed {"texts": [...]} -> {"model", "vectors"}: the same CLIP text
+# tower as search, for the world's worldsmith on ladybird, which turns a
+# build's intent words into "meaning numbers" for the agent's own formulas
+# (docs/world.md "Meaning numbers"). Plain HTTP beside the MCP endpoint, LAN
+# policy as above (ufw lets only ladybird reach :8097). CPU only, bounded.
+EMBED_MAX_TEXTS, EMBED_MAX_CHARS = 64, 300
+
+
+def embed_request_error(body):
+    """None if body is {"texts": [1..64 non-empty strings of <= 300 chars]}."""
+    texts = body.get("texts") if isinstance(body, dict) else None
+    if not isinstance(texts, list) or not 1 <= len(texts) <= EMBED_MAX_TEXTS:
+        return f'send JSON {{"texts": [...]}} with 1 to {EMBED_MAX_TEXTS} strings'
+    if not all(isinstance(t, str) and t.strip() and len(t) <= EMBED_MAX_CHARS for t in texts):
+        return f"every text must be a non-empty string of at most {EMBED_MAX_CHARS} characters"
+    return None
+
+
+@server.custom_route("/embed", methods=["POST"])
+async def embed(request):
+    import anyio
+    from starlette.responses import JSONResponse
+    try:
+        body = await request.json()
+    except ValueError:
+        body = None
+    err = embed_request_error(body)
+    if err:
+        return JSONResponse({"error": err}, status_code=400)
+    t0 = time.time()
+    vecs = await anyio.to_thread.run_sync(_text_embed_many, body["texts"])
+    log.info("embed: %d text(s) in %.2fs", len(body["texts"]), time.time() - t0)
+    return JSONResponse({"model": f"{CLIP_MODEL}/{CLIP_PRETRAINED}",
+                         "vectors": [[round(float(x), 6) for x in v] for v in vecs]})
 
 
 def _parse_when(value, name):

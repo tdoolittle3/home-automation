@@ -84,6 +84,7 @@ class Program(F.Program):
         self.M = F._M()
         self.funcs, self.origin, self.instances, self.order, self.compiling = {}, {}, {}, [], []
         self._load(F.PRELUDE, "prelude")
+        self._load(F.meaning_source(), "prelude")
         self._load(source, "user")
         self.fns = {}
         for name, ret, need in (("curve", F.VEC3, True), ("radius", F.FLOAT, True), ("color", F.VEC3, False)):
