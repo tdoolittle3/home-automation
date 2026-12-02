@@ -358,13 +358,17 @@ def test_world_vibe_case_expects_draw_curves_and_a_flow_part():
     world = [x["id"] for x in q.values() if x.get("truth", {}).get("fn") == "world_asset"]
     assert world == ["world_vibe"], world  # vibe mode is the only way Hermes builds
     c = q["world_vibe"]
-    assert c["timeout"] == 1200 and c["checks"]["tools_all"] == ["mcp__worldsmith__draw_curves"]
-    run = {"answer": "Made eval_vibe by the plaza.", "tools": ["mcp__worldsmith__describe_world",
+    assert c["timeout"] == 1200 and c["checks"]["tools_all"] == ["skill_view", "mcp__worldsmith__draw_curves"]
+    run = {"answer": "Made eval_vibe by the plaza.", "tools": ["skill_view", "mcp__worldsmith__describe_world",
                                                               "mcp__worldsmith__draw_curves"]}
     t = {"placed": True, "shapes": ["flow", "mesh"], "copied": [], "facts": {}, "source": None}
     assert he.verdict(he.grade(c, run, t, datetime.date(2026, 12, 1)))
     assert not he.verdict(he.grade(c, run, {**t, "shapes": ["mesh"]}, datetime.date(2026, 12, 1)))
     assert not he.verdict(he.grade(c, {**run, "tools": ["mcp__worldsmith__describe_world"]}, t,
+                                   datetime.date(2026, 12, 1)))
+    # it must read the card first, and must not fake progress with execute_code
+    assert not he.verdict(he.grade(c, {**run, "tools": run["tools"][1:]}, t, datetime.date(2026, 12, 1)))
+    assert not he.verdict(he.grade(c, {**run, "tools": run["tools"] + ["execute_code"]}, t,
                                    datetime.date(2026, 12, 1)))
 
 

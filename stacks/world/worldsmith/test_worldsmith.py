@@ -852,7 +852,7 @@ def test_get_asset_shows_only_a_summary_of_other_assets(world):
     g = ws.get_asset("klein_bottle")
     assert g["ok"] and g["yours"] is False and "spec" not in g
     assert g["summary"]["parts"] == 3 and g["summary"]["triangles"] == 6184 and "bbox" in g["summary"]
-    assert "never copy" in g["note"] and "force=true" in g["note"]
+    assert "never copy" in g["note"] and "update_asset" not in g["note"]
     dumped = json.dumps(g)
     for leak in (BLOB, "vertices", "faces", "blob", "surface"):
         assert leak not in dumped, leak
@@ -1002,15 +1002,18 @@ def test_build_sdf_runs_previews_and_names_itself_in_hints(world):
     text = ws.build_sdf("pair_demo", SDF_FORMULA, json.dumps(SDF_BOUNDS), intent="two blended blobs",
                         brief="PLAN: sphere + box, smin 0.3", offset="[4, 0, 2]")
     assert text.startswith("BUILT pair_demo") and "MEDIA:" in text
-    assert "call build_sdf again with the whole formula" in text, text
+    # no `# MEANING:` line yet: a warning, and the next step names build_sdf
+    assert "# MEANING:" in text and "call build_sdf again with the WHOLE formula" in text, text
+    assert world.vlm == []  # mechanical warnings, not the vision critic
     body = world.runs[-1]
     assert body["name"] == "pair_demo" and "FORMULA = " in body["code"] and "[[-1.2, -0.1, -1.0], [1.6, 1.8, 1.0]]" in body["code"]
     assert ws._gallery_get("pair_demo")["brief"] == "PLAN: sphere + box, smin 0.3"
     # warnings printed by the toolkit come back as their own line
     world.runner_reply = lambda b: {"ok": True, "spec_json": json.dumps(mailbox(b["name"])),
                                     "stdout": "sdf warning: the shape is cut off by the bounds on +y: make those bounds bigger\n"}
-    text = ws.build_sdf("pair_demo", SDF_FORMULA, SDF_BOUNDS, intent="x")
-    assert "warnings (worth fixing): the shape is cut off by the bounds on +y" in text
+    text = ws.build_sdf("pair_demo", SDF_FORMULA, SDF_BOUNDS, intent="x", place=True)
+    assert "warnings (fix them):\n- the shape is cut off by the bounds on +y" in text, text
+    assert "NOT placed yet" in text and "PLACED" not in text, text
 
 
 def test_build_sdf_formula_error_comes_back_clean(world):
@@ -1031,6 +1034,7 @@ def test_sdf_is_a_toolkit_module_for_build_from_code(world):
 
 # ---------------------------------------------------------------- draw_curves (vibe mode)
 
+MEANING = "# MEANING: calm, slow, drifting -> few strands, low frequencies, slow t\n"
 VIBE_CODE = (
     "def curve(i, s):\n"
     "    return vec3(sin(6.0 * s + 0.7 * t + i), 2.0 * sin(3.0 * s + i * 0.5), cos(5.0 * s + 0.4 * t + i))\n"
@@ -1040,11 +1044,26 @@ VIBE_CODE = (
     "    return mix(vec3(0.1, 0.3, 0.8), vec3(0.9, 0.5, 0.2), s)\n")
 
 
-def test_tool_surface_is_vibe_only():
+def test_tool_surface_is_formula_only():
     import asyncio
-    names = sorted(t.name for t in asyncio.run(ws.server.list_tools()))
-    assert names == ["describe_world", "draw_curves", "get_asset", "list_assets", "remove_asset", "restore_asset"]
-    assert len(ws.server.instructions) < 900  # Hermes reads it with every turn's tool list
+    tools = {t.name: t for t in asyncio.run(ws.server.list_tools())}
+    assert sorted(tools) == ["build_sdf", "describe_world", "draw_curves", "get_asset", "list_assets",
+                             "remove_asset", "restore_asset"]
+    assert len(ws.server.instructions) < 1100  # Hermes reads it with every turn's tool list
+    for must in ("skill_view", "`if` blocks", "ONE `return`", "MEANING", "execute_code"):
+        assert must in ws.server.instructions, must
+
+
+@pytest.mark.parametrize("tool", ["draw_curves", "build_sdf"])
+def test_the_rules_lead_the_description(tool):
+    """Hermes's tool_search shows only the first 500 characters of a
+    description (and it skipped the skill in every traced run): the rules
+    that decide whether the code compiles must sit inside that window."""
+    import asyncio
+    desc = {t.name: t for t in asyncio.run(ws.server.list_tools())}[tool].description
+    head = desc[:ws.SEARCH_PREVIEW_CHARS]
+    for must in ('skill_view("world-builder")', "`if` blocks", "a if c else b", "ONE return", "t = time"):
+        assert must in head, (tool, must)
 
 
 def test_vibe_script_is_a_fixed_wrapper_and_really_builds(tmp_path):
@@ -1052,7 +1071,7 @@ def test_vibe_script_is_a_fixed_wrapper_and_really_builds(tmp_path):
     assert err is None and "CODE = " in script
     import ast as _ast
     kinds = [type(n).__name__ for n in _ast.parse(script).body]
-    assert kinds == ["ImportFrom", "Import", "Assign", "Assign", "If", "For", "Try", "Expr"], kinds
+    assert kinds == ["ImportFrom", "Import", "Assign", "Assign", "If", "For", "Expr", "Try", "Expr"], kinds
     env = dict(os.environ, PYTHONPATH=os.path.abspath(TOOLKIT_DIR), WORLDGEN_OUT=str(tmp_path))
     p = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=300, env=env,
                        cwd=str(tmp_path))
@@ -1091,17 +1110,44 @@ def test_draw_curves_rejects_bad_inputs_without_running(world, kw, needle):
 
 
 def test_draw_curves_runs_previews_without_critique(world):
-    text = ws.draw_curves("vibe_demo", VIBE_CODE, "3", intent="calm ribbons", density=0.3, offset="[4, 0, 2]")
+    text = ws.draw_curves("vibe_demo", MEANING + VIBE_CODE, "3", intent="calm ribbons", density=0.3, offset="[4, 0, 2]")
     assert text.startswith("BUILT vibe_demo") and "MEDIA:" in text and "place=true" in text, text
     body = world.runs[-1]
     assert body["name"] == "vibe_demo" and "CODE = " in body["code"] and "density=0.3" in body["code"]
     assert world.vlm == []  # mechanical checks are the feedback, not the vision critic
     world.runner_reply = lambda b: {"ok": True, "spec_json": json.dumps(mailbox(b["name"])),
-                                    "stdout": ws.VIBE_WARNING_TAG + "the paths do not move with time: put t in\n"}
+                                    "stdout": ws.VIBE_WARNING_TAG + "the paths do not move with time: put t in\n"
+                                    + ws.VIBE_METER_TAG + "shape meter: waves x 4 / y 2 / z 5\n"}
     text = ws.draw_curves("vibe_demo", VIBE_CODE, 3, intent="x")
     assert "warnings (fix them):\n- the paths do not move with time" in text and "round 2 of 3" in text, text
-    text = ws.draw_curves("vibe_demo", VIBE_CODE, 3, intent="x", place=True)
+    assert "\nshape meter: waves x 4 / y 2 / z 5" in text, text
+    # place=true is held while warnings remain and rounds are left ...
+    for rnd in (1, 2):
+        text = ws.draw_curves("held_demo", VIBE_CODE, 3, intent="x", place=True)
+        assert "NOT placed yet" in text and f"round {rnd} of 3" in text and "PLACED" not in text, text
+        assert world.assets.get("held_demo") is None
+    # ... the last round places it as it is, and says what is still open
+    text = ws.draw_curves("held_demo", VIBE_CODE, 3, intent="x", place=True)
+    assert "PLACED in the world" in text and "what the warnings still ask for" in text, text
+
+
+def test_draw_curves_places_at_once_when_clean(world):
+    text = ws.draw_curves("clean_one", MEANING + VIBE_CODE, 3, intent="x", place=True)
+    assert "PLACED in the world" in text and "warnings" not in text, text
+
+
+def test_draw_curves_force_skips_the_hold(world):
+    world.runner_reply = lambda b: {"ok": True, "spec_json": json.dumps(mailbox(b["name"])),
+                                    "stdout": ws.VIBE_WARNING_TAG + "the paths barely wave\n"}
+    text = ws.draw_curves("forced_one", MEANING + VIBE_CODE, 3, intent="x", place=True, force=True)
     assert "PLACED in the world" in text, text
+
+
+def test_draw_curves_asks_for_the_meaning_line(world):
+    text = ws.draw_curves("plain_one", VIBE_CODE, 3, intent="x")
+    assert "- start the code with a `# MEANING:` comment line" in text, text
+    text = ws.draw_curves("plain_two", MEANING + VIBE_CODE, 3, intent="x")
+    assert "MEANING" not in text, text
 
 
 def test_draw_curves_error_comes_back_clean(world):
@@ -1111,3 +1157,6 @@ def test_draw_curves_error_comes_back_clean(world):
     d = ws._draw_curves("typo_one", VIBE_CODE, 3, intent="x")
     assert d["ok"] is False and d["error"] == "line 4 (radius): unknown function sinn — did you mean sin?"
     assert "traceback" not in d and "WHOLE code" in d["next"] and "draw_curves" in d["next"]
+    # every failure repeats the language rules (the model may never have read the card)
+    text = ws.formula_text(d)
+    assert "NOT allowed: `if` blocks" in text and 'skill_view("world-builder")' in text, text

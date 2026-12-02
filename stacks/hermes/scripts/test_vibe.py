@@ -28,7 +28,7 @@ from worldgen import vibe as V  # noqa: E402
 GOOD = """
 def curve(i, s):
     a = 6.0 * s + 0.7 * t + i
-    return vec3(sin(a) + 0.3 * sin(17.0 * s + i), 2.0 * sin(3.0 * s + 0.5 * i) + s, cos(5.0 * s + 0.4 * t + i))
+    return vec3(sin(a) + 0.3 * sin(17.0 * s + i), 2.0 * sin(11.0 * s + 0.5 * i) + s, cos(13.0 * s + 0.4 * t + i))
 
 def radius(i, s):
     w = 0.6 * sin(17.0 * s - 1.1 * t + i) + sin(31.0 * s + 2.0 * i) + 0.5 * sin(47.0 * s + i * i)
@@ -186,3 +186,64 @@ def test_vibe_assets_pass_the_world_validator(tmp_path):
     for name, stats in res.items():
         spec = json.load(open(os.path.join(tmp_path, f"{name}.spec.json"), encoding="utf-8"))
         assert S.estimate(spec)["triangles"] == stats["triangles"], name
+
+
+# ---------------------------------------------------------------- 2026-12-02 trace fixes
+
+IF_BLOCKS = """
+def curve(i, s):
+    if i == 0:
+        return vec3(s, 0.0, s)
+    else:
+        return vec3(0.0, s, 0.0)
+
+def radius(i, s):
+    return 0.1
+"""
+
+
+def test_if_blocks_name_themselves_not_a_missing_return():
+    """Hermes wrote if/elif blocks and got "line 1: must end with return"
+    four times, then gave up: the error must name the real problem."""
+    r = V.check(IF_BLOCKS, 2)
+    assert not r["ok"], r
+    msg = r["problems"][0]
+    assert "line 3 (curve)" in msg and "`if` blocks are not allowed" in msg and "a if cond else b" in msg, msg
+
+
+PLAIN_LOOP = """
+def curve(i, s):
+    w = s * 4.0
+    return vec3(2.0 * sin(0.5 * w + 0.5 * i), 0.5 * sin(0.3 * w + 0.2 * i), 2.0 * cos(0.4 * w + 0.3 * i))
+
+def radius(i, s):
+    return 0.3 + 0.2 * sin(s * pi)
+"""
+
+COIL = """
+def curve(i, s):
+    return vec3(cos(12.0 * s + i), 4.0 * s, sin(12.0 * s + i))
+
+def radius(i, s):
+    return 0.1
+"""
+
+
+def test_plain_paths_are_told_to_wave_with_numbers():
+    r = V.check(PLAIN_LOOP, 3)
+    w = " | ".join(r["warnings"])
+    assert "the paths barely wave" in w and "x turns back" in w, w
+    assert sum(r["stats"]["reversals"]) < V.MIN_REVERSALS
+
+
+def test_a_coil_is_told_it_bends_evenly():
+    r = V.check(COIL, 3)
+    w = " | ".join(r["warnings"])
+    assert "bend evenly everywhere" in w and r["stats"]["bend_variety"] < V.MIN_BEND_VARIETY, w
+
+
+def test_good_functions_get_a_meter_line_and_no_waviness_warning():
+    r = V.check(GOOD, 4)
+    line = V.meter(r["stats"])
+    assert line.startswith("shape meter: waves x ") and "bending variety" in line and "sway" in line, line
+    assert not [w for w in r["warnings"] if "wave" in w or "bend" in w], r["warnings"]

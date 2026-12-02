@@ -634,7 +634,12 @@ class _FuncCompiler:
         body = [s for s in self.fn.body
                 if not (isinstance(s, ast.Expr) and isinstance(s.value, ast.Constant) and isinstance(s.value.value, str))]
         if not body or not isinstance(body[-1], ast.Return) or body[-1].value is None:
-            raise self.err(self.fn, "must end with `return <value>`")
+            # an if-block / while ending the function is the usual cause: name
+            # that statement and its line instead of the generic message
+            bad = next((s for s in body if isinstance(s, (ast.If, ast.While, ast.Try, ast.With))), None)
+            if bad is not None:
+                self.stmt(bad, 1)
+            raise self.err(self.fn, "must end with ONE `return <value>` as its last line")
         for s in body[:-1]:
             if isinstance(s, ast.Return):
                 raise self.err(s, "only one return, as the last line (use `a if cond else b` or min/max to choose)")
@@ -676,7 +681,9 @@ class _FuncCompiler:
         if isinstance(s, ast.For):
             return self.loop(s, depth)
         if isinstance(s, ast.If):
-            raise self.err(s, "no if-blocks: choose a value with `a if cond else b`, or blend with min/max/step/mix")
+            raise self.err(s, "`if` blocks are not allowed: choose a value with `a if cond else b` "
+                                 "(e.g. `k = 2.0 if i < 3.0 else 5.0`) or blend with min/max/step/mix, "
+                                 "and end the function with ONE `return`")
         if isinstance(s, ast.While):
             raise self.err(s, "no while loops: use `for i in range(N)` with N up to 16")
         if isinstance(s, ast.Return):

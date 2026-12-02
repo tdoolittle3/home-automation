@@ -482,11 +482,12 @@ def test_skill_is_short_and_names_the_runtime_tools():
     turn re-processes it: the whole card lives in SKILL.md (no reference
     files to fetch) and stays small (docs/world.md "Vibe mode")."""
     text = open(os.path.join(SKILL, "SKILL.md"), encoding="utf-8").read()
-    assert len(text.encode()) < 7000, len(text.encode())
-    for must in ("mcp__worldsmith__draw_curves", "mcp__worldsmith__describe_world", "tool_call", "tool_search",
-                 "PLAN", "def curve(i, s):", "def radius(i, s):", "density", "place=true"):
+    assert len(text.encode()) < 9000, len(text.encode())
+    for must in ("mcp__worldsmith__draw_curves", "mcp__worldsmith__build_sdf", "mcp__worldsmith__describe_world",
+                 "tool_call", "tool_search", "PLAN", "# MEANING:", "def curve(i, s):", "def radius(i, s):",
+                 "def sdf(p):", "density", "place=true", "shape meter"):
         assert must in text, must
-    for old in ("build_from_code", "build_sdf", "place_from_file", "render_preview", "references/"):
+    for old in ("build_from_code", "place_from_file", "render_preview", "references/"):
         assert old not in text, old
     refs = os.path.join(SKILL, "references")
     assert not os.path.isdir(refs) or not [f for f in os.listdir(refs) if f.endswith(".md")]

@@ -1132,9 +1132,12 @@ measured yet.
 
 ### Hermes: build_sdf
 
-> **Retired from Hermes (2026-12)** with code mode: vibe mode replaced it. The `sdf`
-> part, its raymarcher and `worldgen/sdf.py` stay: the formula language is the one vibe
-> mode compiles, and its GLSL whitelist guards flow parts too.
+> **Back in Hermes since 2026-12-02** next to `draw_curves` (the user's pick: the
+> intricate SDF pieces were the ones they liked). It now works like vibe mode: no
+> vision critique, mechanical warnings hold placement, the description leads with
+> the language rules, a `# MEANING:` line is asked for (see "Vibe mode: what the
+> traces showed"). The paragraphs below describe the 2026-11 version; the card is a
+> short "SDF mode" section in SKILL.md (references/SDF.md is gone).
 
 `mcp__worldsmith__build_sdf(name, formula, bounds, intent, brief, near,
 offset, render="shader", color, place, force)`: the model sends only the
@@ -1259,6 +1262,54 @@ ring around it. Lights, fog and shadows are the standard ones; the depth
 material gets the same code, so the **shadow moves** too. main.js draws the
 flow part within 90 m (45 m on phones) and the stand-ins beyond; a hit
 flashes it via `emissive`; shot apart, the stand-ins are the debris.
+
+### What the traces showed (2026-12-02) and the fixes
+
+The first two Hermes runs in vibe mode (Langfuse on snibbly) produced one
+plain grey loop and, for "add something ominous and overwhelming", nothing:
+
+- **Hermes never opened the skill.** Both runs went `tool_search` →
+  `draw_curves` without `skill_view("world-builder")`, so the card (waves on
+  every axis, wobble, `t`) never reached the model, and `tool_search` shows
+  only the first **500 characters** of a description.
+- **A misleading compiler error.** if/elif blocks got "line 1 (curve): must
+  end with `return <value>`" (the last-statement check ran before the if-block
+  message); four identical failures, then it gave up and printed fake
+  progress with `execute_code`.
+- **Objects, not feelings:** "ominous" became a pyramid, then a tower,
+  anchored on an old stacked-box pyramid in the world.
+- **Placed with warnings:** `place=true` on round 1 skipped three useful
+  warnings, and it told the user the static piece was "animating live".
+- A skill Hermes's own end-of-session review wrote (`world_building_3d`:
+  stacked-box pyramids, retired tools) sat beside the real card; moved out of
+  the live skills dir (`~/hermes-skill-backups/` on ladybird).
+
+Fixes: the rules lead both tool descriptions (inside 500 characters, tested)
+and the server instructions (sent every turn); every failure repeats a
+language recap; if-blocks name themselves with their line; SOUL.md makes
+`skill_view` the first step, bans execute_code / files for the world and
+forbids the review loop from writing world skills; the code must start with
+`# MEANING: <qualities> -> <what each sets>` (a warning otherwise); and
+**placement is held while warnings remain**, round 3 places as it is
+(`force=true` skips the hold). The world_vibe eval now also requires
+`skill_view` and no `execute_code`.
+
+### Shape meter
+
+`vibe.check` also measures how much the paths wave and returns one line with
+every build, e.g. `shape meter: waves x 6 / y 3 / z 5 (want 9+ in total,
+every axis > 0); bending variety 1.4 (want > 0.5); bulges per strand 9
+(want 6+); sway 4% of its size per s (want 2%..50%)`:
+
+- **waves** = direction reversals of x(s), y(s), z(s) along a strand (median
+  strand); fewer than 9 in total warns "the paths barely wave", an axis with 0
+  warns that it never turns back;
+- **bending variety** = spread / mean of the curvature along a strand: a coil
+  or circle bends evenly (< 0.5 warns).
+
+Calibrated on the 40 probe outputs below: the round-1 helices, plain loops
+and the eval's loop scored 0-7 reversals and < 0.5 variety; the pieces the
+user liked (rounds 3-4: pipes, molten, splash, swell) 9-54 and above 1.
 
 ### Probe results (2026-12-01, coder-30b direct, not via Hermes)
 
