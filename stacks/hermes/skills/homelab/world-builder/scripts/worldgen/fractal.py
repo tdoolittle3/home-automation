@@ -166,8 +166,13 @@ def check(code, copies, depth, levels="all"):
                         "shrink what it places (multiply p by a factor below 1, e.g. 0.3 to 0.6)")
     last = P[levs == deepest]
     if len(last) > 1 and float(np.abs(last - last[:1]).max()) < 1e-4 * max(span, 1e-9):
-        warnings.append("every copy lands in the same place: child(k, p) must use k (turn by an angle that "
-                        "depends on k, or shift each copy somewhere else)")
+        # blocking since the 2026-12-02 eval: three rounds of this warning, then a pillar of 40 copies
+        # stacked inside each other (a vertical motif turned around its own axis, never moved)
+        problems.append("every copy sits inside its parent, so all the copies are drawn in one place. In "
+                        "child(k, p): move the copy to a point on its parent (add motif(1.0) for the parent's "
+                        "tip, or motif(0.6) partway along) and tilt it out of line with rotateX or rotateZ by an "
+                        "angle, turned differently for each k (e.g. rotateY by 2.0 * pi * k / copies). "
+                        "Turning a copy around the motif's own direction changes nothing")
     P1, _, _ = V.sample(prog, n, CHECK_SAMPLES, t=1.0)
     if np.isfinite(P1).all():
         move = float(np.linalg.norm(P1 - P, axis=-1).max()) / max(span, 1e-9)

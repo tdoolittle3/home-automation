@@ -169,9 +169,10 @@ def thickness(level, s):  # -> float: tube radius in motif units (shrinks with e
 def tint(level, s):       # optional -> vec3
 ```
 
-- `child` usually shrinks (`0.3..0.7 * p`), turns (`rotateX/Y/Z` by an
-  angle that depends on `k`) and shifts (adds an offset): differently
-  for every `k`.
+- `child` usually shrinks (`0.3..0.7 * p`), tilts out of line
+  (`rotateX/Z`), turns by an angle that depends on `k` (`rotateY`) and
+  shifts the copy to a point on its parent (`+ motif(1.0)` = its tip,
+  `motif(0.6)` partway): a copy that is never moved sits inside its parent.
 - copies^depth pieces, at most 256. `levels="all"` draws every level
   (branching), `"leaves"` only the deepest (each piece replaced).
 - `t` in `child` (a slow turn, a breathing scale) animates every level;
