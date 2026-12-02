@@ -123,6 +123,16 @@ monitors:
     interval: 120
     retries: 2
     retry_interval: 60
+  # ready = model loaded + calibrated (a 200 with ready:false = still loading or failed) -- docs/plant.md
+  - name: Plant
+    group: Core services
+    type: json-query
+    url: http://192.168.0.13:8774/api/health
+    json_path: $.ready
+    expected_value: "true"
+    interval: 300
+    retries: 2
+    retry_interval: 60
     # /healthz/readiness, not /healthz: the readiness probe also proves the
     # SQLite DB is connected and migrated, which is what actually breaks after
     # a bad upgrade or a chown slip on n8n-data. Plain /healthz answers ok with

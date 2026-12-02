@@ -1,0 +1,30 @@
+# plant -- type text, a 3D plant grows from its embeddings (docs/plant.md).
+#
+# The app lives in its own repo, github.com/tdoolittle3/semantic-plant. Its CI
+# tests, builds, smoke-tests and publishes the image to GHCR (public, no
+# credentials needed to pull); this file pins that image by digest. Renovate
+# opens a PR when main publishes a new one, and merging it rolls it out
+# through the normal gated deploy (plant is in stacks_auto_up).
+#
+# One container: serves the three.js page, runs the embedding model (bge-small,
+# ONNX on CPU, baked into the image), keeps each pot's history in
+# ./data/plants/<name>.jsonl. No LLM, no snibbly dependency, no secrets.
+#
+# Open: http://192.168.0.13:8774  (LAN / tailnet).
+services:
+  plant:
+    image: ghcr.io/tdoolittle3/semantic-plant:latest@sha256:1e222f4f8456677fe0a4786a3e611828a562b865ace2410d77daab564ceed306
+    container_name: plant
+    restart: unless-stopped
+    ports:
+      - "8774:8774"
+    volumes:
+      - ./data:/data
+    environment:
+      TZ: America/Denver
+    deploy:
+      resources:
+        limits:
+          # Embedding a chunk is ~5 ms; resident ~170 MB measured 2026-12-01.
+          cpus: "1.0"
+          memory: 768M
