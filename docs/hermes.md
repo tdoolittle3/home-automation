@@ -192,8 +192,9 @@ check it out in the `~/src/hermes-agent` clone, rebuild the image, `up -d`, then
   three axes, an irregular wobbling thickness and `t` in the phases so it
   moves; `draw_curves` checks them mechanically, renders a preview and
   (`place=true`) places a flowing, animated sculpture (docs/world.md "Vibe
-  mode: draw_curves"); it places only once the warnings are fixed (round 3
-  places as it is). The earlier spec / code-mode tools are retired from
+  mode: draw_curves"); it places only once the warnings are fixed (round 4
+  places as it is); `inspire` hands it a random handful of known geometric
+  ideas to combine. The earlier spec / code-mode tools are retired from
   Hermes (still in worldsmith as internal helpers). Builds are listed
   with their contact sheets at `https://ladybird.tail0e6756.ts.net:9123/world/`.
   The agent designs every piece itself; worldsmith shows full specs only of

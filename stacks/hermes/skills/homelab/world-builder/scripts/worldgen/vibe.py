@@ -249,8 +249,9 @@ def check(code, strands):
     rv = wav["reversals"]
     if sum(rv) < MIN_REVERSALS:
         warnings.append(f"the paths barely wave: along a strand x turns back {rv[0]} times, y {rv[1]}, z {rv[2]}. "
-                        "Give EACH axis its own sum of 2 to 4 sines of s with uneven, higher frequencies "
-                        "(e.g. 3, 5 and 7 full waves along s) and different phases")
+                        "Give EACH axis its own sum of 2 to 4 sines of s with uneven wave counts and different "
+                        "phases: s runs 0..1, so sin(2.0 * pi * 3.0 * s) is 3 full waves while sin(3.0 * s) "
+                        "is less than half of one")
     elif not climbs and min(rv) == 0:
         flat = "xyz"[rv.index(0)]
         warnings.append(f"{flat} never turns back along a strand: give {flat} its own waves too")

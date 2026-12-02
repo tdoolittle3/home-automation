@@ -7,7 +7,7 @@ WORKDIR /app
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY worldsmith.py meaning.py ./
+COPY worldsmith.py meaning.py inspiration.py ./
 
 # uid 1000 = ladybird's admin user, which owns the Hermes reports dir the
 # previews are written into (bind mount, see docker-compose.yml).

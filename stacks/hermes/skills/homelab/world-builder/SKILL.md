@@ -22,24 +22,27 @@ functions, told apart by their index `i`. Think fluid, wavy, alive.
 
 1. If the user names a place, `mcp__worldsmith__describe_world` for its
    landmark name (else `near` = "plaza").
-2. MEANING, then PLAN, as comments (see "Meaning first"): one
+2. `mcp__worldsmith__inspire(tool)` gives a random handful of well-known
+   geometric ideas (curves, spirals, surfaces, folds ...): recall
+   them and combine 1 to 3 with the meaning, in your own way (or none).
+3. MEANING, then PLAN, as comments (see "Meaning first"): one
    `# MEANING:` line, then AT MOST 6 short PLAN lines (never repeat a
    line): the waves on each axis, how strands differ (use `i`), the
    thickness profile, how it moves with `t`, colour.
-3. Call `mcp__worldsmith__draw_curves(name, code, strands, intent)`;
+4. Call `mcp__worldsmith__draw_curves(name, code, strands, intent)`;
    `code` = your comments + the functions; `strands` 1..16; `intent` =
-   the vibe in words. Optional: `density` 0..1 (0 wire-thin, 1 packed;
+   the user's words. Optional: `density` 0..1 (0 wire-thin, 1 packed;
    "sparse", "airy" ~0.2, "dense", "heavy" ~0.8; leave out to keep your own
    radius), `near`, `offset` [x, 0, z] m. The tools are deferred: call them
    through `tool_call` with the exact name (`tool_search` finds them).
-4. It returns an image line (MEDIA:...): put it on its own line in your
+5. It returns an image line (MEDIA:...): put it on its own line in your
    reply, and a `shape meter` line of numbers (waves per axis, bending
    variety, bulges, sway) to steer by. An ERROR means nothing was built:
-   fix exactly that. WARNINGS mean it built but can be better: fix exactly
-   those, keep everything else, and call again with the WHOLE code and the
-   same name (at most 3 rounds).
-5. Add `place=true` when the user wants it in the world (or said just make
-   it). It is placed once no warnings are left; round 3 places it as it
+   fix exactly that. WARNINGS mean it built but can be better: fix ALL
+   of them in the next call, keep everything else, and call again with
+   the WHOLE code and the same name (at most 4 rounds).
+6. Add `place=true` when the user wants it in the world (or said just make
+   it). It is placed once no warnings are left; round 4 places it as it
    is. Never say it is placed or moving unless the result says PLACED. The
    same name again replaces your own earlier build; `remove_asset` /
    `restore_asset` undo.
@@ -49,8 +52,9 @@ functions, told apart by their index `i`. Think fluid, wavy, alive.
 The request is a feeling, not an object: never draw the thing the words
 name (no buildings, pointed solids, figures or props made of tubes). Pick
 4 to 6 qualities of the words and let each one set a number:
-`# MEANING: ominous, overwhelming -> heavy slow t, many thick strands
-pressing in, low uneven frequencies, dark colour; huge -> density 0.8`.
+`# MEANING: homesick, restless -> two groups of strands drifting apart
+and back, slow uneven t, low frequencies swelling at the ends, faded
+colour; quiet -> density 0.3`. Write your own, never this one.
 Calm, violent, tangled, rising, cold, joyful ... each changes how many
 strands, how fast and uneven the waves are, how they grow or close along
 `s`, how thickness pulses and how the piece moves.
@@ -81,11 +85,13 @@ def color(i, s):    # optional -> vec3 rgb 0..1
 
 ## Shaping the path with waves
 
+- `s` runs 0..1, so `sin(2.0 * pi * 3.0 * s)` is 3 full waves along a
+  strand, while `sin(3.0 * s)` is less than half of one.
 - Give EACH axis its own sum of 2 to 4 sines or cosines of `s`, with
   different frequencies and phases: x, y and z all wave. Avoid a path where
   one axis just grows (`y = s * h`) while the other two go round a circle:
   that is only a coil.
-- Frequencies that do not divide evenly (2 and 3, 3 and 5, 4 and 7) make
+- Wave counts that do not divide evenly (2 and 3, 3 and 5, 4 and 7) make
   paths that sweep back and cross over themselves.
 - Change the amplitude along `s` (multiply a wave by `sin(pi * s)`,
   `smoothstep`, `exp`) so the path opens, closes, grows or settles.
