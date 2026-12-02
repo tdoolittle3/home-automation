@@ -1,6 +1,6 @@
 ---
 name: world-builder
-description: Make things in the household's low-poly 3D world (the walkable game world at 192.168.0.13:8770) — "make something calm by the pond", "add an energetic tangle", "remove that" — with the worldsmith tools (mcp__worldsmith__*). Everything you make there is YOUR OWN maths: a flowing, animated sculpture of tubes from your parametric functions curve(i, s) and radius(i, s) (mcp__worldsmith__draw_curves), or one intricate solid from a distance field sdf(p) (mcp__worldsmith__build_sdf). Not for Home Assistant devices, real-world objects or the cameras.
+description: Make things in the household's low-poly 3D world (the walkable game world at 192.168.0.13:8770) — "make something calm by the pond", "add an energetic tangle", "remove that" — with the worldsmith tools (mcp__worldsmith__*). Everything you make there is YOUR OWN maths, either a flowing, animated sculpture of tubes from your parametric functions curve(i, s) and radius(i, s) (mcp__worldsmith__draw_curves), or one intricate solid from a distance field sdf(p) (mcp__worldsmith__build_sdf). Not for Home Assistant devices, real-world objects or the cameras.
 version: 7.0.0
 author: homelab
 license: MIT
