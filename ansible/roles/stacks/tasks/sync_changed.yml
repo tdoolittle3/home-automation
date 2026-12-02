@@ -1,0 +1,86 @@
+---
+# Changed-files-only tree sync. Same result as `copy` with a directory src
+# (never deletes, overwrites tracked files, creates missing dirs, --check
+# --diff shows content diffs), without its cost: a directory copy stats and
+# checksums every file in its own SSH round trip (~1 s each over the tailnet;
+# 163 s for the stack dirs on every plan and apply). Here it's one local
+# checksum pass, ONE remote sha1sum call, then a copy per file that differs.
+#
+# Input: stacks_sync_trees — list of {src, dest, owner?, group?}; src and dest are
+# directories WITH a trailing slash. owner/group apply to files (and dirs)
+# this run creates or rewrites; unlike copy-with-owner, an unchanged file's
+# ownership is not re-asserted.
+
+- name: sync | checksum the repo side
+  ansible.builtin.find:
+    paths: "{{ item.src }}"
+    recurse: true
+    hidden: true
+    file_type: file
+    get_checksum: true
+  loop: "{{ stacks_sync_trees }}"
+  loop_control:
+    label: "{{ item.src }}"
+  delegate_to: localhost
+  become: false
+  check_mode: false
+  register: stacks_sync_local
+
+# Each entry: [dest|sha1, src, dest, owner, group]
+- name: sync | reset the file list
+  ansible.builtin.set_fact:
+    stacks_sync_files: []
+
+- name: sync | map repo files to their live paths
+  ansible.builtin.set_fact:
+    stacks_sync_files: >-
+      {{ stacks_sync_files + (stacks_sync_keys | zip(stacks_sync_srcs, stacks_sync_dests,
+           [item.item.owner | default('')] * (stacks_sync_srcs | length),
+           [item.item.group | default('')] * (stacks_sync_srcs | length)) | list) }}
+  vars:
+    stacks_sync_srcs: "{{ item.files | map(attribute='path') | list }}"
+    # realpath: find reports normalized paths, but src is usually spelled
+    # with repo_root's `ansible/..` — compare like with like.
+    stacks_sync_dests: >-
+      {{ stacks_sync_srcs | map('regex_replace',
+           '^' ~ (item.item.src | realpath | regex_escape) ~ '/', item.item.dest) | list }}
+    stacks_sync_keys: "{{ stacks_sync_dests | zip(item.files | map(attribute='checksum')) | map('join', '|') | list }}"
+  loop: "{{ stacks_sync_local.results }}"
+  loop_control:
+    label: "{{ item.item.src }}"
+
+# A src path that didn't map would be copied to that same path on the host.
+- name: sync | every file maps under its declared dest
+  ansible.builtin.assert:
+    that: stacks_sync_files | map(attribute='2') | reject('match', stacks_sync_dest_re) | list | length == 0
+    fail_msg: "unmapped: {{ stacks_sync_files | map(attribute='2') | reject('match', stacks_sync_dest_re) | list }}"
+    quiet: true
+  vars:
+    stacks_sync_dest_re: "({{ stacks_sync_trees | map(attribute='dest') | map('regex_escape') | join('|') }})"
+
+# Read-only, so it runs in check mode too. Missing files just don't print
+# (xargs exits 123 when sha1sum hit one) and so count as changed.
+- name: sync | checksum the live side (one call)
+  ansible.builtin.command:
+    cmd: xargs -d '\n' -r sha1sum --
+    stdin: "{{ stacks_sync_files | map(attribute='2') | join('\n') }}"
+  register: stacks_sync_remote
+  changed_when: false
+  failed_when: stacks_sync_remote.rc not in [0, 123]
+  check_mode: false
+
+# dest is the parent dir with a trailing slash: copy then creates any
+# missing intermediate dirs itself, like the directory copy did.
+- name: sync | copy files that differ
+  ansible.builtin.copy:
+    src: "{{ item.1 }}"
+    dest: "{{ item.2 | dirname }}/"
+    owner: "{{ item.3 | default(omit, true) }}"
+    group: "{{ item.4 | default(omit, true) }}"
+  loop: "{{ stacks_sync_files | rejectattr('0', 'in', stacks_sync_live_keys) | list }}"
+  loop_control:
+    label: "{{ item.2 }}"
+  vars:
+    stacks_sync_live_keys: >-
+      {{ stacks_sync_remote.stdout_lines
+         | map('regex_replace', '^([0-9a-f]{40})  (.*)$', '\2|\1') | list }}

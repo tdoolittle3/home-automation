@@ -6,12 +6,21 @@
 # uptime-kuma's database, HA's .storage/) that must survive every sync.
 # It DOES overwrite tracked files, so uncommitted live edits lose — run
 # --check --diff first if the box may have drifted.
-
-- name: sync stack directories
-  ansible.builtin.copy:
-    src: "{{ repo_root }}/stacks/{{ item }}/"
-    dest: "{{ stacks_root }}/{{ item }}/"
-  loop: "{{ stacks_whole_dirs }}"
+#
+# Changed files only (sync_changed.yml): one checksum pass per side instead
+# of a round trip per file. Also carries the hermes homelab skills — see the
+# hermes notes below for why git owns those.
+- name: sync stack directories and hermes skills (changed files only)
+  ansible.builtin.include_tasks: sync_changed.yml
+  vars:
+    stacks_sync_trees: >-
+      {{ stacks_whole_dirs
+         | map('regex_replace', '^(.*)$',
+               '{"src": "' ~ repo_root ~ '/stacks/\1/", "dest": "' ~ stacks_root ~ '/\1/"}')
+         | map('from_json') | list
+         + [{'src': repo_root ~ '/stacks/hermes/skills/homelab/',
+             'dest': stacks_root ~ '/hermes/data/skills/homelab/',
+             'owner': admin_user, 'group': admin_user}] }}
 
 # frigate: the compose file is ours; config.yml is a SEED that Frigate
 # rewrites at runtime (README "Two configs rewrite themselves"). force: false
@@ -69,14 +78,6 @@
     owner: "{{ admin_user }}"
     group: "{{ admin_user }}"
     mode: "0644"
-  ignore_errors: "{{ ansible_check_mode }}"
-
-- name: hermes homelab skills (git is the source of truth)
-  ansible.builtin.copy:
-    src: "{{ repo_root }}/stacks/hermes/skills/homelab/"
-    dest: "{{ stacks_root }}/hermes/data/skills/homelab/"
-    owner: "{{ admin_user }}"
-    group: "{{ admin_user }}"
   ignore_errors: "{{ ansible_check_mode }}"
 
 # The world-builder skill is tools, not templates (docs/world.md "Code mode:
