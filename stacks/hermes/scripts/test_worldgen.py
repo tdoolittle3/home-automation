@@ -482,11 +482,12 @@ def test_skill_is_short_and_names_the_runtime_tools():
     turn re-processes it: the whole card lives in SKILL.md (no reference
     files to fetch) and stays small (docs/world.md "Vibe mode")."""
     text = open(os.path.join(SKILL, "SKILL.md"), encoding="utf-8").read()
-    assert len(text.encode()) < 7000, len(text.encode())
-    for must in ("mcp__worldsmith__draw_curves", "mcp__worldsmith__describe_world", "tool_call", "tool_search",
-                 "PLAN", "def curve(i, s):", "def radius(i, s):", "density", "place=true"):
+    assert len(text.encode()) < 9000, len(text.encode())
+    for must in ("mcp__worldsmith__draw_curves", "mcp__worldsmith__build_sdf", "mcp__worldsmith__describe_world",
+                 "tool_call", "tool_search", "PLAN", "# MEANING:", "def curve(i, s):", "def radius(i, s):",
+                 "def sdf(p):", "density", "place=true", "shape meter"):
         assert must in text, must
-    for old in ("build_from_code", "build_sdf", "place_from_file", "render_preview", "references/"):
+    for old in ("build_from_code", "place_from_file", "render_preview", "references/"):
         assert old not in text, old
     refs = os.path.join(SKILL, "references")
     assert not os.path.isdir(refs) or not [f for f in os.listdir(refs) if f.endswith(".md")]
@@ -501,7 +502,7 @@ def test_skill_vocabulary_compiles():
     table = text[text.index("| call | does |"):]
     first = re.findall(r"^\| (.*?) \|", table, re.M)[2:]
     names = {w for cell in first for w in re.findall(r"[a-zA-Z][a-zA-Z0-9]*", cell)}
-    names -= {"v", "ang", "e", "e0", "e1", "x", "y", "a", "b", "f", "deg", "i", "vec3"}
+    names -= {"v", "ang", "e", "e0", "e1", "x", "y", "a", "b", "f", "deg", "i", "k", "vec3"}
     prog = V.Program("def curve(i, s):\n    return vec3(s)\ndef radius(i, s):\n    return 0.1\n")
     known = set(prog.funcs) | set(V.F.BUILTINS)
     missing = sorted(n for n in names if n not in known)

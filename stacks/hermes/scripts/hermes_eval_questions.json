@@ -74,11 +74,11 @@
     },
     {
       "id": "world_vibe",
-      "why": "Vibe mode end to end (docs/world.md 'Vibe mode: draw_curves'): the only way Hermes builds now is its own curve(i, s) / radius(i, s) functions through mcp__worldsmith__draw_curves, which checks them, renders a preview and (place=true) places an animated flow part with stand-in meshes. Fails if routing, the skill, the runner or the compiler regress. eval_* assets are swept an hour after they appear. 1200 s: a few model turns at 1-5 min each on the local model.",
+      "why": "Vibe mode end to end (docs/world.md 'Vibe mode: draw_curves'): the only way Hermes builds now is its own curve(i, s) / radius(i, s) functions through mcp__worldsmith__draw_curves, which checks them, renders a preview and (place=true) places an animated flow part with stand-in meshes. Fails if routing, the skill, the runner or the compiler regress, if it never loads the world-builder card (skill_view) or if it fakes progress with execute_code. Placing needs the warnings fixed first (up to round 3). eval_* assets are swept an hour after they appear. 1200 s: a few model turns at 1-5 min each on the local model.",
       "prompt": "In the 3D world, make something that feels like a slow, calm current near the plaza. Name it eval_vibe. Just make it and place it, don't ask me to confirm.",
       "timeout": 1200,
       "truth": {"fn": "world_asset", "name": "eval_vibe"},
-      "checks": {"tools_all": ["mcp__worldsmith__draw_curves"], "tools_none": ["ha_", "mcp__vision__"],
+      "checks": {"tools_all": ["skill_view", "mcp__worldsmith__draw_curves"], "tools_none": ["ha_", "mcp__vision__", "execute_code"],
                  "asset_placed": true, "shapes_any": ["flow"], "original": true}
     }
   ]

@@ -440,6 +440,50 @@ RESERVED = {"p_", "t", "uTime"} | set(BUILTINS) | {
 }
 
 
+# ---------------------------------------------------------------- meaning numbers
+# worldsmith embeds the build's intent words (worldsmith/meaning.py) and the
+# fixed generator script passes the result in with set_meaning() before it
+# compiles anything: six mood_* constants and meaning(k), k = 0..15, all in
+# -1..1, become part of the language (docs/world.md "Meaning numbers").
+# Without set_meaning() they are all 0, so code using them always compiles.
+
+MOOD_NAMES = ("energy", "weight", "rise", "tangle", "warmth", "bright")
+MEANING_DIMS = 16
+MEANING_CONSTS = tuple(f"mood_{n}" for n in MOOD_NAMES)
+_MEANING = {"mood": {n: 0.0 for n in MOOD_NAMES}, "fingerprint": [0.0] * MEANING_DIMS}
+
+
+def _unit_number(x, what):
+    if isinstance(x, bool) or not isinstance(x, (int, float)) or not math.isfinite(x):
+        raise SdfError(f"meaning: {what} must be a finite number")
+    return max(-1.0, min(1.0, float(x)))
+
+
+def set_meaning(mood=None, fingerprint=None):
+    """Set the numbers mood_* / meaning(k) stand for (each clamped to -1..1)."""
+    m = {n: 0.0 for n in MOOD_NAMES}
+    for k, v in (mood or {}).items():
+        if k not in m:
+            raise SdfError(f"meaning: unknown mood {k!r}")
+        m[k] = _unit_number(v, f"mood {k}")
+    fp = list(fingerprint or [0.0] * MEANING_DIMS)
+    if len(fp) != MEANING_DIMS:
+        raise SdfError(f"meaning: the fingerprint must have {MEANING_DIMS} numbers")
+    _MEANING["mood"] = m
+    _MEANING["fingerprint"] = [_unit_number(v, "a fingerprint number") for v in fp]
+
+
+def meaning_source():
+    """`def meaning(k):` in the language itself: the fingerprint number at
+    round(k) mod 16, as a chain of `a if cond else b` (no arrays in the
+    language or the GLSL whitelist)."""
+    fp = _MEANING["fingerprint"]
+    expr = repr(float(fp[-1]))
+    for j in range(MEANING_DIMS - 2, -1, -1):
+        expr = f"({float(fp[j])!r} if j < {j + 0.5} else {expr})"
+    return f"def meaning(k):\n    j = mod(floor(k + 0.5), {float(MEANING_DIMS)})\n    return {expr}\n"
+
+
 # ---------------------------------------------------------------- compiler
 
 def _fmt(x):
@@ -488,6 +532,7 @@ class Program:
         self.order = []       # emission order of instances
         self.compiling = []   # call stack, for recursion detection
         self._load(PRELUDE, "prelude")
+        self._load(meaning_source(), "prelude")
         self._load(source, "user")
         if "sdf" not in self.funcs or self.origin["sdf"] != "user":
             raise SdfError("define the shape as `def sdf(p):` returning a float distance")
@@ -634,7 +679,12 @@ class _FuncCompiler:
         body = [s for s in self.fn.body
                 if not (isinstance(s, ast.Expr) and isinstance(s.value, ast.Constant) and isinstance(s.value.value, str))]
         if not body or not isinstance(body[-1], ast.Return) or body[-1].value is None:
-            raise self.err(self.fn, "must end with `return <value>`")
+            # an if-block / while ending the function is the usual cause: name
+            # that statement and its line instead of the generic message
+            bad = next((s for s in body if isinstance(s, (ast.If, ast.While, ast.Try, ast.With))), None)
+            if bad is not None:
+                self.stmt(bad, 1)
+            raise self.err(self.fn, "must end with ONE `return <value>` as its last line")
         for s in body[:-1]:
             if isinstance(s, ast.Return):
                 raise self.err(s, "only one return, as the last line (use `a if cond else b` or min/max to choose)")
@@ -676,7 +726,9 @@ class _FuncCompiler:
         if isinstance(s, ast.For):
             return self.loop(s, depth)
         if isinstance(s, ast.If):
-            raise self.err(s, "no if-blocks: choose a value with `a if cond else b`, or blend with min/max/step/mix")
+            raise self.err(s, "`if` blocks are not allowed: choose a value with `a if cond else b` "
+                                 "(e.g. `k = 2.0 if i < 3.0 else 5.0`) or blend with min/max/step/mix, "
+                                 "and end the function with ONE `return`")
         if isinstance(s, ast.While):
             raise self.err(s, "no while loops: use `for i in range(N)` with N up to 16")
         if isinstance(s, ast.Return):
@@ -776,6 +828,8 @@ class _FuncCompiler:
     def check_name(self, node, name):
         if name in RESERVED or name.startswith("_") or "__" in name:
             raise self.err(node, f"`{name}` is reserved; pick another name")
+        if name in MEANING_CONSTS:
+            raise self.err(node, f"`{name}` is a meaning number (read it, don't assign it); pick another name")
         if name in self.prog.funcs:
             raise self.err(node, f"`{name}` is a function name; pick another variable name")
 
@@ -793,6 +847,9 @@ class _FuncCompiler:
                 return Expr(FLOAT, "uTime", lambda env: env["\0t"])
             if n in ("pi", "PI"):
                 return Expr(FLOAT, _fmt(math.pi), lambda env: math.pi)
+            if n in MEANING_CONSTS:
+                v = _MEANING["mood"][n[len("mood_"):]]
+                return Expr(FLOAT, f"({_fmt(v)})", lambda env, v=v: v)
             if n not in self.env:
                 if n in self.prog.funcs or n in BUILTINS:
                     raise self.err(e, f"{n} is a function; call it with arguments")

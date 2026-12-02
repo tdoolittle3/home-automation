@@ -53,6 +53,11 @@ MIN_VARIETY = 0.1           # mean |profile difference| between strands / mean r
 MAX_RADIUS_SHARE = 0.2      # fattest radius / piece size
 MIN_MOTION, MAX_MOTION = 0.02, 0.5   # path displacement over 1 s / piece size
 MIN_PULSE = 0.05            # radius change over 1 s / fattest radius
+# path waviness, calibrated on the 2026-12-01 probe rounds: the plain loops,
+# coils and single-sine paths scored <= 7 reversals in total and a bending
+# variety < 0.5; the fluid pieces 9+ and > 0.8 (docs/world.md "Shape meter")
+MIN_REVERSALS = 9           # direction reversals summed over x, y, z (median strand)
+MIN_BEND_VARIETY = 0.5      # spread of curvature along a strand / its mean
 
 
 class VibeError(F.SdfError):
@@ -79,6 +84,7 @@ class Program(F.Program):
         self.M = F._M()
         self.funcs, self.origin, self.instances, self.order, self.compiling = {}, {}, {}, [], []
         self._load(F.PRELUDE, "prelude")
+        self._load(F.meaning_source(), "prelude")
         self._load(source, "user")
         self.fns = {}
         for name, ret, need in (("curve", F.VEC3, True), ("radius", F.FLOAT, True), ("color", F.VEC3, False)):
@@ -152,6 +158,42 @@ def _wobble(R):
     return {"turns": float(np.median(turns)), "irregularity": round(float(np.median(irr)), 3), "variety": round(var, 3)}
 
 
+def waviness(P):
+    """How much the paths wave: direction reversals per axis and the variety
+    of bending along each strand (median over strands)."""
+    np = _np()
+    rev = []
+    for a in range(3):
+        d = np.diff(P[..., a], axis=1)
+        d = np.where(np.abs(d) < 1e-5 * (np.ptp(P[..., a], axis=1, keepdims=True) + 1e-12), 0.0, d)
+        counts = []
+        for row in np.sign(d):
+            nz = row[row != 0]
+            counts.append(int((np.diff(nz) != 0).sum()) if len(nz) > 1 else 0)
+        rev.append(int(np.median(counts)))
+    T = np.diff(P, axis=1)
+    L = np.linalg.norm(T, axis=-1)
+    Tn = T / np.maximum(L[..., None], 1e-12)
+    ang = np.arccos(np.clip((Tn[:, 1:] * Tn[:, :-1]).sum(-1), -1, 1))
+    kappa = ang / np.maximum((L[:, 1:] + L[:, :-1]) / 2, 1e-12)
+    bend = float(np.median(kappa.std(axis=1) / np.maximum(kappa.mean(axis=1), 1e-12)))
+    turns = float(np.median(ang.sum(axis=1))) / (2 * math.pi)
+    return {"reversals": rev, "bend_variety": round(bend, 2), "turns": round(turns, 1)}
+
+
+def meter(stats):
+    """One line of numbers the model can steer by (shown with every build)."""
+    rv = stats.get("reversals")
+    if not rv:
+        return ""
+    bits = [f"waves x {rv[0]} / y {rv[1]} / z {rv[2]} (want {MIN_REVERSALS}+ in total, every axis > 0)",
+            f"bending variety {stats.get('bend_variety')} (want > {MIN_BEND_VARIETY})",
+            f"bulges per strand {stats.get('wobble_turns', 0) / 2:.0f} (want {MIN_WOBBLE_TURNS // 2}+)"]
+    if "moves_per_s" in stats:
+        bits.append(f"sway {stats['moves_per_s']:.0%} of its size per s (want {MIN_MOTION:.0%}..{MAX_MOTION:.0%})")
+    return "shape meter: " + "; ".join(bits)
+
+
 def check(code, strands):
     """{ok, problems, warnings, stats}. Problems block the build; warnings are
     concrete advice the model can act on (it built fine)."""
@@ -198,9 +240,24 @@ def check(code, strands):
     if n > 1 and float(np.abs(P[1:] - P[:1]).max()) < 1e-3 * span:
         warnings.append("all strands are identical: use i to give each strand its own offset, phase or path")
     dy = np.diff(P[..., 1], axis=1)
-    if ((dy >= -1e-9).all(axis=1) | (dy <= 1e-9).all(axis=1)).all():
+    climbs = bool(((dy >= -1e-9).all(axis=1) | (dy <= 1e-9).all(axis=1)).all())
+    if climbs:
         warnings.append("every strand only climbs (or only falls) in y from start to end: let y wave up and down "
                         "too, with its own sines, so the path flows in all three axes")
+    wav = waviness(P)
+    stats.update(wav)
+    rv = wav["reversals"]
+    if sum(rv) < MIN_REVERSALS:
+        warnings.append(f"the paths barely wave: along a strand x turns back {rv[0]} times, y {rv[1]}, z {rv[2]}. "
+                        "Give EACH axis its own sum of 2 to 4 sines of s with uneven, higher frequencies "
+                        "(e.g. 3, 5 and 7 full waves along s) and different phases")
+    elif not climbs and min(rv) == 0:
+        flat = "xyz"[rv.index(0)]
+        warnings.append(f"{flat} never turns back along a strand: give {flat} its own waves too")
+    if wav["bend_variety"] < MIN_BEND_VARIETY:
+        warnings.append(f"the paths bend evenly everywhere (bending variety {wav['bend_variety']}, a coil or a "
+                        "circle): change the wave amplitudes along s (multiply by sin(pi * s), smoothstep, exp) "
+                        "and layer a small fast wave on a big slow one")
     med = np.median(seg, axis=1, keepdims=True)
     jumps = np.argwhere((seg > 10 * med + 1e-12) & (seg > 0.03 * span))
     if len(jumps):

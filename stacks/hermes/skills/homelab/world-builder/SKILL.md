@@ -1,7 +1,7 @@
 ---
 name: world-builder
-description: Make things in the household's low-poly 3D world (the walkable game world at 192.168.0.13:8770) — "make something calm by the pond", "add an energetic tangle", "remove that" — with the worldsmith tools (mcp__worldsmith__*). Everything you make there is a flowing, animated sculpture of tubes from your OWN parametric functions curve(i, s) and radius(i, s), drawn by mcp__worldsmith__draw_curves. Not for Home Assistant devices, real-world objects or the cameras.
-version: 6.0.0
+description: Make things in the household's low-poly 3D world (the walkable game world at 192.168.0.13:8770) — "make something calm by the pond", "add an energetic tangle", "remove that" — with the worldsmith tools (mcp__worldsmith__*). Everything you make there is YOUR OWN maths: a flowing, animated sculpture of tubes from your parametric functions curve(i, s) and radius(i, s) (mcp__worldsmith__draw_curves), or one intricate solid from a distance field sdf(p) (mcp__worldsmith__build_sdf). Not for Home Assistant devices, real-world objects or the cameras.
+version: 7.0.0
 author: homelab
 license: MIT
 platforms: [linux]
@@ -22,22 +22,48 @@ functions, told apart by their index `i`. Think fluid, wavy, alive.
 
 1. If the user names a place, `mcp__worldsmith__describe_world` for its
    landmark name (else `near` = "plaza").
-2. PLAN in a comment, AT MOST 6 short lines (never repeat a line): the mood,
-   the waves on each axis, how strands differ (use `i`), the thickness
-   profile, how it moves with `t`, colour.
+2. MEANING, then PLAN, as comments (see "Meaning first"): one
+   `# MEANING:` line, then AT MOST 6 short PLAN lines (never repeat a
+   line): the waves on each axis, how strands differ (use `i`), the
+   thickness profile, how it moves with `t`, colour.
 3. Call `mcp__worldsmith__draw_curves(name, code, strands, intent)`;
-   `code` = your PLAN comment + the functions; `strands` 1..16; `intent` =
+   `code` = your comments + the functions; `strands` 1..16; `intent` =
    the vibe in words. Optional: `density` 0..1 (0 wire-thin, 1 packed;
    "sparse", "airy" ~0.2, "dense", "heavy" ~0.8; leave out to keep your own
    radius), `near`, `offset` [x, 0, z] m. The tools are deferred: call them
    through `tool_call` with the exact name (`tool_search` finds them).
 4. It returns an image line (MEDIA:...): put it on its own line in your
-   reply. An ERROR means nothing was built: fix exactly that. WARNINGS mean
-   it built but can be better: fix exactly those, keep everything else, and
-   call again with the WHOLE code and the same name (at most 3 rounds).
-5. Place it with the same call plus `place=true` when the user wants it in
-   the world (or said just make it). The same name again replaces your own
-   earlier build; `remove_asset` / `restore_asset` undo.
+   reply, and a `shape meter` line of numbers (waves per axis, bending
+   variety, bulges, sway) to steer by. An ERROR means nothing was built:
+   fix exactly that. WARNINGS mean it built but can be better: fix exactly
+   those, keep everything else, and call again with the WHOLE code and the
+   same name (at most 3 rounds).
+5. Add `place=true` when the user wants it in the world (or said just make
+   it). It is placed once no warnings are left; round 3 places it as it
+   is. Never say it is placed or moving unless the result says PLACED. The
+   same name again replaces your own earlier build; `remove_asset` /
+   `restore_asset` undo.
+
+## Meaning first
+
+The request is a feeling, not an object: never draw the thing the words
+name (no buildings, pointed solids, figures or props made of tubes). Pick
+4 to 6 qualities of the words and let each one set a number:
+`# MEANING: ominous, overwhelming -> heavy slow t, many thick strands
+pressing in, low uneven frequencies, dark colour; huge -> density 0.8`.
+Calm, violent, tangled, rising, cold, joyful ... each changes how many
+strands, how fast and uneven the waves are, how they grow or close along
+`s`, how thickness pulses and how the piece moves.
+
+Put the user's own words in `intent`: the tool reads their meaning into
+numbers your code may use, all -1..1: `mood_energy` (calm .. violent),
+`mood_weight` (light .. heavy), `mood_rise` (sinking .. rising),
+`mood_tangle` (smooth .. tangled), `mood_warmth` (cold .. warm),
+`mood_bright` (dark .. bright), and `meaning(k)` for k = 0..15 (how much the
+words lean to water, fire, stone, air, growth, decay, order, chaos, motion,
+stillness, love, fear, light, night, machine, life). The result lists the
+values. Drive amplitudes, frequencies, speeds, strand counts or colour with
+them, so the words themselves shape the piece.
 
 ## The functions
 
@@ -121,5 +147,17 @@ bulges travel along the strands.
 | `noise(v)` / `fbm(v)` | smooth noise -1..1 of a vec3 (fbm = layered) |
 | `hash3(v)` | random 0..1 per vec3 (`hash3(vec3(i, 0.0, 0.0))` per strand) |
 | `radians(deg)` | degrees to radians |
+| `meaning(k)` | the words' k-th meaning number, -1..1 (k = 0..15) |
+
+## SDF mode: one intricate solid
+
+For a dense, porous, folded or lattice-like form (not a pile of spheres,
+boxes or cylinders), `mcp__worldsmith__build_sdf(name, formula, bounds,
+intent)`: `def sdf(p):` -> float (negative inside; `p` = vec3 in metres,
++Y up, ground y = 0), optional `def color(p):` -> vec3. Same language,
+same MEANING line, same warnings and placing. Extra calls: `sdSphere sdBox
+sdRoundBox sdEllipsoid sdCylinder sdCone sdCapsule sdTorus sdOctahedron`,
+`smin smax smoothSubtract onion twist bend repeat repeatLimited`.
+`bounds` = `[[x0, y0, z0], [x1, y1, z1]]`, a little larger than the form.
 
 Design every piece yourself; never copy another asset.

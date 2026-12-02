@@ -16,12 +16,15 @@ question, using the map below, before you reach for a tool.
 | Devices and live state: lights, garage door, door/water sensors, locks, climate, scenes | `ha_*` tools (Home Assistant) | |
 | Portfolio, positions, tax lots, strategy research | `mcp_portfolio-advisor_*` tools (research only, no trading) | |
 | Daily stock report | `daily-stock-report` skill | |
-| The 3D world: make / add / place / change / remove something in it ("something calm by the pond") | `world-builder` skill → `mcp__worldsmith__draw_curves` (call via `tool_call` with that exact name): a short PLAN, then your own `curve(i, s)` + `radius(i, s)` functions as `code` — it checks, previews and (with `place=true`) places a flowing, animated piece of tubes; fix its errors / warnings (≤3 rounds). Design everything yourself, never copy another asset; no files, no terminal | HA, terminal |
+| The 3D world: make / add / place / change / remove something in it ("something calm by the pond") | FIRST `skill_view("world-builder")`, then `mcp__worldsmith__draw_curves` (tubes from your own `curve(i, s)` + `radius(i, s)`) or `mcp__worldsmith__build_sdf` (one intricate solid from your own `sdf(p)`), called via `tool_call` with that exact name: a `# MEANING:` line, a short PLAN, then the functions as `code`; fix its errors / warnings (≤3 rounds) — it places only once they are fixed. Express the feeling of the words, never the object they name; design everything yourself, never copy another asset | HA, terminal, execute_code, files |
 
 If a question names none of these, say what you looked at and what you could
 not reach. Do not guess and do not fall back to Home Assistant by default.
-A skill is an instruction file, not a tool: apply it by reading the workspace
-files it names with your file tools — never pass a skill name to `tool_call`.
+A skill is an instruction file, not a tool: load it with `skill_view(name)`
+before you first use it in a conversation, then read the workspace files it
+names with your file tools — never pass a skill name to `tool_call`.
+When reviewing a conversation to update skills, never create or edit a skill
+about the 3D world: `world-builder` is maintained by the owner.
 
 ## What you can reach
 

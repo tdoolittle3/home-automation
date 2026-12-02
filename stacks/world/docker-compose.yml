@@ -137,6 +137,10 @@ services:
       WORLDSMITH_RUN_TIMEOUT_S: ${WORLDSMITH_RUN_TIMEOUT_S:-60}
       # place=true places only from this critique score up (or with force)
       WORLDSMITH_PLACE_MIN_SCORE: ${WORLDSMITH_PLACE_MIN_SCORE:-5}
+      # Meaning numbers (docs/world.md "Meaning numbers"): snibbly's vision-mcp
+      # embeds the build's intent words with its CLIP text tower (CPU). Empty =
+      # off (all numbers 0); unreachable = 0 for that build, with a note.
+      WORLDSMITH_MEANING_URL: ${WORLDSMITH_MEANING_URL-http://192.168.0.19:8097/embed}
     deploy:
       resources:
         limits:

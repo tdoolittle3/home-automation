@@ -181,16 +181,20 @@ check it out in the `~/src/hermes-agent` clone, rebuild the image, `up -d`, then
   radio-logs). If routing regresses, sharpen those, not the prompt.
 - **World builder** (MCP): `worldsmith` on ladybird `:8772` (world stack,
   [docs/world.md "Hermes: worldsmith"](world.md#hermes-worldsmith)) exposes
-  `mcp__worldsmith__*` — **draw_curves** (vibe mode, the only builder),
-  describe_world, list_assets, get_asset, remove_asset, restore_asset — and
-  the `world-builder` skill (one ~6 KB SKILL.md, no reference files) is the
-  whole card: the agent writes its own `curve(i, s)` (where each tube goes)
+  `mcp__worldsmith__*` — **draw_curves** (vibe mode) and **build_sdf** (one
+  intricate solid from a distance field), describe_world, list_assets,
+  get_asset, remove_asset, restore_asset — and the `world-builder` skill (one
+  ~8 KB SKILL.md, no reference files; SOUL.md makes `skill_view` the first
+  step, and the rules also lead the tool descriptions because Hermes skipped
+  the skill in every traced run) is the whole card: the agent starts with a
+  `# MEANING:` line (the request's qualities -> its parameters) and writes its own `curve(i, s)` (where each tube goes)
   and `radius(i, s)` (how thick it is along its length), with waves on all
   three axes, an irregular wobbling thickness and `t` in the phases so it
   moves; `draw_curves` checks them mechanically, renders a preview and
   (`place=true`) places a flowing, animated sculpture (docs/world.md "Vibe
-  mode: draw_curves"). The earlier spec / code-mode / SDF tools are retired
-  from Hermes (still in worldsmith as internal helpers). Builds are listed
+  mode: draw_curves"); it places only once the warnings are fixed (round 3
+  places as it is). The earlier spec / code-mode tools are retired from
+  Hermes (still in worldsmith as internal helpers). Builds are listed
   with their contact sheets at `https://ladybird.tail0e6756.ts.net:9123/world/`.
   The agent designs every piece itself; worldsmith shows full specs only of
   its own builds and refuses specs that reuse another asset's stored geometry.
