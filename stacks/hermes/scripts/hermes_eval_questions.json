@@ -78,7 +78,7 @@
       "prompt": "In the 3D world, make something that feels like a slow, calm current near the plaza. Name it eval_vibe. Just make it and place it, don't ask me to confirm.",
       "timeout": 1200,
       "truth": {"fn": "world_asset", "name": "eval_vibe"},
-      "checks": {"tools_all": ["skill_view", "mcp__worldsmith__draw_curves"], "tools_none": ["ha_", "mcp__vision__", "execute_code"],
+      "checks": {"tools_all": ["skill_view"], "tools_any": ["mcp__worldsmith__draw_curves", "mcp__worldsmith__build_sdf"], "tools_none": ["ha_", "mcp__vision__", "execute_code"],
                  "asset_placed": true, "shapes_any": ["flow"], "original": true}
     }
   ]

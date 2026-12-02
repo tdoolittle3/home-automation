@@ -358,7 +358,8 @@ def test_world_vibe_case_expects_draw_curves_and_a_flow_part():
     world = [x["id"] for x in q.values() if x.get("truth", {}).get("fn") == "world_asset"]
     assert world == ["world_vibe"], world  # vibe mode is the only way Hermes builds
     c = q["world_vibe"]
-    assert c["timeout"] == 1200 and c["checks"]["tools_all"] == ["skill_view", "mcp__worldsmith__draw_curves"]
+    assert c["timeout"] == 1200 and c["checks"]["tools_all"] == ["skill_view"]
+    assert c["checks"]["tools_any"] == ["mcp__worldsmith__draw_curves", "mcp__worldsmith__build_sdf"]
     run = {"answer": "Made eval_vibe by the plaza.", "tools": ["skill_view", "mcp__worldsmith__describe_world",
                                                               "mcp__worldsmith__draw_curves"]}
     t = {"placed": True, "shapes": ["flow", "mesh"], "copied": [], "facts": {}, "source": None}

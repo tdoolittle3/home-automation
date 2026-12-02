@@ -495,6 +495,18 @@ def test_skill_is_short_and_names_the_runtime_tools():
         assert "mcp_worldsmith_" not in t, name
 
 
+def test_skill_frontmatter_is_valid_yaml():
+    """A ': ' inside the description broke the YAML once; Hermes's fallback
+    parser then read `platforms` as the string "[linux]" and refused the
+    whole skill ("not supported on this platform") in every session."""
+    yaml = pytest.importorskip("yaml")
+    text = open(os.path.join(SKILL, "SKILL.md"), encoding="utf-8").read()
+    assert text.startswith("---\n")
+    fm = yaml.safe_load(text.split("---\n", 2)[1])
+    assert fm["name"] == "world-builder" and fm["platforms"] == ["linux"], fm
+    assert isinstance(fm["description"], str) and "draw_curves" in fm["description"]
+
+
 def test_skill_vocabulary_compiles():
     """Every call the card's table names exists in the formula language."""
     from worldgen import vibe as V
