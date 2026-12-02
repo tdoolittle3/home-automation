@@ -25,6 +25,10 @@ def main():
     ap.add_argument("--build", default="")
     ap.add_argument("--date", default=time.strftime("%Y-%m-%d"))
     ap.add_argument("--out", default="report.html")
+    ap.add_argument("--title", default="Inkling 2 Mini vs. the snibbly lineup")
+    ap.add_argument("--highlight", default="inkling",
+                    help="comma list of model-name prefixes drawn in blue")
+    ap.add_argument("--highlight-name", default="Inkling")
     a = ap.parse_args()
 
     def load(p):
@@ -38,7 +42,10 @@ def main():
               .replace("__LIMIT__", json.dumps(load(a.limit) if a.limit else []))
               .replace("__FINDINGS__", findings)
               .replace("__BUILD__", a.build)
-              .replace("__DATE__", a.date))
+              .replace("__DATE__", a.date)
+              .replace("__TITLE__", a.title)
+              .replace("__HLNAME__", a.highlight_name)
+              .replace("__HL__", json.dumps(a.highlight.split(","))))
     with open(a.out, "w", encoding="utf-8", newline="\n") as f:
         f.write(out)
     print(f"wrote {a.out} ({len(out) // 1024} KB)")

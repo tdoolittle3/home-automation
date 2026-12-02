@@ -65,7 +65,7 @@ details summary { cursor: pointer; color: var(--ink-2); font-size: 14px; }
 <div class="wrap">
   <header>
     <div class="eyebrow">snibbly · llama.cpp __BUILD__ · __DATE__</div>
-    <h1>Inkling 2 Mini vs. the snibbly lineup</h1>
+    <h1>__TITLE__</h1>
     <p class="lede">Every model ran the same auto-graded suite on the same box: RTX 2070 Super 8 GB, experts offloaded to 30 GB system RAM, Q4 quants. Scores are pass counts on 42 text items (48 with images); nothing is model-judged. Small suite, so a gap of one or two items is a tie.</p>
     <div class="meta" id="meta"></div>
   </header>
@@ -76,7 +76,7 @@ details summary { cursor: pointer; color: var(--ink-2); font-size: 14px; }
   </section>
 
   <figure>
-    <figcaption><h2>Quality vs. speed</h2><p>Up and to the right is better. Inkling configurations in blue.</p></figcaption>
+    <figcaption><h2>Quality vs. speed</h2><p>Up and to the right is better. __HLNAME__ configurations in blue.</p></figcaption>
     <div class="chart" id="scatter"></div>
   </figure>
 
@@ -132,7 +132,7 @@ details summary { cursor: pointer; color: var(--ink-2); font-size: 14px; }
 const RUNS = __DATA__;
 const BASELINE = __BASELINE__;
 const LIMIT = __LIMIT__;
-const HL = s => s.startsWith("inkling");
+const HL = s => __HL__.some(p => s.startsWith(p));
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const NS = "http://www.w3.org/2000/svg";
 function el(tag, attrs, parent, text) {

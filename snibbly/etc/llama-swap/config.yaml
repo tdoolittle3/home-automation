@@ -75,6 +75,20 @@ models:
       -ctk q8_0 -ctv q8_0 -fa on -np 1 --jinja
     env: ["CUDA_VISIBLE_DEVICES=0"]
     ttl: 0
+  # ---- 2026-12-02 trial: caveman-so Caveling 2 Mini — Inkling 2 Mini with only
+  # the 168 attention projections fine-tuned (shorter reasoning, same arch and
+  # experts). Q4_K_M keeps those tensors in BF16, so the file is ~1.8 GB larger
+  # than Inkling's UD-Q4_K_M; NVFP4 build skipped (no FP4 on the 2070S). Same
+  # --no-op-offload -ub 256 recipe as inkling-mini, same reasons.
+  "caveling-mini":
+    cmd: |
+      /opt/llama.cpp/build-cuda/bin/llama-server --port ${PORT} --host 127.0.0.1
+      -m /opt/models/Caveling-2-Mini-Q4_K_M.gguf
+      --mmproj /opt/models/mmproj-Caveling-2-Mini-BF16.gguf
+      -ngl 99 --n-cpu-moe 99 --no-op-offload -t 4 -c 32768 -ub 256
+      -ctk q8_0 -ctv q8_0 -fa on -np 1 --jinja
+    env: ["CUDA_VISIBLE_DEVICES=0"]
+    ttl: 0
   "qwen36-35b":
     cmd: |
       /opt/llama.cpp/build-cuda/bin/llama-server --port ${PORT} --host 127.0.0.1
@@ -142,7 +156,7 @@ routing:
           swap: true
           exclusive: true
           members: ["coder-30b", "big-30b-thinking", "big-14b",
-                    "inkling-mini", "qwen36-35b", "qwen36-35b-heretic", "vl-30b",
+                    "inkling-mini", "caveling-mini", "qwen36-35b", "qwen36-35b-heretic", "vl-30b",
                     "fast-8b-32k"]
         "ablit":
           swap: false

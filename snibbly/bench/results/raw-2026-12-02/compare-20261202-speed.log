@@ -1,0 +1,13 @@
+== caveling-mini
+    speed prefill 2861 tok @ 31 t/s, decode 10.1 t/s
+    speed prefill 2861 tok @ 34 t/s, decode 10.2 t/s
+    speed prefill 2861 tok @ 33 t/s, decode 10.2 t/s
+== inkling-mini
+    speed prefill 2861 tok @ 20 t/s, decode 10.6 t/s
+    speed prefill 2861 tok @ 20 t/s, decode 10.6 t/s
+    speed prefill 2861 tok @ 20 t/s, decode 10.5 t/s
+
+| model | load+1st (s) | prefill t/s | decode t/s | math | logic | code | instr | tool | long | vision | easy | hard | total | avg tok/item | quality wall (min) |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| caveling-mini | 22.5 | 33 | 10.2 | — | — | — | — | — | — | — | 0/0 | 0/0 | 0/0 | 0 | 0.0 |
+| inkling-mini | 19.5 | 20 | 10.6 | — | — | — | — | — | — | — | 0/0 | 0/0 | 0/0 | 0 | 0.0 |
