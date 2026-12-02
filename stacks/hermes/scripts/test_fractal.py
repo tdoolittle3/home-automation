@@ -102,10 +102,23 @@ def test_problems_block_with_a_fix_it_message(code, kw, needle):
     assert not r["ok"] and needle in r["problems"][0], r
 
 
-def test_warnings_for_copies_that_dont_shrink_or_use_k_or_move():
-    same = THREE_WAY.replace("0.55 * p", "p").replace("ang = 2.0 * pi * k / 3.0 + 0.3 * sin(0.5 * t)", "ang = 0.4")
-    w = " | ".join(FR.check(same, 3, 3, "all")["warnings"])
-    assert "don't get smaller" in w and "same place" in w and "nothing moves" in w, w
+def test_warnings_for_copies_that_dont_shrink_or_move():
+    big = THREE_WAY.replace("0.55 * p", "p").replace("0.3 * sin(0.5 * t)", "0.0")
+    w = " | ".join(FR.check(big, 3, 3, "all")["warnings"])
+    assert "don't get smaller" in w and "nothing moves" in w, w
+
+
+def test_copies_stacked_inside_their_parent_block_with_the_fix():
+    """The 2026-12-02 eval: a vertical motif turned around its own axis and
+    never moved -> 40 copies inside one pillar, placed after 3 warnings."""
+    pillar = (
+        "def motif(s):\n    return vec3(0.0, s, 0.0)\n"
+        "def child(k, p):\n    q = rotateY(0.3 * p, 2.0 * pi * k / 3.0)\n    return q\n"
+        "def thickness(level, s):\n    return 0.1\n")
+    r = FR.check(pillar, 3, 3, "all")
+    assert not r["ok"], r
+    msg = r["problems"][0]
+    assert "sits inside its parent" in msg and "motif(1.0)" in msg and "rotateX" in msg, msg
 
 
 def test_parts_fit_the_budgets_with_merged_stand_ins():
