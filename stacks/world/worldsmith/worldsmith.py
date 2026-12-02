@@ -1775,11 +1775,67 @@ def _comment_free(code):
     return "\n".join(line.split("#", 1)[0] for line in str(code or "").splitlines())
 
 
-def _formula_extra_warnings(code, meaning_real):
+def _formula_extra_warnings(code, meaning_real, name=None, tool="draw_curves"):
     out = [] if MEANING_RE.search(code or "") else [MEANING_WARNING]
     if meaning_real and not MEANING_USE_RE.search(_comment_free(code)):
         out.append(MEANING_UNUSED_WARNING)
+    if name:
+        w = ideas_warning(name, tool, code)
+        if w:
+            out.append(w)
     return out
+
+
+# ---- IDEAS: known geometric concepts the piece builds in (inspiration.py).
+# The 2026-12-02 runs called inspire and then ignored the draw, so the code
+# must name 1-2 concepts in an `# IDEAS:` line; without one, worldsmith
+# assigns two at random to that piece (kept for its later rounds) and holds
+# placement until the line is there.
+
+IDEAS_RE = re.compile(r"^\s*#\s*IDEAS?\s*:(.*)$", re.M | re.I)
+_GENERIC_WORDS = {"curve", "curves", "surface", "surfaces", "spiral", "spirals", "symmetry", "proportions",
+                  "counts", "pattern", "repetition", "operations", "classic", "closed", "strange", "attractor",
+                  "domain"}
+_assigned_ideas = collections.OrderedDict()
+
+
+def _idea_keys(entry_name):
+    main = re.sub(r"\(.*?\)", "", entry_name).strip().lower()
+    words = [w for w in re.findall(r"[a-z']{5,}", main) if w not in _GENERIC_WORDS]
+    return main, words
+
+
+def named_ideas(line):
+    """Library entries an IDEAS line names (full name, or a distinctive word of it)."""
+    low = (line or "").lower()
+    out = []
+    for e in INS.LIBRARY:
+        main, words = _idea_keys(e[0])
+        if main in low or any(re.search(rf"\b{re.escape(w)}\b", low) for w in words):
+            out.append(e[0])
+    return out
+
+
+def assigned_ideas(name, tool):
+    key = (name, tool)
+    if key not in _assigned_ideas:
+        _assigned_ideas[key] = INS.draw(tool, 2)
+        while len(_assigned_ideas) > 512:
+            _assigned_ideas.popitem(last=False)
+    return _assigned_ideas[key]
+
+
+def ideas_warning(name, tool, code):
+    m = IDEAS_RE.search(code or "")
+    if m and named_ideas(m.group(1)):
+        return None
+    picks = assigned_ideas(name, tool)
+    pair = " + ".join(f"{n} ({idea})" for n, _, _, idea in picks)
+    head = ("your `# IDEAS:` line names no concept I know" if m else
+            "start the code (after # MEANING) with an `# IDEAS:` line naming the 1 or 2 known geometric concepts "
+            "you build in")
+    return (f"{head}. For this piece: {pair}. Recall them and weave them into your functions your own way, "
+            "driven by the meaning; or name others from inspire")
 
 
 # ---------------------------------------------------------------- build_sdf
@@ -1885,7 +1941,7 @@ def _build_sdf(name, formula, bounds, intent, brief="", near="plaza", offset=Non
     if err:
         return {"ok": False, "stage": "check", "error": err, "next": f"fix that and {again}",
                 "recap": LANGUAGE_RECAP}
-    extra = _formula_extra_warnings(formula, mreal)
+    extra = _formula_extra_warnings(formula, mreal, n, "build_sdf")
     d = _build(n, script, intent, brief, place, force, views, tool="build_sdf", critique=False,
                place_gate=_hold_until_clean("build_sdf", again, extra, SDF_WARNING_TAG))
     d["meaning"] = mline
@@ -1933,7 +1989,8 @@ DRAW_CURVES_DOC = (
     "`def color(i, s):` -> vec3 rgb 0..1; i = strand 0..N-1, s = 0..1 along it, t = time in s. Formula "
     "language, not Python: no `if` blocks (use `a if c else b`), no lists, ONE return last. x, y AND z "
     "each a sum of 2-4 sines of s, uneven frequencies; t in the phases; radius wobbles."
-    "\n\nStart code with `# MEANING: <qualities of the request> -> <what each sets>`, then a PLAN comment "
+    "\n\nStart code with `# MEANING: <qualities of the request> -> <what each sets>`, then `# IDEAS: <1-2 "
+    "known geometric concepts you combine, from inspire>`, then a PLAN comment "
     "(at most 6 lines), then the functions. intent = the user's own words plus the vibe: they are embedded "
     "into numbers your code may use, mood_energy mood_weight mood_rise mood_tangle mood_warmth mood_bright "
     "and meaning(k) for k = 0..15 (all -1..1; the result lists them). strands = how many, 1..16. "
@@ -2057,7 +2114,7 @@ def _draw_curves(name, code, strands, intent="", density=None, near="plaza", off
     if err:
         return {"ok": False, "stage": "check", "error": err, "next": f"fix that and {again}",
                 "recap": LANGUAGE_RECAP}
-    extra = _formula_extra_warnings(code, mreal)
+    extra = _formula_extra_warnings(code, mreal, n, "draw_curves")
     d = _build(n, script, intent, "", place, force, views, tool="draw_curves", critique=False,
                place_gate=_hold_until_clean("draw_curves", again, extra, VIBE_WARNING_TAG))
     d["meaning"] = mline
@@ -2094,7 +2151,8 @@ BUILD_SDF_DOC = (
     "`def color(p):` -> vec3 rgb 0..1. Same formula language as draw_curves: no `if` blocks (use `a if c "
     "else b`), no lists, ONE return last, t = time. For lattices, folds, porous, twisted and warped forms: "
     "never a stack of spheres, boxes or cylinders."
-    "\n\nStart the formula with `# MEANING: <qualities of the request> -> <what each sets>`. intent = the "
+    "\n\nStart the formula with `# MEANING: <qualities of the request> -> <what each sets>` and `# IDEAS: "
+    "<1-2 known concepts from inspire>`. intent = the "
     "user's words: mood_* and meaning(k) work here too (see draw_curves). Vocabulary: "
     "everything draw_curves has, plus sdSphere sdBox sdRoundBox sdEllipsoid sdCylinder sdCone sdCapsule "
     "sdTorus sdOctahedron, min max smin smax smoothSubtract onion, twist bend repeat repeatLimited. "

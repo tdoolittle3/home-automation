@@ -58,6 +58,10 @@ MIN_PULSE = 0.05            # radius change over 1 s / fattest radius
 # variety < 0.5; the fluid pieces 9+ and > 0.8 (docs/world.md "Shape meter")
 MIN_REVERSALS = 9           # direction reversals summed over x, y, z (median strand)
 MIN_BEND_VARIETY = 0.5      # spread of curvature along a strand / its mean
+# a plain ring / coil (calibrated on the 2026-12-02 Hermes pieces: the ring,
+# the wire loops and the flat ribbon loop scored steady 1.0, >= 1 turn,
+# radius spread 0.15-0.18; no probe piece the user liked had steady > 0.9)
+COIL_STEADY, COIL_TURNS, COIL_RADIUS_SPREAD = 0.9, 0.9, 0.3
 
 
 class VibeError(F.SdfError):
@@ -181,6 +185,24 @@ def waviness(P):
     return {"reversals": rev, "bend_variety": round(bend, 2), "turns": round(turns, 1)}
 
 
+def coil(P):
+    """Per strand, in its own best-fit plane: how steadily it turns one way
+    around its centre (1 = always), how many turns, and how much its distance
+    from the centre varies (median over strands)."""
+    np = _np()
+    res = []
+    for p in P:
+        q = p - p.mean(axis=0)
+        vt = np.linalg.svd(q, full_matrices=False)[2]
+        xy = q @ vt[:2].T
+        r = np.linalg.norm(xy, axis=1)
+        d = np.diff(np.unwrap(np.arctan2(xy[:, 1], xy[:, 0])))
+        res.append((abs(d.sum()) / max(float(np.abs(d).sum()), 1e-9), abs(d.sum()) / (2 * math.pi),
+                    float(r.std() / max(r.mean(), 1e-9))))
+    a = np.median(np.array(res), axis=0)
+    return {"steady": round(float(a[0]), 2), "loops": round(float(a[1]), 1), "radius_spread": round(float(a[2]), 2)}
+
+
 def meter(stats):
     """One line of numbers the model can steer by (shown with every build)."""
     rv = stats.get("reversals")
@@ -252,9 +274,17 @@ def check(code, strands):
                         "Give EACH axis its own sum of 2 to 4 sines of s with uneven wave counts and different "
                         "phases: s runs 0..1, so sin(2.0 * pi * 3.0 * s) is 3 full waves while sin(3.0 * s) "
                         "is less than half of one")
-    elif not climbs and min(rv) == 0:
-        flat = "xyz"[rv.index(0)]
-        warnings.append(f"{flat} never turns back along a strand: give {flat} its own waves too")
+    flat = [ax for ax, n_rev in zip("xyz", rv) if n_rev == 0 and not (ax == "y" and climbs)]
+    if flat:  # its own warning: the 2026-12-02 runs kept y = s * h under the total-count warning
+        what = " and ".join(flat)
+        warnings.append(f"{what} never turns back along a strand (e.g. y = s * h only climbs): give {what} its own "
+                        "waves too, like sin(2.0 * pi * 2.0 * s + i)")
+    cl = coil(P)
+    stats.update(coil_steady=cl["steady"], coil_loops=cl["loops"], coil_radius_spread=cl["radius_spread"])
+    if cl["steady"] > COIL_STEADY and cl["loops"] >= COIL_TURNS and cl["radius_spread"] < COIL_RADIUS_SPREAD:
+        warnings.append(f"each strand just goes round one ring or coil ({cl['loops']:g} turns, always the same way, "
+                        "at a nearly constant distance from its centre): break it up -- let that distance swell and "
+                        "shrink along s, let the direction wander or reverse, or build in one of your IDEAS")
     if wav["bend_variety"] < MIN_BEND_VARIETY:
         warnings.append(f"the paths bend evenly everywhere (bending variety {wav['bend_variety']}, a coil or a "
                         "circle): change the wave amplitudes along s (multiply by sin(pi * s), smoothstep, exp) "

@@ -1053,7 +1053,8 @@ def test_sdf_is_a_toolkit_module_for_build_from_code(world):
 
 # ---------------------------------------------------------------- draw_curves (vibe mode)
 
-MEANING = "# MEANING: calm, slow, drifting -> few strands, low frequencies, slow t\n"
+MEANING_ONLY = "# MEANING: calm, slow, drifting -> few strands, low frequencies, slow t\n"
+MEANING = MEANING_ONLY + "# IDEAS: Hopf fibration + domain warping\n"  # the full comment header
 VIBE_CODE = (
     "def curve(i, s):\n"
     "    return vec3(sin(6.0 * s + 0.7 * t + i), 2.0 * sin(3.0 * s + i * 0.5), cos(5.0 * s + 0.4 * t + i))\n"
@@ -1271,3 +1272,27 @@ def test_unused_meaning_numbers_warn_and_hold(world):
     world.embed_down = True
     ws._meaning_cache.clear()
     assert "never uses the meaning" not in ws.draw_curves("m_down2", MEANING + unused, 3, intent="grief")
+
+
+# ---------------------------------------------------------------- IDEAS
+
+IDEAS = "# IDEAS: Hopf fibration + domain warping\n"
+
+
+def test_named_ideas_match_library_names():
+    assert ws.named_ideas("Hopf fibration + a bit of domain warping") == ["Hopf fibration", "domain warping"]
+    assert "torus knot (p, q)" in ws.named_ideas("a torus knot, p=3 q=5")
+    assert ws.named_ideas("flowing calm ribbons") == []
+
+
+def test_missing_ideas_line_assigns_two_and_holds(world):
+    text = ws.draw_curves("idea_one", MEANING_ONLY + VIBE_CODE, 3, intent="joy", place=True)
+    assert "- start the code (after # MEANING) with an `# IDEAS:` line" in text and "NOT placed yet" in text, text
+    picks = [n for n, _, _, _ in ws.assigned_ideas("idea_one", "draw_curves")]
+    assert len(picks) == 2 and all(p in text for p in picks), text
+    again = ws.draw_curves("idea_one", MEANING_ONLY + VIBE_CODE, 3, intent="joy")  # same piece, same assignment
+    assert all(p in again for p in picks)
+    vague = ws.draw_curves("idea_two", MEANING_ONLY + "# IDEAS: something swirly\n" + VIBE_CODE, 3, intent="joy")
+    assert "names no concept I know" in vague, vague
+    ok = ws.draw_curves("idea_three", MEANING_ONLY + IDEAS + VIBE_CODE, 3, intent="joy", place=True)
+    assert "IDEAS" not in ok.split("warnings")[-1] and "PLACED in the world" in ok, ok

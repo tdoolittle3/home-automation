@@ -1388,6 +1388,30 @@ meaning numbers, so code that never reads `mood_*` / `meaning(k)` gets a
 warning that holds placement; it fixed one warning per round, so the hold
 asks for all of them at once and allows 4 rounds.
 
+### IDEAS line, ring check, friendlier errors (round 4, 2026-12-02)
+
+Round 4 (inspire live) passed the world_vibe eval and placed 5 of 6
+pieces, but: no code used the concepts `inspire` drew; every piece kept
+`y` climbing (`y = s * 8`); single rings and coils dominated; and the same
+Python habits cost rounds (`t` or `radius` as variable names, `math.cos`).
+
+- **`# IDEAS:` line.** The code must name 1-2 known concepts it builds in
+  (matched against the library by name or a distinctive word). Without
+  one, worldsmith assigns two at random to that piece -- the same two for
+  all its rounds -- and holds placement until the line is there.
+- **Per-axis warning** on its own: "y never turns back" no longer hides
+  behind the total-waviness warning.
+- **Ring / coil check:** per strand, in its best-fit plane, how steadily
+  it turns one way (> 0.9), how many turns (>= 0.9) and how much its
+  distance from the centre varies (< 0.3) = one plain ring or coil.
+  Calibrated on the round-4 pieces (the ring, the wire loops and the flat
+  ribbon loop caught; joy_burst_2 and every probe piece the user liked
+  pass).
+- **Errors:** `math.` / `np.` prefixes are accepted (`math.cos`,
+  `math.pi`); an unknown module function says "no modules"; `t` says it is
+  the built-in time; a function name used as a variable suggests one
+  (`radius` -> `r`).
+
 ### Probe results (2026-12-01, coder-30b direct, not via Hermes)
 
 `stacks/hermes/scripts/curves_probe.py` (stateless, 10 vibe prompts, the
