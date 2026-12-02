@@ -502,7 +502,7 @@ def test_skill_vocabulary_compiles():
     table = text[text.index("| call | does |"):]
     first = re.findall(r"^\| (.*?) \|", table, re.M)[2:]
     names = {w for cell in first for w in re.findall(r"[a-zA-Z][a-zA-Z0-9]*", cell)}
-    names -= {"v", "ang", "e", "e0", "e1", "x", "y", "a", "b", "f", "deg", "i", "vec3"}
+    names -= {"v", "ang", "e", "e0", "e1", "x", "y", "a", "b", "f", "deg", "i", "k", "vec3"}
     prog = V.Program("def curve(i, s):\n    return vec3(s)\ndef radius(i, s):\n    return 0.1\n")
     known = set(prog.funcs) | set(V.F.BUILTINS)
     missing = sorted(n for n in names if n not in known)

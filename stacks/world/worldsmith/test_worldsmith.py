@@ -5,6 +5,7 @@ mimics only what worldsmith relies on: the routes, status codes and response
 shapes of stacks/world/server.mjs (docs/world.md "Write API"). The real
 server is exercised end to end by hand (PR notes), and by its own tests.
 """
+import hashlib
 import base64
 import json
 import os
@@ -40,6 +41,8 @@ class FakeWorld:
         self.runs = []  # bodies sent to the code runner
         self.runner_reply = None
         self.runner_down = False
+        self.embeds = []  # text lists sent to the meaning (CLIP text) service
+        self.embed_down = False
 
     @staticmethod
     def errors(spec):
@@ -67,9 +70,22 @@ class FakeWorld:
                  "exit_code": 0, "took_s": 0.4}
         return httpx.Response(200, json=r)
 
+    @staticmethod
+    def fake_vector(text, dim=12):
+        """A deterministic stand-in for a CLIP text vector."""
+        import random as _r
+        rng = _r.Random(hashlib.sha256(text.encode()).hexdigest())
+        return [rng.gauss(0.0, 1.0) for _ in range(dim)]
+
     def handler(self, req: httpx.Request):
         if req.url.host == "runner":
             return self.runner(json.loads(req.content))
+        if req.url.host == "embed":
+            if self.embed_down:
+                raise httpx.ConnectError("snibbly down")
+            texts = json.loads(req.content)["texts"]
+            self.embeds.append(texts)
+            return httpx.Response(200, json={"model": "fake", "vectors": [self.fake_vector(t) for t in texts]})
         if req.url.host == "vlm":
             body = json.loads(req.content)
             self.vlm.append((req.headers.get("authorization"), body))
@@ -161,6 +177,9 @@ def world(monkeypatch, tmp_path):
     monkeypatch.setattr(ws, "VLM_URL", "http://vlm/v1")
     monkeypatch.setattr(ws, "RENDER_URL", "http://render:8771")
     monkeypatch.setattr(ws, "RUNNER_URL", "http://runner:8773")
+    monkeypatch.setattr(ws, "MEANING_URL", "http://embed/embed")
+    ws._meaning_refs.clear()
+    ws._meaning_cache.clear()
     monkeypatch.setattr(ws, "VLM_API_KEY", "vlm-key")
     monkeypatch.setattr(ws, "PREVIEW_DIR", str(tmp_path / "previews"))
     monkeypatch.setattr(ws, "MEDIA_PREFIX", "/opt/data/reports/world")
@@ -962,7 +981,7 @@ def test_sdf_script_is_a_fixed_wrapper_and_really_builds(tmp_path):
     # the formula is data (a string literal), not code: only these top-level statements exist
     import ast as _ast
     kinds = [type(n).__name__ for n in _ast.parse(script).body]
-    assert kinds == ["ImportFrom", "Import", "Assign", "Try", "Expr"], kinds
+    assert kinds == ["ImportFrom", "Import", "Expr", "Assign", "Try", "Expr"], kinds
     # and it really runs against the toolkit (numpy or pure path), writing a valid-looking spec
     env = dict(os.environ, PYTHONPATH=os.path.abspath(TOOLKIT_DIR), WORLDGEN_OUT=str(tmp_path))
     p = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=300, env=env,
@@ -1049,7 +1068,7 @@ def test_tool_surface_is_formula_only():
     tools = {t.name: t for t in asyncio.run(ws.server.list_tools())}
     assert sorted(tools) == ["build_sdf", "describe_world", "draw_curves", "get_asset", "list_assets",
                              "remove_asset", "restore_asset"]
-    assert len(ws.server.instructions) < 1100  # Hermes reads it with every turn's tool list
+    assert len(ws.server.instructions) < 1200  # Hermes reads it with every turn's tool list
     for must in ("skill_view", "`if` blocks", "ONE `return`", "MEANING", "execute_code"):
         assert must in ws.server.instructions, must
 
@@ -1071,7 +1090,7 @@ def test_vibe_script_is_a_fixed_wrapper_and_really_builds(tmp_path):
     assert err is None and "CODE = " in script
     import ast as _ast
     kinds = [type(n).__name__ for n in _ast.parse(script).body]
-    assert kinds == ["ImportFrom", "Import", "Assign", "Assign", "If", "For", "Expr", "Try", "Expr"], kinds
+    assert kinds == ["ImportFrom", "Import", "Expr", "Assign", "Assign", "If", "For", "Expr", "Try", "Expr"], kinds
     env = dict(os.environ, PYTHONPATH=os.path.abspath(TOOLKIT_DIR), WORLDGEN_OUT=str(tmp_path))
     p = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=300, env=env,
                        cwd=str(tmp_path))
@@ -1160,3 +1179,51 @@ def test_draw_curves_error_comes_back_clean(world):
     # every failure repeats the language rules (the model may never have read the card)
     text = ws.formula_text(d)
     assert "NOT allowed: `if` blocks" in text and 'skill_view("world-builder")' in text, text
+
+
+# ---------------------------------------------------------------- meaning numbers
+
+import meaning as MN  # noqa: E402
+
+
+def test_meaning_anchors_map_to_the_ends_of_their_axis():
+    refs = [FakeWorld.fake_vector(t) for t in MN.reference_texts()]
+    for j, (name, _, _) in enumerate(MN.MOOD_AXES):
+        assert MN.compute(refs[2 * j], refs)["mood"][name] == -1.0
+        assert MN.compute(refs[2 * j + 1], refs)["mood"][name] == 1.0
+    m = MN.compute(FakeWorld.fake_vector("something ominous"), refs)
+    assert len(m["fingerprint"]) == 16 and all(-1 <= x <= 1 for x in m["fingerprint"])
+    assert m == MN.compute(FakeWorld.fake_vector("something ominous"), refs)  # deterministic
+    line = MN.summary(m, "something ominous")
+    assert line.startswith('meaning of "something ominous": mood_energy ') and "\nmeaning(k): 0 water " in line
+
+
+def test_draw_curves_passes_the_meaning_of_the_intent(world):
+    text = ws.draw_curves("m_one", MEANING + VIBE_CODE, 3, intent="something ominous and overwhelming")
+    assert 'meaning of "something ominous and overwhelming": mood_energy' in text and "meaning(k): 0 water" in text
+    code = world.runs[-1]["code"]
+    assert "V.F.set_meaning({'energy': " in code and code.count("set_meaning(") == 1
+    # the reference phrases are embedded once per process, prompts are cached
+    ws.draw_curves("m_two", MEANING + VIBE_CODE, 3, intent="something ominous and overwhelming")
+    ws.draw_curves("m_three", MEANING + VIBE_CODE, 3, intent="a slow, calm current")
+    assert world.embeds[0] == MN.reference_texts() and len(world.embeds) == 3, world.embeds
+
+
+def test_build_sdf_passes_the_meaning_too(world):
+    text = ws.build_sdf("m_sdf", "# MEANING: x\n" + SDF_FORMULA, SDF_BOUNDS, intent="joy")
+    assert 'meaning of "joy"' in text and "F.set_meaning(" in world.runs[-1]["code"], text
+
+
+def test_meaning_service_down_still_builds_with_zeros(world):
+    world.embed_down = True
+    text = ws.draw_curves("m_down", MEANING + VIBE_CODE, 3, intent="joy")
+    assert text.startswith("BUILT m_down") and "meaning service is unreachable" in text, text
+    assert "set_meaning({'energy': 0.0" in world.runs[-1]["code"]
+
+
+def test_only_plain_numbers_reach_the_script_text():
+    script, err = ws.vibe_script("m_x", VIBE_CODE, 2, mood={"energy": 0.5, "evil": "__import__('os')",
+                                                            "rise": float("nan")},
+                                 fingerprint=["1", 2])
+    assert err is None
+    assert "set_meaning({'energy': 0.5}, [0.0, 0.0" in script and "__import__" not in script

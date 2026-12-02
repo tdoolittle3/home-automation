@@ -55,6 +55,16 @@ Calm, violent, tangled, rising, cold, joyful ... each changes how many
 strands, how fast and uneven the waves are, how they grow or close along
 `s`, how thickness pulses and how the piece moves.
 
+Put the user's own words in `intent`: the tool reads their meaning into
+numbers your code may use, all -1..1: `mood_energy` (calm .. violent),
+`mood_weight` (light .. heavy), `mood_rise` (sinking .. rising),
+`mood_tangle` (smooth .. tangled), `mood_warmth` (cold .. warm),
+`mood_bright` (dark .. bright), and `meaning(k)` for k = 0..15 (how much the
+words lean to water, fire, stone, air, growth, decay, order, chaos, motion,
+stillness, love, fear, light, night, machine, life). The result lists the
+values. Drive amplitudes, frequencies, speeds, strand counts or colour with
+them, so the words themselves shape the piece.
+
 ## The functions
 
 ```
@@ -137,6 +147,7 @@ bulges travel along the strands.
 | `noise(v)` / `fbm(v)` | smooth noise -1..1 of a vec3 (fbm = layered) |
 | `hash3(v)` | random 0..1 per vec3 (`hash3(vec3(i, 0.0, 0.0))` per strand) |
 | `radians(deg)` | degrees to radians |
+| `meaning(k)` | the words' k-th meaning number, -1..1 (k = 0..15) |
 
 ## SDF mode: one intricate solid
 
