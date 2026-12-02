@@ -61,6 +61,7 @@ import httpx
 from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 
+import inspiration as INS
 import meaning as MN
 
 log = logging.getLogger("worldsmith")
@@ -201,8 +202,9 @@ server = MCPServer("worldsmith", instructions=(
     "(use `a if c else b`), no lists, ONE `return` as the last line, write 1.0 not 1, t = time (never a "
     "variable). Start the code with `# MEANING:` the request's qualities -> your parameters; draw the "
     "feeling, never the thing the words name; your intent words also become numbers for your code "
-    "(mood_energy ... and meaning(k)). Fix every error and warning: it is placed only when the "
-    "warnings are gone (or on round 3). Call the tools through tool_call with the exact name "
+    "(mood_energy ... and meaning(k)); mcp__worldsmith__inspire gives random known geometric ideas to "
+    "combine. Fix every error and warning: it is placed only when the "
+    "warnings are gone (or on round 4). Call the tools through tool_call with the exact name "
     "mcp__worldsmith__<tool> (tool_search finds them). describe_world gives landmark names for near=; "
     "remove_asset / restore_asset undo your own builds. Never use execute_code, a terminal or files for "
     "the world."))
@@ -1756,9 +1758,28 @@ def meaning_for(text):
 
 
 def _meaning_args(intent):
+    """(mood, fingerprint, result line, real?) for the intent words."""
     m, why = meaning_for(intent)
     line = MN.summary(m, " ".join(str(intent or "").split())) if why is None else f"meaning: {why}"
-    return m["mood"], m["fingerprint"], line
+    return m["mood"], m["fingerprint"], line, why is None
+
+
+MEANING_USE_RE = re.compile(r"\b(mood_(energy|weight|rise|tangle|warmth|bright)\b|meaning\s*\()")
+MEANING_UNUSED_WARNING = (
+    "your code never uses the meaning numbers: let mood_* or meaning(k) set some of the amplitudes, "
+    "frequencies, speeds, twist, strand spacing or colour (their values are listed above), so the words "
+    "themselves shape the piece")
+
+
+def _comment_free(code):
+    return "\n".join(line.split("#", 1)[0] for line in str(code or "").splitlines())
+
+
+def _formula_extra_warnings(code, meaning_real):
+    out = [] if MEANING_RE.search(code or "") else [MEANING_WARNING]
+    if meaning_real and not MEANING_USE_RE.search(_comment_free(code)):
+        out.append(MEANING_UNUSED_WARNING)
+    return out
 
 
 # ---------------------------------------------------------------- build_sdf
@@ -1859,12 +1880,12 @@ def _build_sdf(name, formula, bounds, intent, brief="", near="plaza", offset=Non
         return _err('name must be the asset name, e.g. "folded_field" (lowercase a-z 0-9 _ -, max 40)',
                     stage="check")
     again = f'call build_sdf again with the WHOLE formula and the same name "{n}"'
-    mood, fp, mline = _meaning_args(intent)
+    mood, fp, mline, mreal = _meaning_args(intent)
     script, err = sdf_script(n, formula, bounds, near, offset, render, color, mood, fp)
     if err:
         return {"ok": False, "stage": "check", "error": err, "next": f"fix that and {again}",
                 "recap": LANGUAGE_RECAP}
-    extra = [] if MEANING_RE.search(formula) else [MEANING_WARNING]
+    extra = _formula_extra_warnings(formula, mreal)
     d = _build(n, script, intent, brief, place, force, views, tool="build_sdf", critique=False,
                place_gate=_hold_until_clean("build_sdf", again, extra, SDF_WARNING_TAG))
     d["meaning"] = mline
@@ -1890,7 +1911,7 @@ def _build_sdf(name, formula, bounds, intent, brief="", near="plaza", offset=Non
 VIBE_ERROR_TAG = "VIBE ERROR: "
 VIBE_WARNING_TAG = "VIBE WARNING: "
 VIBE_METER_TAG = "VIBE METER: "
-MAX_VIBE_ROUNDS = 3
+MAX_VIBE_ROUNDS = 4  # the 2026-12-02 runs fixed one warning per round and ran out at 3
 SEARCH_PREVIEW_CHARS = 500  # what Hermes's tool_search shows of a description
 
 LANGUAGE_RECAP = (
@@ -1983,7 +2004,7 @@ def _hold_until_clean(tool, again, extra_warnings, tag):
     def gate(run, rounds):
         warns = _tagged(run.get("stdout"), tag) + list(extra_warnings)
         if warns and rounds < MAX_VIBE_ROUNDS:
-            return (f"NOT placed yet: fix the warnings below (keep everything else) and {again} with "
+            return (f"NOT placed yet: fix ALL the warnings below in one go (keep everything else) and {again} with "
                     f"place=true. This was round {rounds} of {MAX_VIBE_ROUNDS}; round {MAX_VIBE_ROUNDS} "
                     "places it as it is")
         return None
@@ -2018,7 +2039,7 @@ def _formula_result(d, n, tool, error_tag, warn_tag, extra_warnings, again):
         elif d.get("held"):
             pass  # the gate's own next step
         elif warns and rounds < MAX_VIBE_ROUNDS:
-            d["next"] = (f"it built, but fix the warnings (keep everything else) and {again}. "
+            d["next"] = (f"it built, but fix ALL the warnings below in one go (keep everything else) and {again}. "
                          f"This was round {rounds} of {MAX_VIBE_ROUNDS}")
         else:
             d["next"] = f"show the image line; to put it in the world call {tool} again with the same code and place=true"
@@ -2030,13 +2051,13 @@ def _draw_curves(name, code, strands, intent="", density=None, near="plaza", off
     n = _file_name(name)
     if not n:
         return _err('name must be the asset name, e.g. "slow_bloom" (lowercase a-z 0-9 _ -, max 40)', stage="check")
-    mood, fp, mline = _meaning_args(intent)
+    mood, fp, mline, mreal = _meaning_args(intent)
     script, err = vibe_script(n, code, strands, density, near, offset, mood, fp)
     again = f'call draw_curves again with the WHOLE code and the same name "{n}"'
     if err:
         return {"ok": False, "stage": "check", "error": err, "next": f"fix that and {again}",
                 "recap": LANGUAGE_RECAP}
-    extra = [] if MEANING_RE.search(code) else [MEANING_WARNING]
+    extra = _formula_extra_warnings(code, mreal)
     d = _build(n, script, intent, "", place, force, views, tool="draw_curves", critique=False,
                place_gate=_hold_until_clean("draw_curves", again, extra, VIBE_WARNING_TAG))
     d["meaning"] = mline
@@ -2089,6 +2110,28 @@ def build_sdf(name: str, formula: str, bounds: list | str, intent: str, brief: s
               place: bool = False, force: bool = False) -> str:
     return formula_text(_build_sdf(name, formula, bounds, intent, brief, near, offset, render, color, place,
                                    force))
+
+
+# ---------------------------------------------------------------- inspire
+# docs/world.md "Inspiration": a random handful from a ~100-entry library of
+# well-known geometric concepts (inspiration.py), names + one line each, no
+# formulas. The randomness is ours, so pieces don't converge on one idea.
+
+INSPIRE_DOC = (
+    "A random handful of well-known geometric ideas (knots, spirals, roulettes, minimal surfaces, fractal "
+    "folds, waves, lattices, space operations) to recall and combine with your MEANING before you write the "
+    "code; call again for different ones. tool = \"draw_curves\" (paths) or \"build_sdf\" (fields); "
+    "count = 3..10.")
+
+
+@server.tool(description=INSPIRE_DOC)
+def inspire(tool: str = "draw_curves", count: int = 6) -> str:
+    tool = "build_sdf" if str(tool).strip().lower() in ("build_sdf", "sdf") else "draw_curves"
+    try:
+        count = max(3, min(10, int(count)))
+    except (TypeError, ValueError):
+        count = 6
+    return INS.text(INS.draw(tool, count), tool)
 
 
 # ---------------------------------------------------------------- main

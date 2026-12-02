@@ -1361,6 +1361,33 @@ empty = off), `WORLDSMITH_MEANING_TIMEOUT_S` (30: the first call loads the
 tower). The 18 reference phrases are embedded once per worldsmith process;
 prompts are cached (256).
 
+### Inspiration
+
+The user's call (2026-12-02), after `build_sdf` turned "an intricate,
+porous form" into a sphere with a ring: give the model a very big library
+of technique hints, so it can pick from many known geometric concepts,
+recall them from memory and combine them its own way, with enough
+randomness that pieces don't converge.
+
+[`worldsmith/inspiration.py`](../stacks/world/worldsmith/inspiration.py)
+holds ~100 entries in 9 families (knots and closed curves, roulettes,
+spirals and helices, waves and motion, minimal and classic surfaces,
+fractals and folds, space operations, cells and lattices), each a NAME
+and one line on how it is built, tagged for `draw_curves`, `build_sdf` or
+both. No formulas or code: the model writes the equations itself (it wrote
+the real gyroid unprompted in the SDF probe). The tool
+`mcp__worldsmith__inspire(tool, count=6)` returns a random handful, one per
+family, so only the draw costs context, never the library; the skill makes
+it step 2 of the loop. The skill tree itself still names no subjects
+(test_worldgen's banned-word check).
+
+Also from the 2026-12-02 runs: the model wrote `sin(3.0 * s)` as "3 full
+waves" (it is under half of one, `s` runs 0..1), so the skill and the
+waviness warning now say `sin(2.0 * pi * 3.0 * s)`; no code used the
+meaning numbers, so code that never reads `mood_*` / `meaning(k)` gets a
+warning that holds placement; it fixed one warning per round, so the hold
+asks for all of them at once and allows 4 rounds.
+
 ### Probe results (2026-12-01, coder-30b direct, not via Hermes)
 
 `stacks/hermes/scripts/curves_probe.py` (stateless, 10 vibe prompts, the

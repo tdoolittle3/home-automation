@@ -1058,7 +1058,7 @@ VIBE_CODE = (
     "def curve(i, s):\n"
     "    return vec3(sin(6.0 * s + 0.7 * t + i), 2.0 * sin(3.0 * s + i * 0.5), cos(5.0 * s + 0.4 * t + i))\n"
     "def radius(i, s):\n"
-    "    return 0.08 + 0.05 * sin(11.0 * s - 1.1 * t + i) + 0.03 * noise(vec3(s * 9.0, i, 0.3 * t))\n"
+    "    return 0.08 + 0.02 * mood_energy + 0.05 * sin(11.0 * s - 1.1 * t + i) + 0.03 * noise(vec3(s * 9.0, i, 0.3 * t))\n"
     "def color(i, s):\n"
     "    return mix(vec3(0.1, 0.3, 0.8), vec3(0.9, 0.5, 0.2), s)\n")
 
@@ -1066,9 +1066,9 @@ VIBE_CODE = (
 def test_tool_surface_is_formula_only():
     import asyncio
     tools = {t.name: t for t in asyncio.run(ws.server.list_tools())}
-    assert sorted(tools) == ["build_sdf", "describe_world", "draw_curves", "get_asset", "list_assets",
+    assert sorted(tools) == ["build_sdf", "describe_world", "draw_curves", "get_asset", "inspire", "list_assets",
                              "remove_asset", "restore_asset"]
-    assert len(ws.server.instructions) < 1200  # Hermes reads it with every turn's tool list
+    assert len(ws.server.instructions) < 1300  # Hermes reads it with every turn's tool list
     for must in ("skill_view", "`if` blocks", "ONE `return`", "MEANING", "execute_code"):
         assert must in ws.server.instructions, must
 
@@ -1138,12 +1138,13 @@ def test_draw_curves_runs_previews_without_critique(world):
                                     "stdout": ws.VIBE_WARNING_TAG + "the paths do not move with time: put t in\n"
                                     + ws.VIBE_METER_TAG + "shape meter: waves x 4 / y 2 / z 5\n"}
     text = ws.draw_curves("vibe_demo", VIBE_CODE, 3, intent="x")
-    assert "warnings (fix them):\n- the paths do not move with time" in text and "round 2 of 3" in text, text
+    assert "warnings (fix them):\n- the paths do not move with time" in text and "round 2 of 4" in text, text
     assert "\nshape meter: waves x 4 / y 2 / z 5" in text, text
     # place=true is held while warnings remain and rounds are left ...
-    for rnd in (1, 2):
+    for rnd in (1, 2, 3):
         text = ws.draw_curves("held_demo", VIBE_CODE, 3, intent="x", place=True)
-        assert "NOT placed yet" in text and f"round {rnd} of 3" in text and "PLACED" not in text, text
+        assert "NOT placed yet" in text and f"round {rnd} of 4" in text and "PLACED" not in text, text
+        assert "fix ALL the warnings" in text, text
         assert world.assets.get("held_demo") is None
     # ... the last round places it as it is, and says what is still open
     text = ws.draw_curves("held_demo", VIBE_CODE, 3, intent="x", place=True)
@@ -1227,3 +1228,46 @@ def test_only_plain_numbers_reach_the_script_text():
                                  fingerprint=["1", 2])
     assert err is None
     assert "set_meaning({'energy': 0.5}, [0.0, 0.0" in script and "__import__" not in script
+
+
+# ---------------------------------------------------------------- inspiration + meaning use
+
+import inspiration as INS  # noqa: E402
+
+
+def test_inspiration_library_is_big_named_and_formula_free():
+    names = [e[0] for e in INS.LIBRARY]
+    assert len(INS.LIBRARY) >= 100 and len(set(names)) == len(names)
+    assert len(INS.FAMILIES) >= 8
+    for name, fam, tools, idea in INS.LIBRARY:
+        assert tools in ("curves", "sdf", "both") and fam and 10 < len(idea) < 140, name
+        assert "def " not in idea and "return" not in idea, name  # ideas, not code
+    assert len(INS.for_tool("draw_curves")) >= 40 and len(INS.for_tool("build_sdf")) >= 40
+
+
+def test_inspire_draws_random_spread_handfuls():
+    import random as _r
+    a = INS.draw("build_sdf", 6, _r.Random(1))
+    b = INS.draw("build_sdf", 6, _r.Random(2))
+    assert len(a) == 6 and len({e[1] for e in a}) == 6  # one per family
+    assert a != b
+    assert all(e[2] in ("sdf", "both") for e in a)
+    text = ws.inspire("draw_curves", 4)
+    assert text.count("\n- ") == 4 and "recall their equations yourself" in text and "draw_curves" in text, text
+    assert ws.inspire("sdf", "lots").count("\n- ") == 6
+    assert ws.inspire("build_sdf", 99).count("\n- ") == 10
+
+
+def test_unused_meaning_numbers_warn_and_hold(world):
+    unused = VIBE_CODE.replace("0.02 * mood_energy + ", "")
+    assert "mood_" not in unused
+    text = ws.draw_curves("m_unused", MEANING + unused, 3, intent="joy", place=True)
+    assert "- your code never uses the meaning numbers" in text and "NOT placed yet" in text, text
+    text = ws.draw_curves("m_used", MEANING + VIBE_CODE, 3, intent="joy", place=True)
+    assert "never uses the meaning" not in text and "PLACED in the world" in text, text
+    # a name in a comment does not count; no warning when the service gave no numbers
+    commented = MEANING.replace("slow t", "slow t, mood_energy") + unused
+    assert "never uses the meaning" in ws.draw_curves("m_comment", commented, 3, intent="joy")
+    world.embed_down = True
+    ws._meaning_cache.clear()
+    assert "never uses the meaning" not in ws.draw_curves("m_down2", MEANING + unused, 3, intent="grief")
