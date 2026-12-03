@@ -128,13 +128,15 @@ bulges travel along the strands.
 
 ## Language
 
-- `def name(args):` blocks only; helpers above the function that uses them.
+- `def name(args):` blocks; helpers above the function that uses them.
+  Top-level `NAME = value` constants are fine (copied into each function
+  that reads them).
 - Statements: `x = expr`, `x += expr` (`-= *= /=`), `q.xz = expr`,
   `for k in range(N):` (N a literal 1..16; k is a float), `return expr` as
   the last line. Choose with `a if cond else b` (`< <= > >= == !=`, `and`,
   `or`, `not`).
 - NOT allowed: `if` blocks, `while`, imports, lists `[ ]`, strings,
-  recursion, top-level variables, `**` (use `pow`). Never name a variable
+  recursion, top-level loops, `**` (use `pow`). Never name a variable
   `t`, `curve`, `radius`, `color` or after a built-in below.
 - Types: float, vec2, vec3. Write `1.0` not `1`. `vec3(x, y, z)`,
   `vec3(0.5)`, `vec3(q.xy, 1.0)`; swizzles `.x .y .z .xz .zy`. `+ - * / %`

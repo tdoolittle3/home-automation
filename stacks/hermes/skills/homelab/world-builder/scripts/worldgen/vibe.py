@@ -37,8 +37,10 @@ FIT = 10.0                  # metres: the largest side over the whole animation
 MIN_RADIUS = 0.015          # metres after fitting: thinner (even 0) is drawn this thin
 DEFAULT_COLOR = "#c8d0e0"
 SIDES, SIDES_THICK, THICK = 8, 16, 0.2     # flow tube sides: thin / thick (> THICK m) strands
-FLOW_TRIS = 40000           # the animated template
-STAND_TRIS = 8000           # the hidden stand-ins (colliders, shadow, far LOD)
+# ~15 k a piece (was ~48 k): the world's 400 k triangle cap held only ~8 vibe
+# pieces, so evals and new builds were refused at placement (2026-12 A/B)
+FLOW_TRIS = 12000           # the animated template
+STAND_TRIS = 3000           # the hidden stand-ins (colliders, shadow, far LOD)
 STAND_SIDES = 6
 FILL_SPARSE, FILL_DENSE = 0.005, 0.30      # tube volume / box at density 0 and 1
 MAX_RADIUS_FRAC = 0.15      # density never makes a tube fatter than this share of the piece
@@ -465,7 +467,7 @@ STAND_GROUP = 64
 
 
 def parts(code, strands, density=None, size=FIT, animate=True, color=DEFAULT_COLOR, pid="vibe",
-          flow_tris=FLOW_TRIS, min_samples=24, sides=None):
+          flow_tris=FLOW_TRIS, min_samples=32, sides=None):
     """Asset parts for the functions (see the module docstring). animate=False
     gives visible full-resolution meshes only (no shader); the default gives
     hidden coarse stand-ins + one `flow` part. flow_tris / min_samples /

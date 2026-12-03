@@ -557,15 +557,20 @@ class Program:
         n = sum(1 for _ in ast.walk(module))
         if origin == "user" and n > MAX_NODES:
             raise SdfError(f"the formula is too big ({n} syntax nodes, max {MAX_NODES}); simplify it")
+        consts = []  # top-level `NAME = expr` (user code): copied into the functions that read them
         for node in module.body:
             if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
                 continue  # a docstring
             if isinstance(node, (ast.Import, ast.ImportFrom)):
                 raise SdfError(f"line {node.lineno}: no imports: everything you can use is built in "
                                "(see the sdf docs: primitives, operators, noise)")
+            if origin == "user" and isinstance(node, ast.Assign) and len(node.targets) == 1 \
+                    and isinstance(node.targets[0], ast.Name):
+                consts.append(node)
+                continue
             if not isinstance(node, ast.FunctionDef):
-                raise SdfError(f"line {node.lineno}: only `def name(args):` blocks may sit at the top level; "
-                               "put constants inside the function that uses them")
+                raise SdfError(f"line {node.lineno}: only `def name(args):` blocks and `NAME = value` constants may "
+                               "sit at the top level; put loops and other statements inside a function")
             name = node.name
             if origin == "user" and self.origin.get(name) == "prelude":
                 raise SdfError(f"line {node.lineno}: {name} is a built-in; give your helper another name")
@@ -581,6 +586,8 @@ class Program:
             node._order = len(self.funcs)
             self.funcs[name] = node
             self.origin[name] = origin
+        if consts:
+            _hoist_consts(consts, [n for n in module.body if isinstance(n, ast.FunctionDef)])
 
     # ------------------------------------------------------------ instances
 
@@ -1008,6 +1015,39 @@ class _FuncCompiler:
             raise self.err(e, "range() only in `for i in range(N)`")
         known = list(BUILTINS) + list(self.prog.funcs)
         raise self.err(e, f"unknown function {name}{_close(name, known)}")
+
+
+def _names_read(nodes):
+    return {n.id for root in nodes for n in ast.walk(root) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)}
+
+
+def _hoist_consts(consts, funcs):
+    """Top-level `NAME = expr` lines: models keep writing them (2026-12 A/B:
+    5 of coder-30b's 13 draw_curves tries failed on the old "only def blocks"
+    rule). Copy each one, in source order, to the top of every function that
+    reads it (directly or through another constant), unless the function
+    already has that name as a parameter or assigns it itself. Copies keep
+    their line numbers, so errors still point at the line the model wrote."""
+    import copy
+    by_name = {}
+    for c in consts:
+        name = c.targets[0].id
+        if name in by_name:
+            raise SdfError(f"line {c.lineno}: {name} is set twice at the top level; use a new name")
+        by_name[name] = c
+    for fn in funcs:
+        own = {a.arg for a in fn.args.args} | {
+            t.id for n in ast.walk(fn) if isinstance(n, (ast.Assign, ast.AugAssign))
+            for t in (n.targets if isinstance(n, ast.Assign) else [n.target]) if isinstance(t, ast.Name)}
+        need, todo = set(), _names_read(fn.body) & set(by_name)
+        while todo:
+            name = todo.pop()
+            if name in own or name in need:
+                continue
+            need.add(name)
+            todo |= _names_read([by_name[name].value]) & set(by_name)
+        if need:
+            fn.body[0:0] = [copy.deepcopy(c) for c in consts if c.targets[0].id in need]
 
 
 def _module_prefix(node):

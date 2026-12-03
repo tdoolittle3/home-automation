@@ -485,9 +485,18 @@ every night and grades the answers against ground truth fetched at eval time.
   is skipped, not failed, when the vision model was down. That build really lands in the live world around 03:15 and
   shows up for everyone for up to an hour: worldsmith deletes `eval_*`
   assets it built an hour after it first sees them, so the eval needs no
-  token and the name is free the next night. Running the eval twice within
-  that hour makes the second build hit "name taken" (a fail that isn't the
-  agent's fault). Each has a `why` saying what a failure means.
+  token and the name is free the next night. Before each world question the
+  eval soft-removes that question's `eval_*` asset through worldsmith's
+  `remove_asset` (restorable; no token in the eval), so a re-run or an A/B
+  within the hour starts clean instead of finding last run's piece standing
+  (on 2026-12-02 it ate the headroom under the 400 k world triangle cap and
+  the next build was refused at placement). **A timeout kills the agent,
+  not just the `hermes chat` it started:** the eval finds every process
+  whose argv is `chat -q <that prompt>` and SIGKILLs it (and checks again
+  before each later question). On 2026-12-03 a timed-out world_vibe agent
+  kept calling coder-30b for 34 more minutes, sharing its one slot with
+  world_fractal, which then timed out too. Each has a `why` saying what a
+  failure means.
   Add one when a real conversation goes wrong: a failing question is the regression test.
 - **Output:** `reports/hermes-eval/<date>.html` + `.json`, `latest.html` and
   `history.jsonl` (trend), served at

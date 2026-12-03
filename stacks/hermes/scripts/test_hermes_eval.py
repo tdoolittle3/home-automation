@@ -475,3 +475,56 @@ def test_world_evals_require_a_clean_build():
         assert he.verdict(he.grade(c, run, t, datetime.date(2026, 12, 2)))
         dirty = {**run, "placed_warnings": ["every copy lands in the same place"]}
         assert not he.verdict(he.grade(c, dirty, t, datetime.date(2026, 12, 2)))
+
+
+def _fake_proc(tmp_path, procs):
+    for pid, argv in procs.items():
+        d = tmp_path / str(pid)
+        d.mkdir()
+        (d / "cmdline").write_bytes(("\0".join(argv) + "\0").encode())
+    (tmp_path / "self").mkdir()
+    return str(tmp_path)
+
+
+def test_stop_agent_kills_only_that_questions_agent(tmp_path):
+    proc = _fake_proc(tmp_path, {
+        101: ["/opt/hermes/.venv/bin/python", "-P", "-c", "...", "chat", "-q", "build a calm current",
+              "--format", "stream-json"],
+        102: ["/opt/hermes/.venv/bin/python", "-P", "-c", "...", "chat", "-q", "grow a fractal"],
+        103: ["/opt/hermes/.venv/bin/python", "-P", "-c", "...", "gateway", "run", "--replace"],
+        104: ["vim", "-q", "build a calm current"],  # no `chat`: not ours
+    })
+    assert he.agent_pids("build a calm current", proc) == [101]
+    hit = []
+    assert he.stop_agent("build a calm current", proc, kill=lambda p, s: hit.append(p), wait_s=0) == [101]
+    assert hit == [101]
+    assert he.stop_agent("nobody asked this", proc, kill=lambda p, s: hit.append(p), wait_s=0) == []
+    assert he.agent_pids("x", str(tmp_path / "missing")) == []
+
+
+def test_timeout_stops_the_agent(monkeypatch):
+    stopped = []
+    monkeypatch.setattr(he, "stop_agent", lambda prompt, **k: stopped.append(prompt) or [7])
+
+    def fake_run(cmd, timeout, transcript=None, on_timeout=None):
+        on_timeout()
+        return {"lines": [], "rc": -9, "timed_out": True, "stderr": "", "secs": float(timeout)}
+    monkeypatch.setattr(he, "run_streamed", fake_run)
+    r = he.ask_hermes("build it", 5)
+    assert stopped == ["build it"] and r["stopped_pids"] == [7]
+
+
+def test_clear_eval_asset_only_touches_eval_names():
+    calls = []
+
+    class Fake:
+        def call(self, tool, /, **args):
+            calls.append((tool, args))
+            return {"ok": True, "name": args["name"], "restorable": True}
+    assert he.clear_eval_asset("eval_vibe", lambda: Fake())["ok"]
+    assert calls == [("remove_asset", {"name": "eval_vibe"})]
+    assert not he.clear_eval_asset("grief_piece", lambda: Fake())["ok"] and len(calls) == 1
+
+    def boom():
+        raise OSError("worldsmith down")
+    assert "worldsmith down" in he.clear_eval_asset("eval_vibe", boom)["error"]

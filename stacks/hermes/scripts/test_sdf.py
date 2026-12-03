@@ -143,13 +143,31 @@ def sdf(p):
     ("def sdf(p)\n    return 1.0\n", "syntax error"),
     ("def sdf(p):\n    x = 1.0\n    x = p\n    return 1.0\n", "use a new name"),
     ("def sdBox(p):\n    return 1.0\ndef sdf(p):\n    return 1.0\n", "built-in"),
-    ("x = 3\ndef sdf(p):\n    return 1.0\n", "top level"),
+    ("for k in range(3):\n    k = 1.0\ndef sdf(p):\n    return 1.0\n", "top level"),
+    ("x = 1.0\nx = 2.0\ndef sdf(p):\n    return x\n", "set twice"),
     ("def sdf(p):\n    return helper(p)\ndef helper(p):\n    return 1.0\n", "before they are used"),
 ])
 def test_errors_name_the_line_and_the_fix(code, needle):
     with pytest.raises(F.SdfError) as e:
         F.compile(code)
     assert needle in str(e.value), str(e.value)
+
+
+def test_top_level_constants_are_copied_into_the_functions_that_read_them():
+    code = ("R = 1.5\nPAD = R * 0.5 + 0.25\n"
+            "def grow(d):\n    return d - PAD\n"
+            "def sdf(p):\n    return grow(length(p) - R)\n"
+            "def color(p):\n    R = 0.2\n    return vec3(R)\n")
+    # grow reads PAD, which reads R: both copied; color sets its own R
+    assert val(code, 3, 0, 0) == pytest.approx(3 - 1.5 - 1.0)
+    prog = F.compile(code)
+    assert "v_PAD" in prog.glsl and prog.color(0.0, 0.0, 0.0) is not None
+    with pytest.raises(F.SdfError) as e:  # an error inside a copy names the line the model wrote
+        F.compile("\n\nK = nosuch(2.0)\ndef sdf(p):\n    return length(p) - K\n")
+    assert "line 3" in str(e.value) and "nosuch" in str(e.value), str(e.value)
+    with pytest.raises(F.SdfError) as e:  # a constant is still not a way to set the time
+        F.compile("t = 1.0\ndef sdf(p):\n    return length(p) - t\n")
+    assert "`t` is reserved" in str(e.value)
 
 
 def test_field_report_catches_empty_full_nan_and_clipping():

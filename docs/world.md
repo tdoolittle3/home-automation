@@ -1236,9 +1236,11 @@ acts on.
   0.5 ~ 4 %, 1 = 30 % (packed); a tube never gets fatter than 15 % of the
   piece. Path and wobble pattern stay the model's. Left out = the model's own
   radius (probe outputs ranged 0.2 %..67 %).
-- **Parts:** one hidden, coarse `mesh` per strand (6 sides, ~8 k triangles
+- **Parts:** one hidden, coarse `mesh` per strand (6 sides, ~3 k triangles
   in all: collider, far level of detail, debris) and one **`flow` part**
-  (~40 k triangles, 8 or 16 sides per strand by thickness) — 50 k budget.
+  (~12 k triangles, >= 32 samples, 8 or 16 sides per strand by thickness):
+  ~15 k a piece, so the 400 k world holds ~25 of them (it was ~48 k, and
+  the world filled up after 8).
 
 ### Flow parts (client)
 
@@ -1446,7 +1448,7 @@ unused), or when nothing moves. A `fractal meter` line gives the piece
 count and size per level.
 
 Many strands: the client's `flow` limit is now 256 strands (spec.js);
-fractal parts use a 30 k triangle template with 6 sides and >= 6 samples
+fractal parts use a 12 k triangle template with 6 sides and >= 6 samples
 per copy, and above 16 strands vibe merges the hidden stand-ins into
 meshes of 64 copies (4 sides, 3+ samples) so parts and triangle budgets
 hold (a 256-copy rule = 5 parts, ~34 k triangles). The inspire library
