@@ -42,6 +42,7 @@ from zoneinfo import ZoneInfo
 HERE = os.path.dirname(os.path.abspath(__file__))
 QUESTIONS = os.path.join(HERE, "hermes_eval_questions.json")
 VISION_MCP = os.environ.get("VISION_MCP_URL", "http://192.168.0.19:8097/mcp")
+WORLDSMITH_MCP = os.environ.get("WORLDSMITH_MCP_URL", "http://192.168.0.13:8772/mcp")
 LLM_URL = os.environ.get("OPENAI_BASE_URL", "http://192.168.0.19:8080/v1").rstrip("/") + "/chat/completions"
 LLM_KEY = os.environ.get("OPENAI_API_KEY", "")
 JUDGE_MODEL = os.environ.get("EVAL_JUDGE_MODEL", "coder-30b")
@@ -110,10 +111,10 @@ class MCP:
         self._post({"jsonrpc": "2.0", "method": "notifications/initialized"})
         return self
 
-    def call(self, name, **args):
+    def call(self, tool, /, **args):  # positional-only: tools take a `name` argument too
         self.n += 1
         res = self._post({"jsonrpc": "2.0", "id": self.n, "method": "tools/call",
-                          "params": {"name": name, "arguments": args}})
+                          "params": {"name": tool, "arguments": args}})
         res = (res or {}).get("result") or {}
         if res.get("structuredContent"):
             sc = res["structuredContent"]
@@ -562,21 +563,90 @@ def timed_events(lines):
     return out
 
 
+def agent_pids(prompt, proc="/proc"):
+    """PIDs of `hermes chat -q <prompt>` processes still alive (exact prompt
+    match on argv, so nothing else -- the gateway, another question -- is
+    hit). [] where there is no /proc."""
+    me, out = os.getpid(), []
+    try:
+        entries = os.listdir(proc)
+    except OSError:
+        return out
+    for d in entries:
+        if not d.isdigit() or int(d) == me:
+            continue
+        try:
+            with open(os.path.join(proc, d, "cmdline"), "rb") as f:
+                argv = f.read().decode("utf-8", "replace").split("\0")
+        except OSError:
+            continue
+        if "chat" in argv and "-q" in argv:
+            i = argv.index("-q")
+            if i + 1 < len(argv) and argv[i + 1] == prompt:
+                out.append(int(d))
+    return sorted(out)
+
+
+def stop_agent(prompt, proc="/proc", kill=os.kill, wait_s=10.0):
+    """Kill whatever is left of the agent run for `prompt`. Killing the
+    `hermes chat` we started is not enough: on 2026-12-03 a timed-out
+    world_vibe agent kept calling the model for 34 more minutes, sharing
+    coder-30b's one slot with the next question (whose turns went from ~1.5
+    to 4-5 min, so it timed out too) until the whole run exited. Returns the
+    PIDs killed."""
+    import signal
+    killed = []
+    deadline = time.monotonic() + wait_s
+    while True:
+        pids = agent_pids(prompt, proc)
+        if not pids:
+            return killed
+        for p in pids:
+            try:
+                kill(p, getattr(signal, "SIGKILL", 9))
+            except OSError:
+                pass
+            if p not in killed:
+                killed.append(p)
+        if time.monotonic() >= deadline:
+            return killed
+        time.sleep(0.5)
+
+
 def ask_hermes(prompt, timeout=None, transcript=None):
     limit = max(Q_TIMEOUT, int(timeout or 0))
-    r = run_streamed(hermes_cmd(prompt), limit, transcript)
+    stopped = []
+    r = run_streamed(hermes_cmd(prompt), limit, transcript,
+                     on_timeout=lambda: stopped.extend(stop_agent(prompt)))
     out = parse_stream([line for _, line in r["lines"]])
     out["turns_s"] = turn_latencies(timed_events(r["lines"]))
     if r["timed_out"]:
         # keep what it did before the kill: the tools list feeds the report
         out["error"] = f"timeout {limit}s"
         out["partial"] = True
+        out["stopped_pids"] = stopped
     elif not out["answer"] and r["rc"]:
         out["error"] = r["stderr"]
     if transcript:
         out["transcript"] = transcript
     out["secs"] = r["secs"]
     return out
+
+
+def clear_eval_asset(name, mcp_factory=None):
+    """Soft-remove (worldsmith remove_asset, restorable) an eval_* asset left
+    by an earlier run before the question that builds it. worldsmith only
+    sweeps them an hour later, so back-to-back runs (an A/B, a re-run) found
+    the last run's ~48 k-triangle piece still standing, and the 400 k world
+    cap then refused the new build at placement (2026-12-02). Only eval_*
+    names; returns worldsmith's answer or the error, for the report."""
+    if not name.startswith("eval_"):
+        return {"ok": False, "error": "not an eval_* asset; left alone"}
+    try:
+        mcp = (mcp_factory or (lambda: MCP(WORLDSMITH_MCP).init()))()
+        return mcp.call("remove_asset", name=name)
+    except Exception as e:  # noqa: BLE001 -- best effort; the run goes on
+        return {"ok": False, "error": str(e)[:200]}
 
 
 def delete_session(sid):
@@ -848,10 +918,19 @@ def main():
     # prompt cache) each time — slow, and unfair to slow-prefill models.
     asked = []
     for q in questions:
+        # nothing from an earlier question may still be calling the model
+        for prev_q, _, _ in asked:
+            if (left := stop_agent(prev_q["prompt"], wait_s=5)):
+                print(f"[{q['id']}] killed leftover agent of {prev_q['id']}: {left}", flush=True)
+        cleared = None
+        if (q.get("truth") or {}).get("fn") == "world_asset":
+            cleared = clear_eval_asset(q["truth"]["name"])
         # streamed to disk as it runs (kept on timeout): served beside the
         # report as transcripts/<date>/<id>.jsonl.txt (.txt: nginx shows it)
         tr = os.path.join(REPORT_DIR, "transcripts", today.isoformat(), f"{q['id']}.jsonl.txt")
         run = ask_hermes(q["prompt"], q.get("timeout"), transcript=tr)
+        if cleared is not None:
+            run["cleared"] = cleared
         delete_session(run.get("session_id"))
         # truth AFTER the answer: a run takes 1-5 min, and a live window ("last
         # hour") fetched before it drifted past what the agent saw. Windows

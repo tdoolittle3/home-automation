@@ -1972,10 +1972,11 @@ MAX_VIBE_ROUNDS = 4  # the 2026-12-02 runs fixed one warning per round and ran o
 SEARCH_PREVIEW_CHARS = 500  # what Hermes's tool_search shows of a description
 
 LANGUAGE_RECAP = (
-    "formula language (Python syntax, NOT Python): `def name(args):` blocks; statements `x = expr`, "
+    "formula language (Python syntax, NOT Python): `def name(args):` blocks (top-level `NAME = value` "
+    "constants are fine); statements `x = expr`, "
     "`x += expr`, `for k in range(N):` (N a literal 1..16); ONE `return expr` as the last line; choose with "
     "`a if cond else b`. NOT allowed: `if` blocks, while, lists [ ], strings, imports, `**` (use pow), "
-    "top-level variables, a variable named t (t is time). Types float / vec2 / vec3: write 1.0 not 1, "
+    "a variable named t (t is time). Types float / vec2 / vec3: write 1.0 not 1, "
     "vec3(x, y, z). Full card: skill_view(\"world-builder\").")
 
 MEANING_RE = re.compile(r"^\s*#\s*MEANING\b", re.M | re.I)
