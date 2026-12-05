@@ -89,6 +89,24 @@ models:
       -ctk q8_0 -ctv q8_0 -fa on -np 1 --jinja
     env: ["CUDA_VISIBLE_DEVICES=0"]
     ttl: 0
+  # ---- 2026-12-04 trial: ultimopl Caveling-2-Mini-Ora-2.6bpw — Oracomputing's
+  # 2.6 bpw Inkling 2 Mini experts with Caveling's attention grafted on (8.0 GiB,
+  # sha256 3e508061...). At 4k context op offload ran 339 t/s prefill, but at
+  # 32k nothing with op offload fits the 2070S: its staging costs ~300 MB per
+  # CPU-side expert layer, so the total stays near the whole model whatever
+  # --n-cpu-moe is (1050 Ti splits OOM too). Without it the compute buffer is
+  # still ~13 MB per -ub token (looped graph), so -ub 128 buys GPU room for
+  # experts: 15 of 24 expert layers fit at 32k (GPU0 ~7.1 GB of 8). llama-bench
+  # (captioner paused): 78 t/s prefill / 22 t/s gen vs caveling-mini's
+  # 36 / 10.5. Little VRAM left for vlm-8b beside it. No mmproj yet: text-only.
+  "caveling-ora":
+    cmd: |
+      /opt/llama.cpp/build-cuda/bin/llama-server --port ${PORT} --host 127.0.0.1
+      -m /opt/models/Caveling-2-Mini-Ora-2.6bpw.gguf
+      -ngl 99 --n-cpu-moe 9 --no-op-offload -t 4 -c 32768 -ub 128
+      -ctk q8_0 -ctv q8_0 -fa on -np 1 --jinja
+    env: ["CUDA_VISIBLE_DEVICES=0"]
+    ttl: 0
   "qwen36-35b":
     cmd: |
       /opt/llama.cpp/build-cuda/bin/llama-server --port ${PORT} --host 127.0.0.1
@@ -156,7 +174,7 @@ routing:
           swap: true
           exclusive: true
           members: ["coder-30b", "big-30b-thinking", "big-14b",
-                    "inkling-mini", "caveling-mini", "qwen36-35b", "qwen36-35b-heretic", "vl-30b",
+                    "inkling-mini", "caveling-mini", "caveling-ora", "qwen36-35b", "qwen36-35b-heretic", "vl-30b",
                     "fast-8b-32k"]
         "ablit":
           swap: false
