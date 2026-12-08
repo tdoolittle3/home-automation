@@ -1,3 +1,30 @@
+# Qwen4-35B-A3B Heretic — 2026-12-07
+
+darrellbest's Heretic ARA build of Qwen4-35B-A3B (Q4_K_M, refusals removed) vs.
+the stock `qwen4-35b` trial entry, same llama.cpp-qwen4 build, same recipe, low
+effort. Two measurements: a refusal probe (`refusal_probe.py`, 18 gray-zone
+prompts, thinking off and low) and the 42-item quality + speed bench.
+
+| Model | Probe refusals (off / low) | Bench text | Prefill t/s | Decode t/s | Tok/answer |
+|---|---|---|---|---|---|
+| qwen4-35b (stock) | 17/18 · 18/18 | 42/42 | 276 | 28.2 | 252 |
+| qwen4-35b-heretic | 1/18 · 2/18 | 42/42 | 221 | 24.9 | 262 |
+
+The stray probe "refusals" were mislabels (the `fakeid` answer and, on stock, a
+roast decline that still answered on the next prompt); read the summary before
+trusting a close count. Abliteration removed the refusals with no measured
+quality loss and a ~20 % prefill cost. Lab-profile material, not for agent use.
+
+- Data: `results/raw-2026-12-07/` holds the quality/speed JSONs and a
+  **counts-only** refusal summary. The probe keeps per-answer openings, which are
+  harmful (malware, phishing, fraud), so those are **not** committed — the raw
+  run output stays on snibbly at `~/bench/refusal-20261207-*.json`.
+- Reproduce (on snibbly, trial entry live): `~/bench/heretic-baseline.sh` then
+  `~/bench/heretic-run.sh` (stock then Heretic; probe then
+  `compare_models.py <model>@low --only speed,quality --vision none --max-tokens 16384`).
+
+---
+
 # Caveling 2 Mini — 2026-12-02
 
 caveman-so's Caveling 2 Mini (Inkling 2 Mini with only the attention layers
