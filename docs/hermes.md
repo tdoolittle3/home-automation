@@ -19,7 +19,7 @@ Stack files: `stacks/hermes/`. This doc is the deploy walkthrough.
         │
         │  OpenAI /v1/chat/completions
         ▼
-  litellm (snibbly .19:8080) ─► llama-swap ─► coder-30b   [inference + Langfuse trace]
+  litellm (snibbly .19:8080) ─► llama-swap ─► qwen4-35b   [inference + Langfuse trace]
 ```
 
 The **brain** is snibbly (the coder model at 64k context). The **loop and the
@@ -91,7 +91,12 @@ cp config.yaml.example data/config.yaml
 converge installs them from `stacks/hermes/SOUL.md` and
 `stacks/hermes/skills/homelab/` (see "Tool routing" below).
 
-`data/config.yaml` sets `model.default: openai/coder-30b`; `data/.env` sets
+`data/config.yaml` sets `model.default: openai/qwen4-35b` (trial switch from
+`openai/coder-30b` on 2026-12-10; the 12-06 A/B scored Qwen 4 10/12 against
+coder-30b's 8–10/12 nightly, at about twice the time per ordinary question —
+to roll back, set the default back and `docker compose restart gateway`.
+Mentions of `coder-30b` as the agent model elsewhere in this doc predate the
+switch; it is still the nightly eval's judge); `data/.env` sets
 `OPENAI_BASE_URL` (snibbly litellm) + `OPENAI_API_KEY` (the litellm key) plus the
 HA and Telegram secrets. Hermes's schema is `model.default` + OpenAI env vars —
 **not** a `providers:` block.
