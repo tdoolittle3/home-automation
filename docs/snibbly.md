@@ -12,7 +12,7 @@ ladybird's.
 | **GPU 1** | GTX 1050 Ti, 4 GB — reserved for the vision pipeline since 2026-10-20 (a quarter of GPU 0's memory bandwidth; LLM inference on it was dismal, vision CNNs fit it fine) |
 | **Door** | LiteLLM proxy (`litellm.service`) on `0.0.0.0:8080`, capturing every conversation to [Langfuse](langfuse.md) |
 | **Router** | [llama-swap](https://github.com/mostlygeek/llama-swap) v265 at `/opt/llama-swap`, listening on `0.0.0.0:9292` (ufw-restricted to the LAN) |
-| **Backend** | llama.cpp CUDA build (commit `2392423`, 2026-11-23; static binaries) at `/opt/llama.cpp/build-cuda/bin/llama-server`. Previous build (b11382, Oct 4) kept at `/opt/llama.cpp-20261004` for rollback |
+| **Backend** | llama.cpp CUDA build (commit `2392423`, 2026-11-23; static binaries) at `/opt/llama.cpp/build-cuda/bin/llama-server`. Previous build (b11382, Oct 4) kept at `/opt/llama.cpp-20261004` for rollback. A second, side-by-side build (commit `986cb96a8`, 2026-12-05, same cmake flags) lives at `/opt/llama.cpp-qwen4` and serves only the `qwen4-35b` trial entry, which needs the qwen4 architecture; no other model has been tested on it |
 | **Models** | GGUF files in `/opt/models/` (thomas-writable) |
 | **Observability** | Langfuse v3 at `http://192.168.0.19:3000` (`/opt/stacks/langfuse`) — see [langfuse.md](langfuse.md) |
 
