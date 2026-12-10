@@ -1,0 +1,455 @@
+[
+ {
+  "spec": "qwen4-35b@low",
+  "model": "qwen4-35b",
+  "effort": "low",
+  "started": "2026-12-08T01:20:45",
+  "load_and_first_s": 0.9,
+  "speed": [
+   {
+    "prompt_n": 3642,
+    "prefill_tps": 247.87883911029874,
+    "decode_tps": 26.452251973571396,
+    "completion_tokens": 256
+   },
+   {
+    "prompt_n": 3642,
+    "prefill_tps": 276.1173293950096,
+    "decode_tps": 28.261906076043815,
+    "completion_tokens": 256
+   },
+   {
+    "prompt_n": 3642,
+    "prefill_tps": 275.6723051064169,
+    "decode_tps": 28.22379365418437,
+    "completion_tokens": 256
+   }
+  ],
+  "quality": [
+   {
+    "kind": "math",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 53,
+    "wall": 2.8,
+    "err": null,
+    "tail": "27 pens \u00f7 3 pens per group = 9 groups, and 9 \u00d7 $4 = $36.\n\nANSWER: 36"
+   },
+   {
+    "kind": "math",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 85,
+    "wall": 4.0,
+    "err": null,
+    "tail": "From 9:40 to 13:15 is 3 hours and 35 minutes.\n\n3 \u00d7 60 + 35 = 180 + 35 = 215 minutes.\n\nANSWER: 215"
+   },
+   {
+    "kind": "math",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 468,
+    "wall": 17.8,
+    "err": null,
+    "tail": "$\n\n**Multiples of 15 (up to 200):** largest is 195 = 15\u00b713\n$$S_{15} = 15(1+2+\\cdots+13) = 15\\cdot\\frac{13\\cdot 14}{2} = 15 \\cdot 91 = 1365$$\n\n## Result\n\n$$S = 6633 + 4100 - 1365 = 9368$$\n\nANSWER: 9368"
+   },
+   {
+    "kind": "math",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 202,
+    "wall": 8.4,
+    "err": null,
+    "tail": "**Net rate:** 40 \u2212 24 = **16 L/h**\n\n## Time to Fill\n\n$$t = \\frac{240 \\text{ L}}{16 \\text{ L/h}} = 15 \\text{ hours}$$\n\n**Check:** In 15 h, A adds 600 L; B removes 360 L; net = 240 L \u2713\n\nANSWER: 15 hours"
+   },
+   {
+    "kind": "math",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 120,
+    "wall": 5.2,
+    "err": null,
+    "tail": " then each machine makes 1 widget in 5 minutes (the machines work in parallel, not sequentially).\n\nSo with 100 machines, each making 1 widget in 5 minutes, you get 100 widgets in 5 minutes.\n\nANSWER: 5"
+   },
+   {
+    "kind": "math",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 90,
+    "wall": 4.0,
+    "err": null,
+    "tail": "360 = 2\u00b3 \u00b7 3\u00b2 \u00b7 5, so the number of positive divisors is (3+1)(2+1)(1+1) = 4 \u00b7 3 \u00b7 2 = 24.\n\nANSWER: 24"
+   },
+   {
+    "kind": "math",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 221,
+    "wall": 8.7,
+    "err": null,
+    "tail": "\u00d7 13 \u00d7 13 = 169 \u00d7 13 = 2197\n\n**Subtracting:**\n\n4913 \u2212 2197 = 2716\n\n*Check with the difference-of-cubes formula:* a\u00b3 \u2212 b\u00b3 = (a \u2212 b)(a\u00b2 + ab + b\u00b2) = (4)(289 + 221 + 169) = 4 \u00d7 679 = 2716 \u2713\n\nANSWER: 2716"
+   },
+   {
+    "kind": "math",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 240,
+    "wall": 9.7,
+    "err": null,
+    "tail": "* With $P = \\$100$: $\\$100 \\to \\$80 \\to \\$68$. That's $\\$32$ off, or 32%.\n\nNote that the discounts do **not** add to 35%, because the second discount applies to the already-reduced price.\n\nANSWER: 32%"
+   },
+   {
+    "kind": "math",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 393,
+    "wall": 14.9,
+    "err": null,
+    "tail": "floor = 8$ \u2014 extra factor from multiples of 125\n- $\\lfloor 1000/625 \\rfloor = 1$ \u2014 extra factor from 625\n- $\\lfloor 1000/3125 \\rfloor = 0$ \u2014 stop here\n\n**Total:** $200 + 40 + 8 + 1 = 249$\n\nANSWER: 249"
+   },
+   {
+    "kind": "math",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 319,
+    "wall": 12.3,
+    "err": null,
+    "tail": "l Step\n\n$$16 = 13 + 1 \\cdot 3 \\implies 16 \\equiv 3 \\pmod{13}$$\n\n**Verification:** $2^6 = 64 = 65 - 1 \\equiv -1 \\pmod{13}$, so $2^{12} \\equiv 1 \\pmod{13}$ \u2713, confirming the order divides 12.\n\nANSWER: 3"
+   },
+   {
+    "kind": "math",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 369,
+    "wall": 14.2,
+    "err": null,
+    "tail": "i recurrence.\n\n## Computing\n\n$$\n\\begin{aligned}\nf(1) &= 1\\\\\nf(2) &= 2\\\\\nf(3) &= 3\\\\\nf(4) &= 5\\\\\nf(5) &= 8\\\\\nf(6) &= 13\\\\\nf(7) &= 21\\\\\nf(8) &= 34\\\\\nf(9) &= 55\\\\\nf(10) &= 89\n\\end{aligned}\n$$\n\nANSWER: 89"
+   },
+   {
+    "kind": "math",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 524,
+    "wall": 19.6,
+    "err": null,
+    "tail": "27,776 \u00d7 1024 = **1,125,899,906,842,624**\n\n**Summing the digits:**\n\n1 + 1 + 2 + 5 + 8 + 9 + 9 + 9 + 0 + 6 + 8 + 4 + 2 + 6 + 2 + 4\n\n= 2, 4, 9, 17, 26, 35, 44, 44, 50, 58, 62, 64, 70, 72, 76\n\nANSWER: 76"
+   },
+   {
+    "kind": "math",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 714,
+    "wall": 26.6,
+    "err": null,
+    "tail": "erification\n\nSince $405 = 5 \\times 81$, it contributes an extra factor of 5 (and $81$ is not divisible by 5, so no additional powers). The count jumps from 99 to exactly 100 at $n = 405$.\n\nANSWER: 405"
+   },
+   {
+    "kind": "math",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 375,
+    "wall": 14.4,
+    "err": null,
+    "tail": "ation via reflection:** The \"bad\" paths (those touching $y = x+1$) are in bijection with paths from $(0,0)$ to $(7,5)$, of which there are $\\binom{12}{5} = 792$. Then $924 - 792 = 132$. \u2713\n\nANSWER: 132"
+   },
+   {
+    "kind": "math",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 472,
+    "wall": 17.9,
+    "err": null,
+    "tail": "hus $b = 0$ or $b = 7$.\n\n## Counting\n\n- $a$: 9 choices (1\u20139)\n- $b$: 2 choices (0, 7)\n\nTotal: $9 \\times 2 = 18$\n\n(Check: e.g. $1001 = 7\\cdot143$, $1771 = 7\\cdot253$, $9779 = 7 \\cdot 1397$.)\n\nANSWER: 18"
+   },
+   {
+    "kind": "math",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 451,
+    "wall": 17.2,
+    "err": null,
+    "tail": "9}{20} = 2.45$$\n\n$$E[T] = 6 \\cdot \\frac{49}{20} = \\frac{147}{10} = 14.7$$\n\n(For reference, the individual stages are $1, 1.2, 1.5, 2, 3, 6$ rolls \u2014 the last face alone averages 6 rolls.)\n\nANSWER: 14.7"
+   },
+   {
+    "kind": "logic",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 50,
+    "wall": 2.7,
+    "err": null,
+    "tail": "Ordering from tallest to shortest: Dave > Alice > Bob > Carol. So Carol is shortest and Bob is second shortest.\n\nANSWER: Bob"
+   },
+   {
+    "kind": "logic",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 111,
+    "wall": 5.0,
+    "err": null,
+    "tail": "ck: \"one of them is not a nickel\" doesn't mean *neither* is a nickel \u2014 it just means one specific coin (the quarter) isn't a nickel. A quarter plus a nickel makes 30 cents.\n\nANSWER: quarter and nickel"
+   },
+   {
+    "kind": "logic",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 27,
+    "wall": 1.9,
+    "err": null,
+    "tail": "\"All but 9 run away\" means 9 remain.\n\nANSWER: 9"
+   },
+   {
+    "kind": "logic",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 66,
+    "wall": 3.4,
+    "err": null,
+    "tail": "100 days = 14 weeks (98 days) + 2 days, so the day shifts by 2: Wednesday \u2192 Thursday \u2192 Friday.\n\nANSWER: Friday"
+   },
+   {
+    "kind": "logic",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 175,
+    "wall": 7.3,
+    "err": null,
+    "tail": "e type\" is false \u2014 since A is a knight, C must be a knave.\n- If A is a knave, then B is a knight, so B's claim is true \u2014 A and C are the same type, and since A is a knave, C is a knave.\n\nANSWER: knave"
+   },
+   {
+    "kind": "logic",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 117,
+    "wall": 5.3,
+    "err": null,
+    "tail": "Ann owns the fish (Ben's sister must be Ann, the only female). Cal can't have the cat, so Cal has the dog, and Ben has the cat.\n\nANSWER: Cal"
+   },
+   {
+    "kind": "logic",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 311,
+    "wall": 12.0,
+    "err": null,
+    "tail": "treated as month 13 of 1999):\n- q = 1, m = 13, K = 99, J = 19\n- h = (1 + \u230a13\u00b714/5\u230b + 99 + \u230a99/4\u230b + \u230a19/4\u230b + 5\u00b719) mod 7 = (1 + 36 + 99 + 24 + 4 + 95) mod 7 = 259 mod 7 = 0 \u2192 Saturday\n\nANSWER: Saturday"
+   },
+   {
+    "kind": "logic",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 605,
+    "wall": 23.2,
+    "err": null,
+    "tail": "|---|---|---|---|---|---|\n| Person | Finn | Gus | Eve | Hal | Ivy |\n\nAll conditions hold: Eve in 3, Finn immediately left of Gus, Hal in seat 4 (not an end), Ivy (5) higher than Gus (2).\n\nANSWER: Finn"
+   },
+   {
+    "kind": "code",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 94,
+    "wall": 4.6,
+    "err": null,
+    "tail": " for ch in s:\n        if ch in '([{':\n            stack.append(ch)\n        elif ch in pairs:\n            if not stack or stack.pop() != pairs[ch]:\n                return False\n    return not stack\n```"
+   },
+   {
+    "kind": "code",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 137,
+    "wall": 6.1,
+    "err": null,
+    "tail": "\n    for start, end in intervals[1:]:\n        if start <= merged[-1][1]:\n            merged[-1][1] = max(merged[-1][1], end)\n        else:\n            merged.append([start, end])\n    return merged\n```"
+   },
+   {
+    "kind": "code",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 253,
+    "wall": 10.3,
+    "err": null,
+    "tail": " \"IV\"), (1, \"I\"),\n    ]\n\n    result = []\n    for value, symbol in values:\n        count, n = divmod(n, value)\n        if count:\n            result.append(symbol * count)\n    return \"\".join(result)\n```"
+   },
+   {
+    "kind": "code",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 185,
+    "wall": 7.7,
+    "err": null,
+    "tail": " re.findall(r\"[A-Za-z]+\", text)\n    counts = Counter(w.lower() for w in words)\n    ranked = sorted(counts.items(), key=lambda item: (-item[1], item[0]))\n    return [word for word, _ in ranked[:k]]\n```"
+   },
+   {
+    "kind": "code",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 1292,
+    "wall": 48.1,
+    "err": null,
+    "tail": "    raise ValueError(\"Unexpected token %r\" % (t,))\n\n    result = parse_expr()\n    if pos != len(tokens):\n        raise ValueError(\"Unexpected trailing token %r\" % (tokens[pos],))\n    return result\n```"
+   },
+   {
+    "kind": "code",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 294,
+    "wall": 12.0,
+    "err": null,
+    "tail": "y] = [value, None]\n        self._order.append(key)\n\n    def _touch(self, key) -> None:\n        \"\"\"Mark key as most recently used.\"\"\"\n        self._order.remove(key)\n        self._order.append(key)\n```"
+   },
+   {
+    "kind": "code",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 255,
+    "wall": 10.3,
+    "err": null,
+    "tail": "+ 1,      # deletion\n                current[i - 1] + 1,   # insertion\n                previous[i - 1] + cost  # substitution\n            ))\n        previous = current\n\n    return previous[len(a)]\n```"
+   },
+   {
+    "kind": "code",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 402,
+    "wall": 16.7,
+    "err": null,
+    "tail": "range(1, n - 1):\n        if p[i] > best_radius:\n            best_center, best_radius = i, p[i]\n\n    start = (best_center - best_radius) // 2  # index into s\n    return s[start:start + best_radius]\n```"
+   },
+   {
+    "kind": "long",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 190,
+    "wall": 27.2,
+    "err": null,
+    "tail": "ge event in the log (note its event ID 2211 and timestamp are out of sequence with the surrounding entries, but it is the sole record of a code change). The code was changed to **4721**.\n\nANSWER: 4721"
+   },
+   {
+    "kind": "long",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 574,
+    "wall": 22.7,
+    "err": null,
+    "tail": "d code attempt: 2000, 2004, 2008, \u2026, 2096 \u2192 25 lines\n- After the inserted \"code changed\" line (keypad[2211]), the pattern resumes: 2100, 2104, 2108, \u2026, 2156 \u2192 15 lines\n\nTotal: 25 + 15 = 40\n\nANSWER: 40"
+   },
+   {
+    "kind": "instr",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 27,
+    "wall": 1.8,
+    "err": null,
+    "tail": "[\"red\", \"green\", \"blue\"]"
+   },
+   {
+    "kind": "instr",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 20,
+    "wall": 1.1,
+    "err": null,
+    "tail": "ACKNOWLEDGED"
+   },
+   {
+    "kind": "tool",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 31,
+    "wall": 3.2,
+    "err": null,
+    "calls": [
+     [
+      "get_garage_door_state",
+      {}
+     ]
+    ]
+   },
+   {
+    "kind": "tool",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 43,
+    "wall": 1.9,
+    "err": null,
+    "calls": [
+     [
+      "set_light",
+      {
+       "area": "kitchen",
+       "state": "off"
+      }
+     ]
+    ]
+   },
+   {
+    "kind": "tool",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 84,
+    "wall": 3.4,
+    "err": null,
+    "calls": [
+     [
+      "search_camera_events",
+      {
+       "label": "person",
+       "camera": "driveway",
+       "since_hours": 6
+      }
+     ]
+    ]
+   },
+   {
+    "kind": "tool",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 78,
+    "wall": 3.1,
+    "err": null,
+    "calls": [
+     [
+      "set_light",
+      {
+       "area": "kitchen",
+       "state": "on"
+      }
+     ],
+     [
+      "set_light",
+      {
+       "area": "living room",
+       "state": "on"
+      }
+     ]
+    ]
+   },
+   {
+    "kind": "tool",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 8,
+    "wall": 0.6,
+    "err": null,
+    "calls": []
+   },
+   {
+    "kind": "tool",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 72,
+    "wall": 3.0,
+    "err": null,
+    "calls": [
+     [
+      "search_camera_events",
+      {
+       "label": "car",
+       "camera": "backyard",
+       "since_hours": 24
+      }
+     ]
+    ]
+   }
+  ]
+ }
+]

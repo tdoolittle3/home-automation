@@ -126,6 +126,23 @@ models:
       -ngl 99 --n-cpu-moe 99 -t 4 -c 65536 -ctk q8_0 -ctv q8_0 -fa on -np 1 --jinja
     env: ["CUDA_VISIBLE_DEVICES=0"]
     ttl: 0
+  # ---- 2026-12-07 trial: darrellbest Qwen4-35B-A3B-Heretic Q4_K_M (one file,
+  # 31.15 GiB, sha256 2ec3c5a5..., verified vs HF): qwen4-35b with refusals
+  # removed by Heretic ARA. 34 attention / shared-expert matrices are edited;
+  # the routed experts and the n-gram table are the stock weights. Same build
+  # and recipe as qwen4-35b. Its embedded template defaults reasoning effort to
+  # xhigh (stock: high), so pass reasoning_effort low for agent-speed answers.
+  # Measured 2026-12-07 (vs stock qwen4-35b, same probe + 42-item bench, low
+  # effort): refusals 17-18/18 -> 1-2/18 on the probe, bench 42/42 both, prefill
+  # 276 -> 221 t/s, decode 28.2 -> 24.9 t/s, GPU0 3.5 GB / RSS 19.1 GB. This is
+  # Lab-profile material; keep it out of the tool-using agent profiles.
+  "qwen4-35b-heretic":
+    cmd: |
+      /opt/llama.cpp-qwen4/build-cuda/bin/llama-server --port ${PORT} --host 127.0.0.1
+      -m /opt/models/Qwen4-35B-A3B-Heretic-Q4_K_M.gguf
+      -ngl 99 --n-cpu-moe 99 -t 4 -c 65536 -ctk q8_0 -ctv q8_0 -fa on -np 1 --jinja
+    env: ["CUDA_VISIBLE_DEVICES=0"]
+    ttl: 0
   "qwen36-35b":
     cmd: |
       /opt/llama.cpp/build-cuda/bin/llama-server --port ${PORT} --host 127.0.0.1
@@ -193,7 +210,7 @@ routing:
           swap: true
           exclusive: true
           members: ["coder-30b", "big-30b-thinking", "big-14b",
-                    "inkling-mini", "caveling-mini", "caveling-ora", "qwen4-35b", "qwen36-35b", "qwen36-35b-heretic", "vl-30b",
+                    "inkling-mini", "caveling-mini", "caveling-ora", "qwen4-35b", "qwen4-35b-heretic", "qwen36-35b", "qwen36-35b-heretic", "vl-30b",
                     "fast-8b-32k"]
         "ablit":
           swap: false
