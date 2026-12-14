@@ -12,7 +12,7 @@ ladybird's.
 | **GPU 1** | GTX 1050 Ti, 4 GB — reserved for the vision pipeline since 2026-10-20 (a quarter of GPU 0's memory bandwidth; LLM inference on it was dismal, vision CNNs fit it fine) |
 | **Door** | LiteLLM proxy (`litellm.service`) on `0.0.0.0:8080`, capturing every conversation to [Langfuse](langfuse.md) |
 | **Router** | [llama-swap](https://github.com/mostlygeek/llama-swap) v265 at `/opt/llama-swap`, listening on `0.0.0.0:9292` (ufw-restricted to the LAN) |
-| **Backend** | llama.cpp CUDA build (commit `2392423`, 2026-11-23; static binaries) at `/opt/llama.cpp/build-cuda/bin/llama-server`. Previous build (b11382, Oct 4) kept at `/opt/llama.cpp-20261004` for rollback. A second, side-by-side build (commit `986cb96a8`, 2026-12-05, same cmake flags) lives at `/opt/llama.cpp-qwen4` and serves only the `qwen4-35b` trial entry, which needs the qwen4 architecture; no other model has been tested on it |
+| **Backend** | llama.cpp CUDA build (commit `2392423`, 2026-11-23; static binaries) at `/opt/llama.cpp/build-cuda/bin/llama-server`. Previous build (b11382, Oct 4) kept at `/opt/llama.cpp-20261004` for rollback. A second, side-by-side build (commit `986cb96a8`, 2026-12-05, same cmake flags) lives at `/opt/llama.cpp-qwen4` and serves the `qwen4-35b` and `qwen4-35b-heretic` trial entries, which need the qwen4 architecture; no other model has been tested on it |
 | **Models** | GGUF files in `/opt/models/` (thomas-writable) |
 | **Observability** | Langfuse v3 at `http://192.168.0.19:3000` (`/opt/stacks/langfuse`) — see [langfuse.md](langfuse.md) |
 
@@ -55,6 +55,16 @@ the vision models' ~2 GB but with little headroom — see the comment in
 The abliterated model answers noticeably worse than its stock twin — ablation (surgically
 removing the refusal direction from the weights, with no retraining to heal the damage) costs
 coherence. Expected, not a config problem.
+
+The `qwen4-35b-heretic` trial entry (2026-12-07, darrellbest's Heretic ARA build of Qwen4-35B-A3B,
+Q4_K_M) is the counter-example: a low-rank, magnitude-preserving edit of only 34 attention /
+shared-expert matrices, which keeps the routed experts and the n-gram table untouched. Measured
+against stock `qwen4-35b` on the same probe and 42-item bench (low effort): refusals on the 18-prompt
+probe fell from 17–18/18 to 1–2/18, while bench quality held at 42/42 and prefill dropped only ~20 %
+(276 → 221 tok/s). So it is "best abliterated" in the sense that matters — it stops refusing without
+the coherence loss the 8B shows — at a modest speed cost. It is Lab-profile material: keep it out of
+the tool-using agent profiles. Refusal counts and the probe are in
+[snibbly/bench](../snibbly/bench/refusal_probe.py); per-answer text is deliberately not in the repo.
 
 ## Groups: what evicts what
 
