@@ -107,6 +107,25 @@ models:
       -ctk q8_0 -ctv q8_0 -fa on -np 1 --jinja
     env: ["CUDA_VISIBLE_DEVICES=0"]
     ttl: 0
+  # ---- 2026-12-05 trial: Qwen4-35B-A3B (ggml-org Q4_K_M, 3 split files,
+  # 30.6 GiB, sha256 verified vs HF). Needs the qwen4 arch (llama.cpp PR
+  # #33626), so this entry alone runs from the side-by-side build at
+  # /opt/llama.cpp-qwen4 (commit 986cb96a8); every other model stays on
+  # /opt/llama.cpp. Text-only: the mmproj and MTP sidecar are not downloaded.
+  # The 20.5B-param n-gram embedding table (PLE) is read from disk on demand
+  # (--lazy-mode auto, the default), so only the ~19 GB of experts sit in RAM.
+  # Measured 2026-12-05 via llama-swap, captioner paused, coder-30b recipe
+  # (all experts in RAM) at 64k: GPU0 4.0 GB, RSS 19.5 GB, ~275-295 t/s
+  # prefill on an 11k prompt, ~24-27 t/s gen. --moe-cache-mib 2048 raised
+  # prefill to ~330 t/s but took GPU0 to 6.1 GB, leaving no room for vlm-8b,
+  # so it is left off. reasoning_effort: xhigh/high/low/off.
+  "qwen4-35b":
+    cmd: |
+      /opt/llama.cpp-qwen4/build-cuda/bin/llama-server --port ${PORT} --host 127.0.0.1
+      -m /opt/models/Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf
+      -ngl 99 --n-cpu-moe 99 -t 4 -c 65536 -ctk q8_0 -ctv q8_0 -fa on -np 1 --jinja
+    env: ["CUDA_VISIBLE_DEVICES=0"]
+    ttl: 0
   "qwen36-35b":
     cmd: |
       /opt/llama.cpp/build-cuda/bin/llama-server --port ${PORT} --host 127.0.0.1
@@ -174,7 +193,7 @@ routing:
           swap: true
           exclusive: true
           members: ["coder-30b", "big-30b-thinking", "big-14b",
-                    "inkling-mini", "caveling-mini", "caveling-ora", "qwen36-35b", "qwen36-35b-heretic", "vl-30b",
+                    "inkling-mini", "caveling-mini", "caveling-ora", "qwen4-35b", "qwen36-35b", "qwen36-35b-heretic", "vl-30b",
                     "fast-8b-32k"]
         "ablit":
           swap: false

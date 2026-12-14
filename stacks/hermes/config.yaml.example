@@ -5,20 +5,30 @@
 # (Runtime-managed keys — enabled plugins, per-platform tool toggles — are
 # written by `hermes plugins enable` / `hermes tools` and are not shown here.)
 
-# Model = snibbly litellm (OPENAI_BASE_URL in .env) -> llama-swap -> coder-30b,
-# the clean coder. Hermes uses its generic OpenAI provider; the "openai/" prefix
+# Model = snibbly litellm (OPENAI_BASE_URL in .env) -> llama-swap -> qwen4-35b
+# (Qwen4-35B-A3B; trial switch from coder-30b on 2026-12-10 after the 12-06
+# A/B — rollback = set default back to openai/coder-30b and restart the
+# gateway). Hermes uses its generic OpenAI provider; the "openai/" prefix
 # is REQUIRED for its routing and is sent verbatim to litellm, so litellm needs
 # a matching alias (see snibbly/etc/litellm/config.yaml). Only clean models
 # drive the agent; heretic/DeepHat models never get tool access.
 model:
-  default: openai/coder-30b
-  # llama-swap serves coder-30b with -c 65536 (snibbly/etc/llama-swap/config.yaml).
+  default: openai/qwen4-35b
+  # llama-swap serves qwen4-35b with -c 65536 (snibbly/etc/llama-swap/config.yaml).
   # LiteLLM doesn't report it, so without this Hermes assumes the model's 256k
   # maximum and compression (threshold 0.85 below) never fires before the real
   # 64k window overflows.
   context_length: 65536
 
-# Fallback: if coder-30b is overloaded/unreachable, retry on the fast 8B.
+# The A/B ran Qwen 4 at low effort, so live asks for the same. NOT verified to
+# reach the model: requests captured in Langfuse on 2026-12-10 carried no
+# reasoning field through the openai/ alias (litellm drop_params), in which
+# case Qwen 4 runs at its template default. Qwen 4 accepts low/high/xhigh and
+# answers "medium" with HTTP 400.
+agent:
+  reasoning_effort: low
+
+# Fallback: if qwen4-35b is overloaded/unreachable, retry on the fast 8B.
 # Needs the openai/fast-8b alias in snibbly/etc/litellm/config.yaml.
 fallback_providers:
   - provider: openai
