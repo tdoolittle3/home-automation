@@ -242,6 +242,15 @@ docker exec ntfy ntfy token add ha           # -> HA secrets.yaml ntfy_tv_auth +
 docker exec ntfy ntfy token add tv           # -> tv-fleet.env NTFY_TV_TOKEN
 ```
 
+The dashboard is a third publisher (mesh texts, below) with its own `dash`
+user and write-only token, so it can be revoked without touching HA:
+
+```bash
+docker exec -it ntfy ntfy user add dash
+docker exec ntfy ntfy access dash 'ladybird-*' write-only
+docker exec ntfy ntfy token add dash         # -> /opt/stacks/dash/.env MESH_NTFY_TOKEN
+```
+
 ### Topics
 
 | Topic | Who subscribes | Use |
@@ -273,6 +282,11 @@ fetches itself, so it must be reachable from the LAN). The phone's
 | `tv_water_leak` | `binary_sensor.sink_moisture_detector` → on | house, **5** | re-sent every minute while wet (the app caps a red banner at 60 s), 30 min max. Runs alongside the phone's `water_leak_ntfy`. |
 | `tv_door_open_overnight` | front door / sun-room door off → on, 00:00–05:30 | house, **4** | stands in for "open while nobody's home". There's no presence tracking yet (no `person.*` / `device_tracker.*` entities). Once phones are tracked, switch the condition to `zone.home == 0`. |
 
+**Not from HA:** the dashboard server publishes Meshtastic texts itself —
+`homemesh` channel texts and DMs to the gateway node go to house, **3**, titled
+`Mesh · <sender>`. Configured by `MESH_NTFY_*` on the dash stack; see
+[meshtastic.md](meshtastic.md) §3.
+
 **Porch:** there's no porch camera. The driveway `front_yard` zone is the
 front of the house. When a porch camera arrives, add its zone occupancy sensor
 to `tv_person_front_yard`'s trigger.
@@ -291,7 +305,7 @@ to `tv_person_front_yard`'s trigger.
 
 ## Secrets
 
-Nothing secret is in git. Both files below go into Vaultwarden as Secure Notes
+Nothing secret is in git. The files below go into Vaultwarden as Secure Notes
 named `<host>:<path>` ([vaultwarden.md](vaultwarden.md)), so `vault-render.sh`
 can recreate them.
 
@@ -299,6 +313,7 @@ can recreate them.
 |---|---|---|
 | `/opt/stacks/net/tv-fleet.env` | `NTFY_TV_TOKEN` (read-only, pushed to TVs), `NTFY_PUBLISH_TOKEN` (write-only, for `notify`), `NTFY_PHONE_URL` (`https://ntfy.sh/<the existing topic>`) | thomas:thomas 600, because the units run as thomas |
 | `/opt/stacks/home/homeassistant/secrets.yaml` | `ntfy_tv_auth: "Bearer tk_…"` (HA's write-only token) | root-owned. Edit via `docker exec`, see [gotchas.md](gotchas.md) |
+| `/opt/stacks/dash/.env` | `MESH_NTFY_TOKEN=tk_…` (the dashboard's write-only token, bare — the server adds `Bearer`) | already a vault note for `HA_TOKEN`; mode 600 |
 
 `tv-fleet.env` matches the repo's `*.env` ignore rule.
 
