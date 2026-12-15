@@ -8,7 +8,8 @@ services:
       context: /home/thomas/src/home-dashboard
     image: home-dashboard:local
     restart: unless-stopped
-    # HA_TOKEN and the Jellyfin API key live here, mode 600, gitignored.
+    # HA_TOKEN, the Jellyfin API key and MESH_NTFY_TOKEN live here, mode 600,
+    # gitignored.
     # See the home-dashboard repo's .env.example for every variable.
     env_file: .env
     ports:
@@ -38,10 +39,30 @@ services:
       # a stale "0" here broadcasts dashboard sends to the whole regional mesh.
       MESH_CHANNEL_INDEX: "2"
       MESH_GATEWAY_NODE: "465497948"
+      # Mesh texts -> TV banners: homemesh texts and DMs to the gateway are
+      # published to the LAN ntfy (stacks/ntfy, docs/tv-fleet.md) as
+      # "Mesh · <sender>", priority 3 (a 5 s informational banner). URL is the
+      # server origin with no topic in the path, by LAN IP - this container
+      # has no DNS for "ladybird". That server is deny-all without a token:
+      # MESH_NTFY_TOKEN (the `dash` user's write-only token) goes in .env,
+      # never here. Without it every publish is refused with a 403.
+      MESH_NTFY_URL: http://192.168.0.13:8090
+      MESH_NTFY_TOPIC: ladybird-house
       # Whisper STT for the assistant's mic button (stacks/stt, docs/stt.md)
       STT_BASE_URL: http://192.168.0.13:8990
+    volumes:
+      # Mesh panel state (message feed, node roster, learned channel indexes) -
+      # the image sets MESH_STATE_FILE=/app/data/mesh-state.json. A named
+      # volume, not a bind mount like the other stacks use: Docker seeds a new
+      # named volume with the image directory's ownership, so the non-root
+      # `node` user can write to it with no chown step on the host. Without it
+      # the state is lost on every `up -d --build`, i.e. every dashboard deploy.
+      - dash-data:/app/data
     # The panel layout ships inside the image (config/dashboard.json in the
     # home-dashboard repo) so there is one source of truth. To edit panels on
-    # the host without a rebuild, bind-mount a copy over it:
-    #   volumes:
-    #     - ./dashboard.json:/app/config/dashboard.json:ro
+    # the host without a rebuild, bind-mount a copy over it - add under
+    # `volumes:` above:
+    #       - ./dashboard.json:/app/config/dashboard.json:ro
+
+volumes:
+  dash-data:

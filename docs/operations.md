@@ -244,7 +244,9 @@ uncomment the bind-mount in `stacks/dash/docker-compose.yml`.
 
 **The Mesh panel** reads the Meshtastic gateway's JSON topics off Mosquitto; its `MESH_*`
 environment lives in `stacks/dash/docker-compose.yml`, and the node itself is provisioned per
-[meshtastic.md](meshtastic.md).
+[meshtastic.md](meshtastic.md). Its state (feed, node roster) lives on the `dash-data` named volume
+and survives rebuilds; mesh texts also go to the TVs through the LAN ntfy, which needs
+`MESH_NTFY_TOKEN` in `/opt/stacks/dash/.env` (meshtastic.md §3).
 
 ---
 

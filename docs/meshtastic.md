@@ -167,7 +167,7 @@ gateway's own node number — is **dropped without an error anywhere**.
 
 ## 3. Wire up the dashboard
 
-The five `MESH_*` variables sit in the inline `environment:` block of
+The five core `MESH_*` variables sit in the inline `environment:` block of
 `stacks/dash/docker-compose.yml` (none are secrets). Fill in
 `MESH_GATEWAY_NODE` with `myNodeNum` from step 1, then:
 
@@ -180,6 +180,37 @@ cd /opt/stacks/dash && docker compose up -d --force-recreate
 two representations — a drift between them sends dashboard messages out the
 wrong channel, silently. Leaving `MESH_GATEWAY_NODE` or
 `MESH_CHANNEL_INDEX` unset makes the panel read-only.
+
+**Panel state** (message feed, node roster, learned channel indexes) is
+persisted to `/app/data/mesh-state.json` — the image sets `MESH_STATE_FILE` —
+on the `dash-data` named volume (`dash_dash-data` in `docker volume ls`), so
+it survives image rebuilds. It is a cache, not a record: it is not backed up,
+and `docker volume rm dash_dash-data` with the container removed is a clean
+reset. The durable chat log is [radiolog](radiolog.md).
+
+**Mesh alerts on the TVs.** The dashboard publishes every text heard on
+`homemesh`, and every DM addressed to the gateway, to the LAN ntfy
+([tv-fleet.md](tv-fleet.md) → ntfy server) as `Mesh · <sender>`, priority 3 —
+a 5 s banner on every TV. Three variables:
+
+| Variable | Where | Value |
+|---|---|---|
+| `MESH_NTFY_URL` | compose `environment:` | `http://192.168.0.13:8090` — server origin, no topic in the path, LAN IP (the container has no DNS for `ladybird`) |
+| `MESH_NTFY_TOPIC` | compose `environment:` | `ladybird-house` |
+| `MESH_NTFY_TOKEN` | `/opt/stacks/dash/.env` | the ntfy `dash` user's write-only token — a secret, never in git |
+
+Alerts are off unless URL and TOPIC are both set. That ntfy is deny-all
+without a token, so with the token missing every publish is refused (403) and
+nothing reaches the TVs. Create the token once:
+
+```bash
+docker exec -it ntfy ntfy user add dash      # prompts for a password (unused after; store in the vault)
+docker exec ntfy ntfy access dash 'ladybird-*' write-only
+docker exec ntfy ntfy token add dash         # -> MESH_NTFY_TOKEN in /opt/stacks/dash/.env
+cd /opt/stacks/dash && docker compose up -d --force-recreate
+```
+
+To turn the banners off, comment out `MESH_NTFY_TOPIC` and force-recreate.
 
 The Kuma monitor (`Meshtastic gateway` in `stacks/net/kuma-monitors.yml`)
 pings the node's reserved IP — the stat-topic MQTT check the Meshtastic docs
