@@ -69,7 +69,7 @@ DEFAULTS = {
                 "camera_notes": {}},
     "mcp": {"bind": "0.0.0.0", "port": 8097, "timezone": "America/Denver",
             "night_start_hour": 21, "night_end_hour": 7,
-            "web_base_url": "http://192.168.0.19:8099"},
+            "web_base_url": "http://snibbly.tail0e6756.ts.net:8099"},
 }
 
 SCHEMA = """
