@@ -17,7 +17,9 @@ ladybird's.
 | **Observability** | Langfuse v3 at `http://192.168.0.19:3000` (`/opt/stacks/langfuse`) — see [langfuse.md](langfuse.md) |
 
 The LiteLLM proxy is the chat door: it owns `:8080`, speaks the OpenAI API, logs every
-request/response to [Langfuse](langfuse.md), and forwards untouched to llama-swap on
+request/response to [Langfuse](langfuse.md), and forwards untouched (one exception: the model
+name `current` is rewritten to whichever clean model llama-swap has loaded, see
+[hermes.md](hermes.md#3-configure)) to llama-swap on
 `127.0.0.1:9292`, which starts/stops llama-server backends on demand. The backends bind to
 `127.0.0.1` on ephemeral ports (5800+) with no auth of their own. Clients never noticed the
 proxy appearing — same port, same API key value, same model names. One API key value guards

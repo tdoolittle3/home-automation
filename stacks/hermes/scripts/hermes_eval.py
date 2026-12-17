@@ -5,7 +5,8 @@ Run by Hermes cron (`--script hermes_eval.py --no-agent`, see docs/hermes.md
 "Nightly eval"). For each question in hermes_eval_questions.json it:
 
   1. asks the real agent (`hermes chat -q ... --format stream-json`: same
-     config, SOUL.md, skills and tools as Telegram) and records the tools it
+     config, SOUL.md, skills and tools as Telegram, on a pinned model — see
+     PINNED_MODEL) and records the tools it
      called, the answer, and the time taken;
   2. fetches ground truth at eval time — vision-mcp tools for camera facts,
      the Home Assistant REST API for device state — or uses fixed facts for
@@ -66,9 +67,14 @@ TIME_TOLERANCE_MIN = 3
 # litellm's wildcard route forwards to llama-swap as-is.
 AGENT_MODEL = os.environ.get("EVAL_MODEL", "")
 AGENT_REASONING = os.environ.get("EVAL_REASONING", "")
+# Without EVAL_MODEL the agent runs on this, not on config.yaml's default: the
+# default is openai/current (whatever llama-swap has loaded), and each judge
+# call loads JUDGE_MODEL, so an unpinned run would answer every question after
+# the first on the judge's model. Keep it equal to the model Telegram normally
+# gets (current_model.py DEFAULT_MODEL); same provider path as config.yaml.
+PINNED_MODEL = os.environ.get("EVAL_PINNED_MODEL", "openai/qwen4-35b")
 AGENT_LABEL = os.environ.get("EVAL_AGENT_MODEL") or (
-    AGENT_MODEL + (f" (reasoning {AGENT_REASONING})" if AGENT_REASONING else "")
-    if AGENT_MODEL else "config default")
+    (AGENT_MODEL or PINNED_MODEL) + (f" (reasoning {AGENT_REASONING})" if AGENT_REASONING else ""))
 
 
 def hermes_cmd(prompt):
@@ -76,6 +82,8 @@ def hermes_cmd(prompt):
     if AGENT_MODEL:
         cmd += ["--provider", "custom", "--base-url", os.environ.get("OPENAI_BASE_URL", ""),
                 "--api-key", LLM_KEY, "-m", AGENT_MODEL]
+    else:
+        cmd += ["-m", PINNED_MODEL]
     if AGENT_REASONING:
         cmd += ["--reasoning", AGENT_REASONING]
     return cmd

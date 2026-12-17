@@ -89,6 +89,8 @@ jobs:
 
       - name: Run pytest
         # snibbly/blackbox: the freeze flight recorder against a fake /sys+/proc
+        # snibbly/etc/litellm: the "current" model resolver hook (pure logic,
+        # no litellm) and its agreement with the litellm + llama-swap configs
         # stacks/net: tv-fleet.py against a fake adb (stdlib + pytest only)
         # stacks/world/worldsmith: the agent's world-building MCP tools against
         # a fake world API + vision model
@@ -101,4 +103,4 @@ jobs:
         # Docker) + its compose isolation settings (pyyaml)
         # stacks/world/examples/gen: the reference recipes moved out of the
         # agent's reach; showcase specs regenerate byte for byte
-        run: python -m pytest snibbly/vision/ snibbly/blackbox/ stacks/hermes/scripts/ stacks/net/ stacks/world/worldsmith/ stacks/world/runner/ stacks/world/examples/gen/ -v
+        run: python -m pytest snibbly/vision/ snibbly/blackbox/ snibbly/etc/litellm/ stacks/hermes/scripts/ stacks/net/ stacks/world/worldsmith/ stacks/world/runner/ stacks/world/examples/gen/ -v

@@ -194,10 +194,13 @@ def test_no_stale_flags_callsigns_from_outside_the_window():
     assert not he.verdict(bad) and "SKW5551" in bad[0][2]
 
 
-def test_hermes_cmd_default_uses_live_config(monkeypatch):
+def test_hermes_cmd_default_pins_the_model(monkeypatch):
+    # config.yaml's default is openai/current, which would follow the judge's
+    # model after the first judged question
     monkeypatch.setattr(he, "AGENT_MODEL", "")
     monkeypatch.setattr(he, "AGENT_REASONING", "")
-    assert he.hermes_cmd("hi") == ["hermes", "chat", "-q", "hi", "--format", "stream-json"]
+    assert he.hermes_cmd("hi") == ["hermes", "chat", "-q", "hi", "--format", "stream-json",
+                                   "-m", "openai/qwen4-35b"]
 
 
 def test_hermes_cmd_model_override(monkeypatch):
