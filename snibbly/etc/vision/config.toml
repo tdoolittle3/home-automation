@@ -5,7 +5,12 @@
 
 [frigate]
 base_url = "http://192.168.0.13:5000"   # unauthenticated Frigate API — LAN only
-cameras = ["driveway", "backyard", "simplicam"]   # swept cameras; MQTT events are taken from any camera
+# The only cameras the pipeline touches: swept, taken from MQTT, shown on the web
+# UI, captioned, and served to the agent. The indoor camera (simplicam) is left
+# out on purpose (2026-12-16) — Frigate still records it, vision ignores it.
+# Stored data of a camera removed from this list is hidden, not deleted; see
+# purge_camera.py for that.
+cameras = ["driveway", "backyard"]
 
 [mqtt]
 host = "192.168.0.13"
@@ -19,6 +24,9 @@ port = 8098
 [web]
 bind = "0.0.0.0"                        # the browsing UI (vision-web service)
 port = 8099
+timezone = "America/Denver"             # times on the pages; snibbly runs UTC
+moment_gap_secs = 60                    # events on one camera this close together are one card
+moment_max_secs = 600                   # ...until the moment is this long; then a new card starts
 
 [mcp]
 bind = "0.0.0.0"                        # search tools for Hermes (vision-mcp service)
@@ -38,6 +46,9 @@ fps = 2.0             # event clips are short — decode fully at 2 fps
 clip_wait_secs = 15   # Frigate finalizes the clip shortly after the event ends
 max_frames = 120      # cap per event: long events (a parked car tracked for hours) get a
                       # lower fps so frames spread over the whole event, not 10-20 GB of JPGs
+discard_after_secs = 120   # Frigate announces every track over MQTT but stores only some;
+                           # one it still doesn't have this long after the end is marked
+                           # 'discarded' (hidden on the web UI) instead of retried for an hour
 
 [sweep]
 enabled = true
@@ -57,6 +68,11 @@ static_registry_iou = 0.5      # IoU for a detection to match a registered stati
                                # stored box refreshes on every match, so it tracks slow drift
 static_expire_chunks = 3       # consecutive sweep chunks without a match before a registered
                                # static object is forgotten (3 chunks = ~1 h)
+static_min_secs = 60           # a Frigate event's frames must span this long before anything in
+                               # them can count as scenery — a 4 s clip can't tell a parked car
+                               # from a person standing still
+# never scenery inside a Frigate event, however still (the sweep is unaffected)
+static_exempt_labels = ["person", "dog", "cat", "bird", "horse", "sheep", "cow", "bear"]
 # YOLO classes worth keeping. Everything else in COCO's 80 (bench, suitcase, boat,
 # train, parking meter, tv...) only ever fires on scenery at this house and buried
 # real events. Animals stay broad: raccoons/deer come through as cat/dog/bear/sheep.
@@ -80,4 +96,3 @@ retry_secs = 120      # llama-swap busy/evicted: back off this long
 [caption.camera_notes]
 driveway = "The camera looks down the house's driveway toward the street; vehicles near the top of the frame are passing on the street, not in the driveway."
 backyard = "The camera looks across the fenced back yard (shed, kayaks, lawn)."
-simplicam = "Indoor camera inside the house, looking across a room toward its open doorway to the hallway. Everything in frame is indoors: there is no street, yard or vehicle, and the lit computer in the bottom-left corner changes color on its own. A completely black frame means the privacy shutter is closed."

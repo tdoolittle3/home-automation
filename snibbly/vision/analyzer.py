@@ -372,6 +372,20 @@ class Analyzer:
                     "(detection_id, tag_id, score, source)"
                     " VALUES(?,?,?,'auto')", (det_id, tag_id, score))
 
+    def _event_static_mask(self, per_frame, ts_list):
+        """_static_mask for one Frigate event's frames, with two limits the
+        sweep doesn't need. A clip of a few seconds can't tell scenery from
+        someone standing still — every person in a 4 s clip was being masked
+        as "static" (2026-12-16) — so nothing is masked unless the frames span
+        static_min_secs. And people and animals are never scenery in an event
+        Frigate raised, however still they hold."""
+        if not ts_list or max(ts_list) - min(ts_list) < self.cfg["static_min_secs"]:
+            return [set() for _ in per_frame]
+        masks, _ = _static_mask(per_frame, self.cfg["static_presence"])
+        exempt = set(self.cfg.get("static_exempt_labels") or [])
+        return [{k for k in mask if dets[k][0] not in exempt}
+                for mask, dets in zip(masks, per_frame)]
+
     def analyze_frames(self, frames, event_id=None):
         """frames: rows with id/camera/ts/path. Detect (with scenery
         suppression across the batch), embed, match, tag. Returns the frames
@@ -381,7 +395,7 @@ class Analyzer:
             per_frame = self._detect([f["path"] for f in frames])
             per_frame, _ = self._registry_filter(
                 frames[0]["camera"], per_frame, [f["ts"] for f in frames])
-            masks, _ = _static_mask(per_frame, self.cfg["static_presence"])
+            masks = self._event_static_mask(per_frame, [f["ts"] for f in frames])
             hits = []
             for frame, dets, static in zip(frames, per_frame, masks):
                 live = [d for k, d in enumerate(dets) if k not in static]
@@ -389,6 +403,17 @@ class Analyzer:
                     hits.append(frame)
                     self._persist(frame, live, event_id)
                 self.db.execute("UPDATE frames SET analyzed=1 WHERE id=?", (frame["id"],))
+            if not hits:
+                # everything the event showed got masked as scenery: keep its
+                # single best detection anyway, so the event has a crop and an
+                # entity instead of nothing (registered static objects — the
+                # parked car — were already dropped above and stay dropped)
+                masked = [(dets[k][1], i, k) for i, (dets, static)
+                          in enumerate(zip(per_frame, masks)) for k in static]
+                if masked:
+                    _conf, i, k = max(masked)
+                    self._persist(frames[i], [per_frame[i][k]], event_id)
+                    hits.append(frames[i])
         return hits
 
     def analyze_sweep_chunk(self, camera, start, tmp_dir):

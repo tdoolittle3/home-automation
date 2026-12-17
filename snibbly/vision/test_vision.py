@@ -1,8 +1,10 @@
 """Tests for the vision pipeline's pure logic — see docs/vision.md.
 
 Covers _iou/_static_mask, the cross-batch static-object registry, sweep
-event clustering, and the webapp routes, all against in-memory/throwaway
-SQLite built from vision_worker.SCHEMA. No GPU, ffmpeg, or MQTT.
+event clustering, the camera allowlist and discarded events, and the webapp
+routes (moment grouping, day navigation, footage, thumbnails), all against
+in-memory/throwaway SQLite built from vision_worker.SCHEMA. No GPU, ffmpeg,
+or MQTT.
 
 Deps: pytest, numpy, fastapi, jinja2, python-multipart, httpx, pillow, mcp>=2
 (the vision-mcp test skips without it).
@@ -260,13 +262,77 @@ def web():
     conn.execute("INSERT INTO static_objects(camera, label, box, first_seen,"
                  " last_seen, hits, misses) "
                  "VALUES('driveway', 'car', '[10,10,50,50]', 1000, 2000, 5, 0)")
+    _seed_evening(conn, webapp.DATA_DIR)
     conn.commit()
     conn.close()
     return TestClient(webapp.app)
 
 
+# Wed 2026-12-16 19:27 in Denver — which is already Thu 02:27 UTC, the wall
+# clock the box runs on and the page used to show
+EVENING = 1797474420.0
+
+
+def _seed_evening(conn, data_dir):
+    """One evening on the driveway, as the feed has to digest it."""
+    from PIL import Image
+    for table, col, decl in vision_worker.DB.ADDED_COLUMNS:  # the worker's migration
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
+
+    def ev(eid, camera, label, t0, dur, status="analyzed", source="frigate",
+           caption=None, error=None):
+        conn.execute(
+            "INSERT INTO events(id, source, camera, label, start_ts, end_ts, top_score,"
+            " status, error, created_at, caption) VALUES(?,?,?,?,?,?,0.8,?,?,?,?)",
+            (eid, source, camera, label, t0, t0 + dur, status, error, t0, caption))
+
+    def det(eid, camera, label, entity_id, ts):
+        fid = conn.execute(
+            "INSERT INTO frames(event_id, camera, ts, path, analyzed) VALUES(?,?,?,?,1)",
+            (eid, camera, ts, os.path.join(data_dir, "frames", "events", camera,
+                                           eid, "f.jpg"))).lastrowid
+        conn.execute(
+            "INSERT INTO detections(frame_id, event_id, camera, ts, label, conf, box,"
+            " crop_path, entity_id) VALUES(?,?,?,?,?,0.9,'[0,0,10,10]',?,?)",
+            (fid, eid, camera, ts, label,
+             os.path.join(data_dir, "crops", camera, "20261216", f"{eid}.jpg"), entity_id))
+
+    # one moment, three events: Frigate's person + car tracks and the sweep's find
+    ev("m1", "driveway", "person", EVENING, 10,
+       caption="A person walks up the driveway carrying a box.")
+    det("m1", "driveway", "person", 1, EVENING + 2)
+    ev("m1b", "driveway", "car", EVENING + 5, 15)
+    det("m1b", "driveway", "car", 3, EVENING + 6)
+    ev("m1c", "driveway", "person", EVENING + 1, 60, source="sweep")
+    det("m1c", "driveway", "person", 1, EVENING + 3)
+    # analysed, nothing detected — but a frame was kept, so the card has a picture
+    ev("e_empty", "driveway", "car", EVENING + 1800, 3)
+    frame = os.path.join(data_dir, "frames", "events", "driveway", "e_empty", "000001.jpg")
+    os.makedirs(os.path.dirname(frame))
+    Image.new("RGB", (1920, 1080), (40, 60, 80)).save(frame)
+    conn.execute("INSERT INTO frames(event_id, camera, ts, path, analyzed) "
+                 "VALUES('e_empty', 'driveway', ?, ?, 1)", (EVENING + 1801, frame))
+    ev("e_disc", "driveway", "car", EVENING + 3600, 1, status="discarded",
+       error=vision_worker.DISCARDED_MSG)
+    ev("e_fail", "driveway", "car", EVENING + 5400, 400, status="error",
+       error="ffmpeg: moov atom not found")
+    ev("e_quiet", "driveway", "car", EVENING + 7200, 4, caption="Nothing notable.")
+    det("e_quiet", "driveway", "car", 3, EVENING + 7201)
+    # the indoor camera's rows are still in the DB; nothing may show them
+    ev("e_indoor", "simplicam", "person", EVENING + 9000, 5,
+       caption="Somebody indoors.")
+    det("e_indoor", "simplicam", "person", 2, EVENING + 9001)
+    crop = os.path.join(data_dir, "crops", "simplicam", "20261216", "e_indoor.jpg")
+    os.makedirs(os.path.dirname(crop))
+    Image.new("RGB", (40, 80)).save(crop)
+    # the next morning, on the other camera
+    ev("bk", "backyard", "dog", EVENING + 13 * 3600, 6,
+       caption="A dog trots along the fence.")
+    det("bk", "backyard", "dog", None, EVENING + 13 * 3600 + 1)
+
+
 def test_events_page_renders_composition_line(web):
-    r = web.get("/")
+    r = web.get("/?day=1969-12-31")
     assert r.status_code == 200
     assert "person ×2" in r.text  # 3 person dets collapse to 2 individuals
     assert "car ×" not in r.text  # a single individual gets no count
@@ -628,3 +694,473 @@ def test_mcp_recent_events_unfiltered_points_to_timeline(tmp_path, monkeypatch):
     monkeypatch.setattr(m, "DB_PATH", path)
     assert "timeline(since='last night')" in m.recent_events(since="last night")["note"]
     assert "note" not in m.recent_events(since="last night", label="person")
+
+
+# ---- only the configured cameras are processed (the indoor one is out) ----
+
+def _mqtt(event_type="end", **after):
+    return {"type": event_type, "after": {"id": "x1", "camera": "driveway", **after}}
+
+
+def test_mqtt_event_takes_only_ended_events_from_configured_cameras():
+    cfg = vision_worker.load_config()
+    assert "simplicam" not in cfg["frigate"]["cameras"]
+    assert vision_worker.mqtt_event(cfg, _mqtt())["id"] == "x1"
+    assert vision_worker.mqtt_event(cfg, _mqtt("update")) is None
+    assert vision_worker.mqtt_event(cfg, _mqtt(camera="simplicam")) is None
+    assert vision_worker.mqtt_event(cfg, _mqtt(false_positive=True)) is None
+    assert vision_worker.mqtt_event(cfg, {"type": "end", "after": {}}) is None
+    cfg["frigate"] = dict(cfg["frigate"], cameras=[])  # no list = no restriction
+    assert vision_worker.mqtt_event(cfg, _mqtt(camera="simplicam")) is not None
+
+
+def test_sweep_job_for_a_dropped_camera_is_a_noop(tmp_path, monkeypatch):
+    def boom(*a, **k):
+        raise AssertionError("must not fetch recordings for a dropped camera")
+
+    monkeypatch.setattr(vision_worker, "sample_clip", boom)
+    vision_worker.handle_sweep(_event_cfg(tmp_path), MemDB(),
+                               {"camera": "simplicam", "start": 0, "end": 1200}, None)
+
+
+def test_next_events_skips_cameras_outside_the_list():
+    import time as _t
+    import captioner
+    db = _cap_db()
+    _event(db, "out", _t.time() - 60)
+    db.execute("INSERT INTO events(id, source, camera, label, start_ts, end_ts, status,"
+               " created_at) VALUES('in', 'frigate', 'simplicam', 'person', ?, ?,"
+               " 'analyzed', 0)", (_t.time(), _t.time()))
+    assert [r["id"] for r in captioner.next_events(db, 7)] == ["in", "out"]
+    assert [r["id"] for r in captioner.next_events(
+        db, 7, cameras=["driveway", "backyard"])] == ["out"]
+
+
+# ---- events Frigate announced but never stored: discarded, not failed ----
+
+def _missing_in_frigate(monkeypatch):
+    import urllib.error
+
+    def not_found(cfg, path, timeout=10):
+        raise urllib.error.HTTPError(path, 404, "Not Found", {}, None)
+
+    monkeypatch.setattr(vision_worker, "api_json", not_found)
+
+
+def test_handle_event_404_retries_briefly_then_discards(tmp_path, monkeypatch):
+    import time as _t
+    _missing_in_frigate(monkeypatch)
+    cfg = _event_cfg(tmp_path)
+    fresh = {"id": "ev", "camera": "driveway", "end_ts": _t.time() - 20}
+    with pytest.raises(vision_worker.Retry):
+        vision_worker.handle_event(cfg, MemDB(), fresh)
+    stale = dict(fresh, end_ts=_t.time() - cfg["events"]["discard_after_secs"] - 1)
+    with pytest.raises(vision_worker.Discarded):
+        vision_worker.handle_event(cfg, MemDB(), stale)
+
+
+def test_handle_event_discards_a_dropped_camera_without_asking_frigate(tmp_path, monkeypatch):
+    monkeypatch.setattr(vision_worker, "api_json",
+                        lambda *a, **k: pytest.fail("asked Frigate"))
+    with pytest.raises(vision_worker.Discarded):
+        vision_worker.handle_event(_event_cfg(tmp_path), MemDB(),
+                                   {"id": "ev", "camera": "simplicam"})
+
+
+def test_job_runner_marks_discarded_event_and_finishes_the_job(monkeypatch):
+    db = MemDB()
+    db.execute("INSERT INTO events(id, source, camera, created_at) "
+               "VALUES('ev', 'frigate', 'driveway', 0)")
+    vision_worker.enqueue(db, "event", {"id": "ev", "camera": "driveway"})
+
+    def handler(payload):
+        vision_worker.shutdown.set()  # one job, then the runner loop exits
+        raise vision_worker.Discarded(vision_worker.DISCARDED_MSG)
+
+    try:
+        vision_worker.job_runner(db, {"event": handler})
+    finally:
+        vision_worker.shutdown.clear()
+    ev = db.query("SELECT status, error FROM events")[0]
+    assert (ev["status"], ev["error"]) == ("discarded", vision_worker.DISCARDED_MSG)
+    job = db.query("SELECT state, error FROM jobs")[0]
+    assert job["state"] == "done" and job["error"] is None  # not in the error pile
+
+
+def test_db_relabels_old_not_in_frigate_errors_as_discarded(tmp_path):
+    path = str(tmp_path / "vision.db")
+    db = vision_worker.DB(path)
+    for eid, error in (("gone", "event 1797472356.16321-8i79if not in Frigate yet"),
+                       ("broken", "ffmpeg: moov atom not found")):
+        db.execute("INSERT INTO events(id, source, camera, status, error, created_at) "
+                   "VALUES(?, 'frigate', 'driveway', 'error', ?, 0)", (eid, error))
+    db = vision_worker.DB(path)  # the next start
+    rows = {r["id"]: r for r in db.query("SELECT id, status, error FROM events")}
+    assert rows["gone"]["status"] == "discarded"
+    assert rows["gone"]["error"] == vision_worker.DISCARDED_MSG
+    assert rows["broken"]["status"] == "error"  # a real failure stays one
+
+
+# ---- scenery suppression inside one Frigate event ----
+
+PERSON = [300, 300, 360, 460]
+
+
+def _stub_analyzer(ana, monkeypatch, per_frame):
+    kept = []
+    monkeypatch.setattr(ana, "_ensure_models", lambda: None)
+    monkeypatch.setattr(ana, "_detect", lambda paths: [list(d) for d in per_frame])
+    monkeypatch.setattr(ana, "_persist",
+                        lambda frame, live, event_id=None: kept.append((frame["id"], live)))
+    return kept
+
+
+def _frames(n, step):
+    return [{"id": i, "camera": "driveway", "ts": 1000.0 + i * step, "path": f"{i}.jpg"}
+            for i in range(n)]
+
+
+def test_event_static_mask_leaves_short_clips_alone(ana, monkeypatch):
+    # 2026-12-16: two people sitting still for 4 s were masked as scenery in
+    # every frame, so the event had frames and zero detections
+    per_frame = [[("person", 0.9, PERSON), ("car", 0.8, CAR)]] * 8
+    kept = _stub_analyzer(ana, monkeypatch, per_frame)
+    hits = ana.analyze_frames(_frames(8, 0.5), event_id="ev")  # spans 3.5 s
+    assert len(hits) == 8
+    assert all(len(live) == 2 for _fid, live in kept)
+
+
+def test_event_static_mask_never_masks_people_or_animals(ana, monkeypatch):
+    per_frame = [[("person", 0.9, PERSON), ("car", 0.8, CAR)]] * 10
+    kept = _stub_analyzer(ana, monkeypatch, per_frame)
+    ana.analyze_frames(_frames(10, 10.0), event_id="ev")  # spans 90 s
+    assert len(kept) == 10
+    assert all([d[0] for d in live] == ["person"] for _fid, live in kept)  # car masked
+
+
+def test_event_keeps_its_best_detection_when_everything_was_masked(ana, monkeypatch):
+    per_frame = [[("car", 0.95 if i == 4 else 0.7, CAR)] for i in range(10)]
+    kept = _stub_analyzer(ana, monkeypatch, per_frame)
+    hits = ana.analyze_frames(_frames(10, 10.0), event_id="ev")
+    assert kept == [(4, [("car", 0.95, CAR)])]
+    assert [f["id"] for f in hits] == [4]
+
+
+def test_event_registered_static_object_stays_dropped(ana, monkeypatch):
+    # the parked car is in the registry: no detection, not even a "best" one
+    ana._registry_learn("driveway", [("car", CAR)], ts=900)
+    kept = _stub_analyzer(ana, monkeypatch, [[("car", 0.9, CAR)]] * 5)
+    assert ana.analyze_frames(_frames(5, 0.5), event_id="ev") == []
+    assert kept == []
+
+
+# ---- webapp: one moment = one card ----
+
+def _mev(eid, camera, start, dur):
+    return {"id": eid, "camera": camera, "start_ts": start, "end_ts": start + dur}
+
+
+def _ids(moments):
+    return [[e["id"] for e in m["events"]] for m in moments]
+
+
+def test_group_moments_joins_overlapping_events_per_camera():
+    import webapp
+    evs = [_mev("a", "driveway", 100, 10), _mev("b", "driveway", 105, 30),
+           _mev("c", "driveway", 190, 5),    # 55 s after b ended: still the moment
+           _mev("d", "driveway", 400, 5),    # 205 s later: a new one
+           _mev("x", "backyard", 104, 10)]   # same time, other camera
+    moments = webapp.group_moments(evs, gap=60, max_secs=600)
+    assert _ids(moments) == [["d"], ["x"], ["a", "b", "c"]]  # newest first
+    first = moments[-1]
+    assert (first["start"], first["end"]) == (100, 195)
+
+
+def test_group_moments_long_event_does_not_swallow_the_day():
+    import webapp
+    evs = [_mev("parked", "driveway", 0, 4 * 3600),   # Frigate tracked it for 4 h
+           _mev("soon", "driveway", 120, 5), _mev("later", "driveway", 3600, 5)]
+    assert _ids(webapp.group_moments(evs, gap=60, max_secs=600)) == [
+        ["later"], ["parked", "soon"]]
+
+
+def test_group_moments_caps_a_moment_of_nonstop_activity():
+    import webapp
+    evs = [_mev(f"e{i}", "driveway", i * 50, 40) for i in range(30)]  # 25 min, no gaps
+    moments = webapp.group_moments(evs, gap=60, max_secs=600)
+    assert len(moments) == 3 and all(len(m["events"]) <= 12 for m in moments)
+
+
+def _cards(html):
+    return html.count('<div class="card')
+
+
+def test_feed_shows_one_card_per_moment_in_house_time(web):
+    r = web.get("/?day=2026-12-16")
+    assert r.status_code == 200
+    assert "Wednesday, December 16" in r.text
+    assert "19:27" in r.text and "02:27" not in r.text   # Denver, not the box's UTC
+    # m1 + m1b + m1c are one card; e_empty, e_fail, e_quiet one each; e_disc hidden
+    assert _cards(r.text) == 4
+    assert "3 events" in r.text
+    assert "4 moments from 6 events" in r.text
+    assert "A person walks up the driveway carrying a box." in r.text
+    assert "person · car" in r.text or "car · person" in r.text  # one person, seen thrice
+    assert "person ×" not in r.text
+
+
+def test_feed_default_day_is_the_newest_and_links_to_neighbours(web):
+    r = web.get("/")
+    assert "Thursday, December 17" in r.text and "A dog trots along the fence." in r.text
+    assert 'href="/?day=2026-12-16"' in r.text            # ‹ earlier
+    r = web.get("/?day=2026-12-16")
+    assert 'href="/?day=2026-12-17"' in r.text            # later ›
+    assert 'href="/?day=1969-12-31"' in r.text            # skips the empty decades
+
+
+def test_feed_states_fallback_frame_and_dimming(web):
+    r = web.get("/?day=2026-12-16")
+    assert "1 not kept by Frigate hidden" in r.text
+    assert "state-empty" in r.text
+    assert "/thumb/frames/events/driveway/e_empty/000001.jpg?h=300" in r.text
+    assert 'state-failed' in r.text and "ffmpeg: moov atom not found" in r.text
+    assert r.text.count('<div class="card dim">') == 2   # e_empty and "Nothing notable."
+    r = web.get("/?day=2026-12-16&status=discarded")
+    assert _cards(r.text) == 1 and "not kept by Frigate" in r.text
+    r = web.get("/?day=2026-12-16&status=failed")
+    assert _cards(r.text) == 1
+
+
+def test_feed_search_spans_days_and_filters(web):
+    r = web.get("/?q=dog+fence")
+    assert _cards(r.text) == 1 and "A dog trots along the fence." in r.text
+    assert "searching every day" in r.text
+    r = web.get("/?q=carrying")
+    assert _cards(r.text) == 1 and "Wednesday, December 16" in r.text
+    r = web.get("/?day=2026-12-16&camera=backyard")
+    assert "No events match." in r.text
+
+
+def test_dropped_camera_is_never_served(web):
+    for url in ("/?day=2026-12-16", "/?status=all&q=indoors", "/entities"):
+        r = web.get(url)
+        assert r.status_code == 200 and "simplicam" not in r.text, url
+        assert "Somebody indoors." not in r.text
+    assert web.get("/event/e_indoor").status_code == 404
+    assert web.get("/clip/e_indoor").status_code == 404
+    assert web.get("/media/crops/simplicam/20261216/e_indoor.jpg").status_code == 404
+    assert web.get("/thumb/crops/simplicam/20261216/e_indoor.jpg").status_code == 404
+
+
+def test_thumb_serves_a_small_copy_of_a_full_resolution_frame(web):
+    import io
+    from PIL import Image
+    r = web.get("/thumb/frames/events/driveway/e_empty/000001.jpg?h=192")
+    assert r.status_code == 200 and r.headers["content-type"] == "image/jpeg"
+    assert "max-age" in r.headers["cache-control"]
+    assert Image.open(io.BytesIO(r.content)).size == (341, 192)   # was 1920x1080
+    full = web.get("/media/frames/events/driveway/e_empty/000001.jpg")
+    assert len(r.content) < len(full.content)
+    assert web.get("/thumb/frames/events/driveway/nope.jpg").status_code == 404
+
+
+# ---- webapp: event page — error text, footage, the rest of the moment ----
+
+def _frigate(monkeypatch, answers):
+    """Stub webapp.frigate_json: path prefix -> value, or an exception to raise."""
+    import webapp
+    asked = []
+
+    def fake(path, timeout=4):
+        asked.append(path)
+        for prefix, answer in answers.items():
+            if path.startswith(prefix):
+                if isinstance(answer, Exception):
+                    raise answer
+                return answer
+        raise AssertionError(f"unexpected Frigate call {path}")
+
+    monkeypatch.setattr(webapp, "frigate_json", fake)
+    return asked
+
+
+def _ev_row(eid):
+    import webapp
+    with webapp.db() as c:
+        return c.execute("SELECT * FROM events WHERE id=?", (eid,)).fetchone()
+
+
+def test_clip_source_prefers_event_clip_then_recordings(monkeypatch):
+    import urllib.error
+    import webapp
+    gone = urllib.error.HTTPError("u", 404, "Not Found", {}, None)
+    _frigate(monkeypatch, {"/api/events/m1": {"has_clip": True}})
+    assert webapp.clip_source(_ev_row("m1")) == (
+        "event", f"{webapp.FRIGATE}/api/events/m1/clip.mp4")
+    # Frigate dropped the event but still has that minute of recording
+    _frigate(monkeypatch, {"/api/events/m1": gone,
+                           "/api/driveway/recordings": [{"id": "seg"}]})
+    kind, url = webapp.clip_source(_ev_row("m1"))
+    assert kind == "recordings"
+    assert url == (f"{webapp.FRIGATE}/api/driveway/start/{EVENING - 5:.0f}"
+                   f"/end/{EVENING + 15:.0f}/clip.mp4")
+    _frigate(monkeypatch, {"/api/events/m1": gone, "/api/driveway/recordings": []})
+    assert webapp.clip_source(_ev_row("m1")) == ("gone", None)
+    _frigate(monkeypatch, {"/api/events/m1": urllib.error.URLError("no route")})
+    assert webapp.clip_source(_ev_row("m1")) == ("unreachable", None)
+    # a sweep event has no Frigate event to ask about — straight to recordings
+    asked = _frigate(monkeypatch, {"/api/driveway/recordings": [{"id": "seg"}]})
+    assert webapp.clip_source(_ev_row("m1c"))[0] == "recordings"
+    assert not any(p.startswith("/api/events") for p in asked)
+
+
+def test_clip_is_streamed_through_the_site(web, monkeypatch):
+    import io
+    import webapp
+    monkeypatch.setattr(webapp, "clip_source", lambda ev: ("event", "http://frigate/c.mp4"))
+    opened = []
+
+    def urlopen(url, timeout=None):
+        opened.append(url)
+        return io.BytesIO(b"mp4-bytes")
+
+    monkeypatch.setattr(webapp.urllib.request, "urlopen", urlopen)
+    r = web.get("/clip/m1")
+    assert r.status_code == 200 and r.content == b"mp4-bytes"
+    assert r.headers["content-type"] == "video/mp4"
+    assert "driveway-20261216-192700.mp4" in r.headers["content-disposition"]
+    assert opened == ["http://frigate/c.mp4"]
+    monkeypatch.setattr(webapp, "clip_source", lambda ev: ("gone", None))
+    assert web.get("/clip/m1").status_code == 404
+    monkeypatch.setattr(webapp, "clip_source", lambda ev: ("unreachable", None))
+    assert web.get("/clip/m1").status_code == 502
+
+
+def test_event_page_plays_footage_and_lists_the_moment(web, monkeypatch):
+    import webapp
+    monkeypatch.setattr(webapp, "clip_source", lambda ev: ("event", "http://frigate/c.mp4"))
+    r = web.get("/event/m1")
+    assert r.status_code == 200
+    assert '<video class="clip" controls preload="none" src="/clip/m1"' in r.text
+    assert "192.168.0.13" not in r.text            # no LAN-only link to Frigate
+    assert "Wed Dec 16 19:27" in r.text
+    assert "Same moment" in r.text and "2 other events" in r.text
+    assert 'href="/event/m1b"' in r.text and 'href="/event/m1c"' in r.text
+    monkeypatch.setattr(webapp, "clip_source", lambda ev: ("gone", None))
+    r = web.get("/event/m1")
+    assert "<video" not in r.text and "no longer has footage" in r.text
+
+
+def test_event_page_shows_why_an_event_has_nothing(web, monkeypatch):
+    import webapp
+    monkeypatch.setattr(webapp, "clip_source", lambda ev: ("gone", None))
+    r = web.get("/event/e_fail")
+    assert "Fetching this event failed." in r.text
+    assert "ffmpeg: moov atom not found" in r.text
+    r = web.get("/event/e_empty")
+    assert "nothing was detected" in r.text
+    assert "/thumb/frames/events/driveway/e_empty/000001.jpg?h=192" in r.text
+    assert 'href="/media/frames/events/driveway/e_empty/000001.jpg"' in r.text
+    # the player's poster is a scaled-down stored frame, not the full-size one
+    monkeypatch.setattr(webapp, "clip_source", lambda ev: ("recordings", "u"))
+    r = web.get("/event/e_empty")
+    assert 'poster="/thumb/frames/events/driveway/e_empty/000001.jpg?h=540"' in r.text
+
+
+def test_event_frigate_did_not_keep_still_offers_the_recordings(web, monkeypatch):
+    # no Frigate event to ask about, but that minute of recording may exist
+    asked = _frigate(monkeypatch, {"/api/driveway/recordings": [{"id": "seg"}]})
+    r = web.get("/event/e_disc")
+    assert "Not kept by Frigate." in r.text
+    assert 'src="/clip/e_disc"' in r.text and "cut from the recordings" in r.text
+    assert asked and all(p.startswith("/api/driveway/recordings") for p in asked)
+
+
+# ---- vision-mcp: the dropped camera is not in the archive the agent sees ----
+
+def test_mcp_never_serves_a_camera_outside_the_list(tmp_path, monkeypatch):
+    pytest.importorskip("mcp.server.mcpserver")
+    import time as _t
+    import mcp_server as m
+    assert "simplicam" not in m.CAMERAS
+    path = str(tmp_path / "v.db")
+    db = vision_worker.DB(path)
+    now = _t.time()
+    for eid, cam, cap in (("out", "driveway", "A person walks a dog down the driveway."),
+                          ("in", "simplicam", "A person walks a dog down the hallway.")):
+        db.execute("INSERT INTO events(id, source, camera, label, start_ts, end_ts, status,"
+                   " created_at, caption) VALUES(?, 'frigate', ?, 'person', ?, ?,"
+                   " 'analyzed', 0, ?)", (eid, cam, now - 300, now - 290, cap))
+        fid = db.execute("INSERT INTO frames(event_id, camera, ts, path) VALUES(?,?,?,'x')",
+                         (eid, cam, now - 300)).lastrowid
+        for lab in ("person", "dog"):
+            db.execute("INSERT INTO detections(frame_id, event_id, camera, ts, label, conf,"
+                       " box) VALUES(?,?,?,?,?,0.9,'[0,0,1,1]')",
+                       (fid, eid, cam, now - 300, lab))
+    db.execute("INSERT INTO sweep_progress VALUES('simplicam', ?)", (now - 9 * 86400,))
+    monkeypatch.setattr(m, "DB_PATH", path)
+    t = m.timeline(since="2h")
+    assert [e["camera"] for e in t["entries"]] == ["driveway"]
+    assert "archive_processed_until" not in t      # the stale sweep row is ignored
+    assert [e["event_id"] for e in m.recent_events(since="2h", label="person")["events"]] \
+        == ["out"]
+    assert [e["event_id"] for e in m.frames_with(["person", "dog"], since="2h")["results"]] \
+        == ["out"]
+    with m.db() as c:
+        assert m._event_summary(c, "in") is None
+        assert [h["event_id"] for h in m._caption_matches(c, "person dog", now - 3600, now)] \
+            == ["out"]
+
+
+# ---- purge_camera.py ----
+
+def test_purge_camera_removes_one_camera_and_nothing_else(tmp_path):
+    import purge_camera
+    data = tmp_path
+    db = vision_worker.DB(str(data / "vision.db"))
+    for eid, label in ((1, "person"), (2, "person")):
+        db.execute("INSERT INTO entities(id, label, centroid, n) VALUES(?,?,?,5)",
+                   (eid, label, b"\0"))
+    db.execute("INSERT INTO tags(id, name) VALUES(1, 'visitor')")
+    for eid, cam, entity in (("keep", "driveway", 1), ("drop", "simplicam", 1),
+                             ("drop2", "simplicam", 2)):
+        db.execute("INSERT INTO events(id, source, camera, created_at) "
+                   "VALUES(?, 'frigate', ?, 0)", (eid, cam))
+        fid = db.execute("INSERT INTO frames(event_id, camera, ts, path) VALUES(?,?,1,'x')",
+                         (eid, cam)).lastrowid
+        did = db.execute("INSERT INTO detections(frame_id, event_id, camera, ts, label,"
+                         " conf, box, entity_id) VALUES(?,?,?,1,'person',0.9,'[]',?)",
+                         (fid, eid, cam, entity)).lastrowid
+        db.execute("INSERT INTO detection_tags(detection_id, tag_id) VALUES(?, 1)", (did,))
+        vision_worker.enqueue(db, "analyze", {"id": eid})
+    vision_worker.enqueue(db, "sweep", {"camera": "simplicam", "start": 0, "end": 1})
+    vision_worker.enqueue(db, "sweep", {"camera": "driveway", "start": 0, "end": 1})
+    db.execute("INSERT INTO sweep_progress VALUES('simplicam', 1)")
+    db.execute("INSERT INTO sweep_progress VALUES('driveway', 1)")
+    for cam in ("simplicam", "driveway"):
+        d = data / "crops" / cam / "20261216"
+        d.mkdir(parents=True)
+        (d / "a.jpg").write_bytes(b"12345")
+
+    found = purge_camera.survey(db.conn, str(data), "simplicam")
+    assert (found["events"], found["frames"], found["detections"]) == (2, 2, 2)
+    assert found["detection_tags"] == 2 and found["jobs"] == 3
+    assert found["entities_seen_only_here"] == 1
+    assert (found["image_files"], found["image_bytes"]) == (1, 5)
+
+    purge_camera.purge(db.conn, str(data), "simplicam")
+    assert [r["id"] for r in db.query("SELECT id FROM events")] == ["keep"]
+    for table in ("frames", "detections", "detection_tags"):
+        assert db.query(f"SELECT COUNT(*) n FROM {table}")[0]["n"] == 1, table
+    assert [r["camera"] for r in db.query("SELECT camera FROM sweep_progress")] == ["driveway"]
+    assert db.query("SELECT COUNT(*) n FROM jobs")[0]["n"] == 2
+    ents = {r["id"]: r["n"] for r in db.query("SELECT id, n FROM entities")}
+    assert ents == {1: 1}       # #2 lived only indoors; #1's count is corrected
+    assert not (data / "crops" / "simplicam").exists()
+    assert (data / "crops" / "driveway" / "20261216" / "a.jpg").exists()
+
+
+def test_purge_camera_refuses_a_camera_still_in_the_config(monkeypatch):
+    import purge_camera
+    with pytest.raises(SystemExit, match="still in"):
+        purge_camera.main(["driveway", "--apply"])

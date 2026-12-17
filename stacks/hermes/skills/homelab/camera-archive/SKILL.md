@@ -7,7 +7,7 @@ license: MIT
 platforms: [linux]
 metadata:
   hermes:
-    tags: [cameras, security, frigate, vision, driveway, backyard, simplicam, indoor, garbage truck, homelab]
+    tags: [cameras, security, frigate, vision, driveway, backyard, garbage truck, homelab]
     category: homelab
 ---
 
@@ -75,11 +75,10 @@ around 0.28+ and say it's a visual-similarity match.
 - Lead with yes/no and the time: "Yes — a garbage truck passed at 09:53
   Wednesday (driveway camera)", then the footage link (`url`).
 - No hit is an answer too, but state the window you searched and that the
-  archive only knows what the three cameras could see: driveway, backyard,
-  and simplicam (the indoor camera in a room by the hallway door — "inside",
-  "indoor" or "in the house" questions mean camera='simplicam'). Simplicam has
-  a privacy shutter: while it is closed the camera sees nothing, so no
-  simplicam events is not proof that nobody was there.
+  archive only knows what its two outdoor cameras could see: driveway and
+  backyard. There is no indoor camera in the archive — for "inside" or "in
+  the house" questions, say it doesn't cover indoors rather than reporting
+  that nothing happened.
 - Group repeats: many events of the same parked car or person minutes apart
   are one thing, not a list of twenty.
 - Times in results are already house-local.

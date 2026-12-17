@@ -44,6 +44,15 @@ EMB_CHUNK = 20_000  # detections per scoring batch; bounds memory as the DB grow
 # (bench, suitcase, boat...) from before it existed, so queries apply it too
 LABELS = list(cfg["analyze"].get("labels") or [])
 LABEL_SQL = f"label IN ({','.join(repr(lab) for lab in LABELS)})" if LABELS else "1"
+# the cameras the pipeline covers ([frigate] cameras). Rows from a camera that
+# was taken out of the config (the indoor one, 2026-12-16) are never served.
+CAMERAS = list(cfg["frigate"].get("cameras") or [])
+CAM_SQL = f"camera IN ({','.join(repr(cam) for cam in CAMERAS)})" if CAMERAS else "1"
+
+
+def cam_sql(alias):
+    """CAM_SQL for a table alias in a join."""
+    return f"{alias}.{CAM_SQL}" if CAMERAS else "1"
 
 log = logging.getLogger("vision-mcp")
 
@@ -51,8 +60,8 @@ log = logging.getLogger("vision-mcp")
 # live problem they solve is the model answering camera questions from Home
 # Assistant's coarse frigate occupancy sensors instead of coming here
 server = MCPServer("vision", instructions=(
-    "Security-camera archive for the house (driveway, backyard and simplicam "
-    "— simplicam is the indoor camera in a room by the hallway door). "
+    "Security-camera archive for the house's outdoor cameras (driveway and "
+    "backyard; there is no indoor camera in this archive). "
     "Use these tools for ANY question about what or who the cameras saw — "
     "'who was by the driveway?', 'any people last night?', 'when did the "
     "mail truck come?'. Do NOT answer camera questions from Home Assistant: "
@@ -236,7 +245,8 @@ def _caption(ev):
 
 
 def _event_summary(c, event_id):
-    ev = c.execute("SELECT * FROM events WHERE id=?", (event_id,)).fetchone()
+    ev = c.execute(f"SELECT * FROM events WHERE id=? AND {CAM_SQL}",
+                   (event_id,)).fetchone()
     if not ev:
         return None
     n = c.execute("SELECT COUNT(*) FROM detections WHERE event_id=?",
@@ -281,7 +291,7 @@ def _event_summary(c, event_id):
 @server.tool()
 def search(query: str, since: str = "24h", until: str = "", camera: str = "",
            top_k: int = 8, min_score: float = 0.22) -> dict:
-    """Search the security-camera archive (driveway, backyard, indoor simplicam) by plain-text
+    """Search the security-camera archive (driveway, backyard) by plain-text
     description — "white delivery van", "person carrying a box" — and get
     matching events ranked by visual similarity, each with a footage link.
     Prefer this over Home Assistant for anything about what the cameras saw.
@@ -300,7 +310,7 @@ def search(query: str, since: str = "24h", until: str = "", camera: str = "",
     t_from, t_to = _window(since, until)
     qvec = _text_embed(query)
 
-    where = f"embedding IS NOT NULL AND ts >= ? AND ts <= ? AND {LABEL_SQL}"
+    where = f"embedding IS NOT NULL AND ts >= ? AND ts <= ? AND {LABEL_SQL} AND {CAM_SQL}"
     params = [t_from, t_to]
     if camera:
         where += " AND camera = ?"
@@ -386,8 +396,7 @@ def recent_events(since: str = "24h", until: str = "", camera: str = "",
     Home Assistant's frigate occupancy sensors — prefer this.
 
     NOT for open questions — "anything on the cameras last night?", "what
-    happened this morning?", "what did the backyard (or indoor simplicam)
-    camera see?": use
+    happened this morning?", "what did the backyard camera see?": use
     timeline(since=...), which gives written descriptions. Unfiltered, this
     list is mostly raw detections (parked-car re-detections, headlights) that
     read as noise.
@@ -407,7 +416,7 @@ def recent_events(since: str = "24h", until: str = "", camera: str = "",
     is NOT "yesterday".
     """
     t_from, t_to = _window(since, until)
-    where, params = ["start_ts >= ?", "start_ts <= ?"], [t_from, t_to]
+    where, params = ["start_ts >= ?", "start_ts <= ?", CAM_SQL], [t_from, t_to]
     for col, val in (("camera", camera), ("label", label), ("source", source)):
         if val:
             where.append(f"{col} = ?")
@@ -470,7 +479,7 @@ def frames_with(labels: list[str], since: str = "7d", until: str = "",
     with db() as c:
         rows = c.execute(
             f"""SELECT frame_id, event_id, MIN(ts) ts FROM detections
-                WHERE ts >= ? AND ts <= ?{extra} AND label IN ({marks})
+                WHERE ts >= ? AND ts <= ?{extra} AND {CAM_SQL} AND label IN ({marks})
                 GROUP BY frame_id HAVING COUNT(DISTINCT label) = ?
                 ORDER BY ts DESC""", params).fetchall()
         by_event = {}
@@ -501,8 +510,7 @@ def timeline(since: str = "today", until: str = "", camera: str = "",
 
     since: pass the words — 'today', 'yesterday', 'wednesday morning',
     'last night' (resolved server-side, leave until empty) — or '6h'/'2d',
-    'YYYY-MM-DD HH:MM' local. camera: '' = all cameras (driveway, backyard,
-    simplicam).
+    'YYYY-MM-DD HH:MM' local. camera: '' = all cameras (driveway, backyard).
     Events not yet described (recent ones are captioned within minutes) are
     counted in not_yet_described; summarize from the entries, don't list all.
     """
@@ -511,7 +519,7 @@ def timeline(since: str = "today", until: str = "", camera: str = "",
         if not _has_captions(c):
             return {"window": [_local(t_from), _local(t_to)], "entries": [],
                     "note": "captions not enabled yet — use recent_events"}
-        where, params = ["start_ts BETWEEN ? AND ?"], [t_from, t_to]
+        where, params = ["start_ts BETWEEN ? AND ?", CAM_SQL], [t_from, t_to]
         if camera:
             where.append("camera = ?")
             params.append(camera)
@@ -546,10 +554,10 @@ def tags() -> dict:
     to search() with a description."""
     with db() as c:
         rows = c.execute(
-            """SELECT t.id, t.name, COUNT(DISTINCT d.event_id) events
+            f"""SELECT t.id, t.name, COUNT(DISTINCT d.event_id) events
                FROM tags t
                LEFT JOIN detection_tags dt ON dt.tag_id=t.id
-               LEFT JOIN detections d ON d.id=dt.detection_id
+               LEFT JOIN detections d ON d.id=dt.detection_id AND {cam_sql('d')}
                WHERE t.enabled=1 GROUP BY t.id ORDER BY t.name""").fetchall()
         out = []
         for r in rows:
@@ -574,12 +582,12 @@ def _coverage(c, t_to, camera=""):
     # sweep_progress.swept_until advances when a chunk is *scheduled*; the
     # real frontier is the oldest chunk still queued or running
     rows = c.execute(
-        """SELECT p.camera, COALESCE(
+        f"""SELECT p.camera, COALESCE(
                  (SELECT MIN(json_extract(j.payload, '$.start')) FROM jobs j
                   WHERE j.kind = 'sweep' AND j.state IN ('queued', 'running')
                     AND json_extract(j.payload, '$.camera') = p.camera),
                  p.swept_until) done_until
-           FROM sweep_progress p""").fetchall()
+           FROM sweep_progress p WHERE {cam_sql('p')}""").fetchall()
     behind = {r["camera"]: _local(r["done_until"]) for r in rows
               if (not camera or r["camera"] == camera) and r["done_until"] < t_to - 1800}
     if not behind:
@@ -608,7 +616,7 @@ def _caption_matches(c, query, t_from, t_to, camera="", limit=10):
         words.append(w[:-1] if w.endswith("s") and len(w) > 4 else w)
     if not words:
         return []
-    where = ["start_ts BETWEEN ? AND ?", "caption IS NOT NULL", "caption != ''"]
+    where = ["start_ts BETWEEN ? AND ?", "caption IS NOT NULL", "caption != ''", CAM_SQL]
     params = [t_from, t_to]
     for w in words:
         where.append("LOWER(caption) LIKE ?")
@@ -625,9 +633,9 @@ def _tag_sightings(c, tag_id, since=0.0, until=None, limit=8):
     """Distinct events carrying a tag, newest first: when/camera/url."""
     until = until or time.time()
     rows = c.execute(
-        """SELECT d.event_id, MIN(d.ts) ts, d.camera, MAX(dt.score) score
+        f"""SELECT d.event_id, MIN(d.ts) ts, d.camera, MAX(dt.score) score
            FROM detection_tags dt JOIN detections d ON d.id=dt.detection_id
-           WHERE dt.tag_id=? AND d.ts BETWEEN ? AND ?
+           WHERE dt.tag_id=? AND d.ts BETWEEN ? AND ? AND {cam_sql('d')}
            GROUP BY COALESCE(d.event_id, d.id) ORDER BY ts DESC LIMIT ?""",
         (tag_id, since, until, limit)).fetchall()
     return [{"when": _local(r["ts"]), "camera": r["camera"],
@@ -645,7 +653,8 @@ def entities(label: str = "") -> dict:
 
     label: filter by YOLO class (person, car, truck, dog...); '' = all.
     """
-    where, params = f"WHERE {LABEL_SQL}", []
+    where, params = (f"WHERE {LABEL_SQL} AND EXISTS(SELECT 1 FROM detections d "
+                     f"WHERE d.entity_id = entities.id AND {cam_sql('d')})"), []
     if label:
         where += " AND label = ?"
         params = [label.strip().lower()]

@@ -46,20 +46,27 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 CONFIG_PATH = os.environ.get("VISION_CONFIG", "/etc/vision/config.toml")
 
 DEFAULTS = {
-    "frigate": {"base_url": "http://192.168.0.13:5000", "cameras": ["driveway", "backyard",
-                                                                 "simplicam"]},
+    # cameras: the only ones the pipeline touches — swept, taken from MQTT,
+    # shown on the web UI and served to the agent. The indoor camera is left
+    # out on purpose (2026-12-16); an empty list means no restriction.
+    "frigate": {"base_url": "http://192.168.0.13:5000", "cameras": ["driveway", "backyard"]},
     "mqtt": {"host": "192.168.0.13", "port": 1883, "topic": "frigate/events"},
     "http": {"bind": "0.0.0.0", "port": 8098},
-    "web": {"bind": "0.0.0.0", "port": 8099},
+    "web": {"bind": "0.0.0.0", "port": 8099, "timezone": "America/Denver",
+            "moment_gap_secs": 60, "moment_max_secs": 600},
     "storage": {"data_dir": "/opt/vision/data",
                 "event_frames_retain_days": 30, "sweep_frames_retain_days": 7},
-    "events": {"fps": 2.0, "clip_wait_secs": 15, "max_frames": 120},
+    "events": {"fps": 2.0, "clip_wait_secs": 15, "max_frames": 120,
+               "discard_after_secs": 120},
     "sweep": {"enabled": True, "chunk_minutes": 20, "lag_minutes": 10,
               "start_offset_hours": 6},
     "analyze": {"conf_threshold": 0.40, "sweep_keep_threshold": 0.50,
                 "entity_match_threshold": 0.85, "sweep_event_gap_secs": 90,
                 "batch_size": 16, "static_presence": 0.5,
                 "static_registry_iou": 0.5, "static_expire_chunks": 3,
+                "static_min_secs": 60,
+                "static_exempt_labels": ["person", "dog", "cat", "bird", "horse",
+                                         "sheep", "cow", "bear"],
                 "labels": ["person", "bicycle", "car", "motorcycle", "bus", "truck",
                            "dog", "cat", "bird", "horse", "sheep", "cow", "bear",
                            "backpack", "handbag", "umbrella"]},
@@ -81,7 +88,7 @@ CREATE TABLE IF NOT EXISTS events(
   start_ts REAL,
   end_ts REAL,
   top_score REAL,
-  status TEXT NOT NULL DEFAULT 'pending',   -- pending | sampled | error
+  status TEXT NOT NULL DEFAULT 'pending',   -- pending | sampled | analyzed | error | discarded
   error TEXT,
   created_at REAL NOT NULL
 );
@@ -189,6 +196,7 @@ class DB:
         self.conn.executescript("PRAGMA journal_mode=WAL;" + SCHEMA)
         self._relax_frames_path()
         self._add_columns()
+        self._reclassify_discarded()
         self.lock = threading.Lock()
 
     # columns added after the first deploy; CREATE TABLE IF NOT EXISTS can't
@@ -205,6 +213,16 @@ class DB:
             have = {c["name"] for c in self.conn.execute(f"PRAGMA table_info({table})")}
             if col not in have:
                 self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
+        self.conn.commit()
+
+    def _reclassify_discarded(self):
+        """Before 2026-12-16 an event Frigate announced but never stored ended
+        as status 'error' after an hour of retries — 30% of the feed. Those are
+        'discarded' now (see Discarded); relabel the old rows the same way."""
+        self.conn.execute(
+            "UPDATE events SET status='discarded', error=? "
+            "WHERE status='error' AND error LIKE 'event % not in Frigate yet'",
+            (DISCARDED_MSG,))
         self.conn.commit()
 
     def _relax_frames_path(self):
@@ -284,14 +302,51 @@ class Retry(Exception):
     """Job failed in a way that time may fix."""
 
 
+class Discarded(Exception):
+    """Nothing to fetch and never will be: Frigate announced the event over
+    MQTT but did not store it (a brief or below-threshold track), or its
+    camera is not one we process. Not an error; the event row is marked
+    'discarded' and the web UI hides it unless asked."""
+
+
+DISCARDED_MSG = "Frigate did not keep this event (nothing was stored for it)"
+
+
+def wanted_camera(cfg, camera):
+    cameras = cfg["frigate"].get("cameras") or []
+    return not cameras or camera in cameras
+
+
+def mqtt_event(cfg, payload):
+    """The `after` block of a frigate/events message worth ingesting, else
+    None: only ended events, only from the configured cameras, and not ones
+    Frigate itself flags as a false positive."""
+    if payload.get("type") != "end":
+        return None
+    after = payload.get("after") or {}
+    if not after.get("id") or not wanted_camera(cfg, after.get("camera")):
+        return None
+    if after.get("false_positive"):
+        return None
+    return after
+
+
 # ---- job handlers ----
 
 def handle_event(cfg, db, p):
     event_id, camera = p["id"], p["camera"]
+    if not wanted_camera(cfg, camera):
+        raise Discarded(f"camera {camera} is not processed")
     try:
         meta = api_json(cfg, f"/api/events/{event_id}")
     except urllib.error.HTTPError as e:
         if e.code == 404:
+            # an event Frigate keeps is in its API within seconds of ending
+            # (the first fetch, clip_wait_secs after the end, normally finds
+            # it), so a 404 a couple of minutes on means it was never kept
+            ended = p.get("end_ts") or p.get("start_ts") or 0
+            if time.time() - ended >= cfg["events"]["discard_after_secs"]:
+                raise Discarded(DISCARDED_MSG)
             raise Retry(f"event {event_id} not in Frigate yet")
         raise
     if meta.get("has_clip"):
@@ -364,6 +419,8 @@ def handle_analyze(cfg, db, p, analyzer):
 
 def handle_sweep(cfg, db, p, analyzer):
     camera, start, end = p["camera"], p["start"], p["end"]
+    if not wanted_camera(cfg, camera):
+        return  # a chunk queued before the camera was taken out of the config
     url = (f"{cfg['frigate']['base_url']}/api/{camera}"
            f"/start/{start:.0f}/end/{end:.0f}/clip.mp4")
     data_dir = cfg["storage"]["data_dir"]
@@ -406,6 +463,13 @@ def job_runner(db, handlers):
             handlers[job["kind"]](payload)
             db.execute("UPDATE jobs SET state='done', updated_at=? WHERE id=?",
                        (time.time(), job["id"]))
+        except Discarded as e:
+            log.info("job %d: event %s discarded: %s", job["id"], payload.get("id"), e)
+            db.execute("UPDATE jobs SET state='done', updated_at=? WHERE id=?",
+                       (time.time(), job["id"]))
+            db.execute("UPDATE events SET status='discarded', error=? WHERE id=?",
+                       (str(e)[:500], payload.get("id")))
+            db.bump("events_discarded")
         except Exception as e:
             attempts = job["attempts"] + 1
             # CUDA OOM is transient (e.g. big-14b borrowing GPU 1) — retry it
@@ -445,12 +509,10 @@ def start_mqtt(cfg, db, state):
             payload = json.loads(msg.payload)
         except json.JSONDecodeError:
             return
-        if payload.get("type") != "end":
+        after = mqtt_event(cfg, payload)
+        if after is None:
             return
-        after = payload.get("after") or {}
-        event_id = after.get("id")
-        if not event_id:
-            return
+        event_id = after["id"]
         if db.query("SELECT 1 FROM events WHERE id=? AND status='sampled'", (event_id,)):
             return  # duplicate end message for an event we already have
         top = after.get("top_score")
@@ -541,7 +603,8 @@ def start_health(cfg, db, state):
             jobs = {r["state"]: r["n"] for r in db.query(
                 "SELECT state, COUNT(*) n FROM jobs GROUP BY state")}
             sweep = {r["camera"]: round(time.time() - r["swept_until"])
-                     for r in db.query("SELECT * FROM sweep_progress")}
+                     for r in db.query("SELECT * FROM sweep_progress")
+                     if wanted_camera(cfg, r["camera"])}
             counters = {r["key"]: r["value"] for r in db.query("SELECT * FROM counters")}
             body = json.dumps({
                 "ok": state["mqtt_connected"] and jobs.get("queued", 0) < 500,

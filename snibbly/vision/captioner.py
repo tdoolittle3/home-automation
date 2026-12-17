@@ -79,13 +79,15 @@ def pick_frame(db, event_id, labels):
     return rows[0] if rows else None
 
 
-def next_events(db, max_age_days, limit=20):
-    """Uncaptioned, fully analyzed events inside the window, newest first."""
+def next_events(db, max_age_days, limit=20, cameras=None):
+    """Uncaptioned, fully analyzed events inside the window, newest first.
+    cameras: only these ([frigate] cameras); None/empty = any."""
+    cam_sql = f"AND camera IN ({','.join('?' * len(cameras))})" if cameras else ""
     return db.query(
-        """SELECT id, camera, start_ts FROM events
-           WHERE caption IS NULL AND status = 'analyzed' AND start_ts >= ?
-           ORDER BY start_ts DESC LIMIT ?""",
-        (time.time() - max_age_days * 86400, limit))
+        f"""SELECT id, camera, start_ts FROM events
+            WHERE caption IS NULL AND status = 'analyzed' AND start_ts >= ? {cam_sql}
+            ORDER BY start_ts DESC LIMIT ?""",
+        [time.time() - max_age_days * 86400] + list(cameras or []) + [limit])
 
 
 def encode_image(path, max_side):
@@ -141,10 +143,10 @@ def caption_one(db, cfg, labels, ev, ask=ask_vlm):
     return text
 
 
-def run(db, cfg, labels):
+def run(db, cfg, labels, cameras=None):
     done = 0
     while not stop.is_set():
-        batch = next_events(db, cfg["max_age_days"])
+        batch = next_events(db, cfg["max_age_days"], cameras=cameras)
         if not batch:
             stop.wait(cfg["idle_secs"])
             continue
@@ -182,7 +184,7 @@ def main():
     log.info("vision-captioner up: model=%s via %s, last %gd",
              cfg["caption"]["model"], cfg["caption"]["base_url"],
              cfg["caption"]["max_age_days"])
-    run(db, cfg["caption"], labels)
+    run(db, cfg["caption"], labels, cameras=list(cfg["frigate"].get("cameras") or []))
     log.info("vision-captioner stopped")
 
 
