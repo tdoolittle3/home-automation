@@ -17,6 +17,15 @@
     dest: /etc/litellm/config.yaml
   notify: restart litellm
 
+# The "current" model resolver, loaded by config.yaml's callbacks from the
+# same directory (snibbly/etc/litellm/current_model.py).
+- name: litellm current-model hook
+  ansible.builtin.copy:
+    src: "{{ repo_root }}/snibbly/etc/litellm/current_model.py"
+    dest: /etc/litellm/current_model.py
+    mode: "0644"
+  notify: restart litellm
+
 # No handler: llama-swap runs with -watch-config and applies edits on the
 # next model load.
 - name: llama-swap config

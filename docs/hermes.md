@@ -91,12 +91,30 @@ cp config.yaml.example data/config.yaml
 converge installs them from `stacks/hermes/SOUL.md` and
 `stacks/hermes/skills/homelab/` (see "Tool routing" below).
 
-`data/config.yaml` sets `model.default: openai/qwen4-35b` (trial switch from
-`openai/coder-30b` on 2026-12-10; the 12-06 A/B scored Qwen 4 10/12 against
-coder-30b's 8–10/12 nightly, at about twice the time per ordinary question —
-to roll back, set the default back and `docker compose restart gateway`.
-Mentions of `coder-30b` as the agent model elsewhere in this doc predate the
-switch; it is still the nightly eval's judge); `data/.env` sets
+`data/config.yaml` sets `model.default: openai/current` (since 2026-12-16):
+the agent runs on **whatever model llama-swap has loaded**, so loading another
+model by hand moves the agent onto it instead of the agent evicting it. The
+name is resolved per request on snibbly by a litellm hook,
+[`current_model.py`](../snibbly/etc/litellm/current_model.py):
+
+| llama-swap has loaded… | the agent runs on |
+|---|---|
+| a clean model on the hook's `ALLOWED` list (qwen4-35b, coder-30b, big-30b-thinking, qwen36-35b, caveling-ora, caveling-mini, inkling-mini, fast-8b-32k) | that model |
+| the same, but the request is larger than ~80% of its window (the 32k models, once a chat grows) | `qwen4-35b` — llama-swap loads it |
+| a heretic / abliterated model, or anything not on the list | `qwen4-35b` — llama-swap loads it, **evicting the other model** |
+| nothing, or llama-swap can't be asked | `qwen4-35b` |
+
+Fallbacks are logged (`journalctl -u litellm | grep current_model`). A model
+added to llama-swap is not followed until it is added to `ALLOWED`; uncensored
+models never go there (see "Trust model" above). To pin a chat to one model
+regardless of what is loaded: `/model openai/<name>` in Telegram (`/model
+reset` to undo) — each name needs its own litellm entry, see below. To pin the
+whole agent: set `model.default` to that name and `docker compose restart
+gateway`. `qwen4-35b` has been the default model since the 2026-12-10 trial
+switch from `coder-30b` (the 12-06 A/B scored Qwen 4 10/12 against coder-30b's
+8–10/12 nightly, at about twice the time per ordinary question); mentions of
+`coder-30b` as the agent model elsewhere in this doc predate that, and it is
+still the nightly eval's judge. `data/.env` sets
 `OPENAI_BASE_URL` (snibbly litellm) + `OPENAI_API_KEY` (the litellm key) plus the
 HA and Telegram secrets. Hermes's schema is `model.default` + OpenAI env vars —
 **not** a `providers:` block.
@@ -105,7 +123,9 @@ HA and Telegram secrets. Hermes's schema is `model.default` + OpenAI env vars �
 prefix and all. litellm's wildcard would double-prefix that, so add an explicit
 alias mapping `openai/coder-30b` → the bare `coder-30b`, plus `drop_params: true`
 (the coder rejects Hermes's `reasoning.effort` param otherwise). Both live in
-`snibbly/etc/litellm/config.yaml`; deploy and restart litellm.
+`snibbly/etc/litellm/config.yaml`; deploy and restart litellm. The same file
+now has an entry for every clean model (so `/model openai/<name>` works) and
+the `openai/current` entry plus the `callbacks:` line that loads the hook.
 
 ### 4. Enable Home Assistant + pick the shell posture
 
@@ -429,6 +449,10 @@ every night and grades the answers against ground truth fetched at eval time.
   SOUL.md, skills and tools as Telegram. The JSONL stream gives the final answer and
   every tool called (the lazy loader's `tool_call` wrapper is unwrapped). The eval's
   sessions are deleted afterwards so they don't show up in `session_search`.
+  The one difference from Telegram: the eval passes `-m openai/qwen4-35b`
+  (`EVAL_PINNED_MODEL`) rather than using the `openai/current` default, because
+  each judge call loads the judge model and an unpinned run would then follow
+  it. Change the pin when the default model changes.
 - **Ground truth:** vision-mcp (`tags`, `recent_events`, `timeline`) for camera facts,
   the HA REST API for device state, the radio-log JSONL for aircraft, or fixed facts for
   anchored history ("garbage truck 09:53, Wed Nov 11") that must stay answerable forever.
