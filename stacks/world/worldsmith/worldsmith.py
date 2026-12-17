@@ -207,9 +207,10 @@ server = MCPServer("worldsmith", instructions=(
     "(mood_energy ... and meaning(k)); mcp__worldsmith__inspire gives random known geometric ideas to "
     "combine. Fix every error and warning: it is placed only when the "
     "warnings are gone (or on round 4). Call the tools through tool_call with the exact name "
-    "mcp__worldsmith__<tool> (tool_search finds them). describe_world gives landmark names for near=; "
-    "remove_asset / restore_asset undo your own builds. Never use execute_code, a terminal or files for "
-    "the world."))
+    "mcp__worldsmith__<tool> (tool_search finds them). describe_world gives landmark names for near=; a "
+    "free spot is picked for each build. To move or spread pieces use move_asset / spread_assets, never "
+    "remove + rebuild; remove_asset / restore_asset undo. Never use execute_code, a terminal or files "
+    "for the world."))
 
 
 def _parse_spec(spec):
@@ -859,8 +860,9 @@ def describe_world() -> dict:
         "destroyed": [x["name"] for x in d.get("destroyed", [])],
         "extents": d.get("extents"),
         "notes": ("at = [x, y, z] of an asset's footprint centre; size = [w, h, d] m. "
-                  "Place new things near a landmark with a small offset that doesn't overlap "
-                  "existing assets. 'yours' = you built it (you may update/remove it)."),
+                  "New builds get a free spot by their landmark on their own. To move a piece use "
+                  "move_asset (spread_assets un-stacks all of them): never remove and rebuild it. "
+                  "'yours' = you built it (you may rebuild/remove it)."),
     }
 
 
@@ -1225,6 +1227,266 @@ def restore_asset(name: str) -> dict:
     return _api_error(status, j)
 
 
+# ---------------------------------------------------------------- where things go
+# docs/world.md "Where things go". Two failures from the 2026-12-03 Telegram
+# session: every build defaulted to the same spot by the plaza, so pieces
+# piled up inside each other; and asked to "spread them out" the agent had no
+# way to move anything, so it removed seven pieces and failed to rebuild
+# them. So: a build without an offset gets a free spot picked here, and a
+# piece can be moved (one, or every overlapping one) without rebuilding it.
+# All of it is footprint arithmetic on /api/describe: axis-aligned boxes on
+# the ground plane, landmark discs kept clear.
+
+PLACE_GAP = float(env("WORLDSMITH_PLACE_GAP", "2"))  # clear metres between two footprints
+WORLD_HALF = 200.0  # spec.js LIMITS.world: |x|, |z| of a placement
+RING_STEP = 2.0  # the search walks outward in rings this far apart
+
+
+def _rect(a):
+    """[x0, z0, x1, z1, y0, y1]: the ground footprint of a describe / summary
+    entry, and how high it reaches."""
+    b = a.get("bbox") or {}
+    if b.get("min") and b.get("max"):
+        return [b["min"][0], b["min"][2], b["max"][0], b["max"][2], b["min"][1], b["max"][1]]
+    at, size = a.get("at") or [0, 0, 0], a.get("size") or [1, 1, 1]
+    return [at[0] - size[0] / 2, at[2] - size[2] / 2, at[0] + size[0] / 2, at[2] + size[2] / 2,
+            at[1], at[1] + size[1]]
+
+
+def _centre(r):
+    return [(r[0] + r[2]) / 2, (r[1] + r[3]) / 2]
+
+
+def _touch(r, o, gap):
+    """Do two footprints come within `gap` metres? A piece hanging clear
+    above another (someone raised it) does not touch it."""
+    if len(r) > 4 and len(o) > 4 and not (r[4] < o[5] + gap and o[4] < r[5] + gap):
+        return False
+    return r[0] < o[2] + gap and o[0] < r[2] + gap and r[1] < o[3] + gap and o[1] < r[3] + gap
+
+
+def _in_disc(r, c, rad):
+    dx, dz = max(r[0] - c[0], 0.0, c[0] - r[2]), max(r[1] - c[1], 0.0, c[1] - r[3])
+    return dx * dx + dz * dz < rad * rad
+
+
+def free_spot(hw, hd, centre, rects, discs, start_r=0.0, gap=PLACE_GAP, yr=()):
+    """The footprint centre [x, z] closest to `centre` (from start_r outward,
+    +X first) where a footprint of half sizes hw x hd keeps `gap` metres from
+    every rect, stays out of every landmark disc and inside the world. yr =
+    its [y0, y1], when known. None when the world is full."""
+    r = max(0.0, start_r)
+    while r <= 2 * WORLD_HALF:
+        n = 1 if r == 0 else max(8, int(2 * math.pi * r / RING_STEP))
+        for k in range(n):
+            a = 2 * math.pi * k / n
+            x, z = centre[0] + r * math.cos(a), centre[1] + r * math.sin(a)
+            if max(abs(x) + hw, abs(z) + hd) > WORLD_HALF:
+                continue
+            rect = [x - hw, z - hd, x + hw, z + hd, *yr]
+            if any(_touch(rect, o, gap) for o in rects) or any(_in_disc(rect, c, rad) for c, rad in discs):
+                continue
+            return [round(x, 1), round(z, 1)]
+        r += RING_STEP
+    return None
+
+
+def _layout(exclude=()):
+    """(landmarks by name, {asset name: footprint}, landmark discs) of the
+    standing world, or (None, None, None) when it can't be read."""
+    status, d, _ = _world("GET", "/api/describe")
+    if status != 200 or not isinstance(d, dict):
+        return None, None, None
+    lms = {lm["name"]: lm for lm in d.get("landmarks", []) if isinstance(lm.get("at"), list)}
+    rects = {a["name"]: _rect(a) for a in d.get("assets", []) if a["name"] not in exclude}
+    discs = [(lm["at"], lm.get("radius") or 1.0) for lm in lms.values()]
+    return lms, rects, discs
+
+
+def _auto_placement(name, summary, near):
+    """The placement of a build that named no offset: a free spot by the
+    landmark, as close to its edge as the other pieces allow. None = keep
+    the spec's own placement (world unreadable, unknown landmark, no room)."""
+    lms, rects, discs = _layout(exclude=(name,))
+    lm = (lms or {}).get(near)
+    if not lm or not summary:
+        return None
+    fp, origin = _rect(summary), summary.get("at") or [0, 0, 0]
+    hw, hd = (fp[2] - fp[0]) / 2, (fp[3] - fp[1]) / 2
+    spot = free_spot(hw, hd, lm["at"], list(rects.values()), discs,
+                     start_r=(lm.get("radius") or 0) + PLACE_GAP + hw, yr=fp[4:])
+    if not spot:
+        return None
+    c = _centre(fp)  # the footprint centre is not always the asset origin
+    ox, oz = spot[0] - (c[0] - origin[0]), spot[1] - (c[1] - origin[2])
+    return {"near": near, "offset": [round(ox - lm["at"][0], 1), 0, round(oz - lm["at"][1], 1)]}
+
+
+def _move(name, to=None, height=None, rotate_y=None):
+    """Re-place a standing asset: its footprint centre to `to` [x, z], its
+    base to `height`, turned to `rotate_y`; the parts are untouched. Returns
+    a dict with from / to, or an error."""
+    status, j, _ = _world("GET", f"/api/assets/{name}")
+    if status != 200:
+        return _api_error(status, j)
+    spec, summ = dict((j or {}).get("spec") or {}), (j or {}).get("summary")
+    if spec.get("destroyed"):
+        return _err(f'"{name}" is removed: restore_asset("{name}") first, then move it')
+    if not summ:
+        return _err(f'"{name}" does not build (its spec has errors), so it cannot be moved')
+    origin, old = summ.get("at") or [0, 0, 0], spec.get("placement") or {}
+    c = _centre(_rect(summ))
+    to = c if to is None else [float(to[0]), float(to[1])]
+    y = float(origin[1]) if height is None else float(height)
+    p = {"at": [round(origin[0] + to[0] - c[0], 2), round(origin[2] + to[1] - c[1], 2)]}
+    if y:
+        p["offset"] = [0, round(y, 2), 0]
+    turn = old.get("rotate_y") if rotate_y is None else float(rotate_y)
+    if turn:
+        p["rotate_y"] = turn
+    spec["placement"] = p
+    status, j2, _ = _world("PUT", f"/api/assets/{name}", spec, auth=True)
+    if status != 200:
+        return {**_api_error(status, j2), "next": "nothing was moved; give another place"}
+    _gallery_mark(name, "updated")
+    return {"ok": True, "name": name, "from": [round(c[0], 1), round(c[1], 1)],
+            "to": [round(to[0], 1), round(to[1], 1)], **({"height": round(y, 1)} if y else {})}
+
+
+MOVE_ASSET_DOC = (
+    "Move a piece that is already in the world, as it is: nothing is rebuilt. ALWAYS use this (or "
+    "spread_assets) when the user says move, shift, put it over there, raise, turn or spread out. NEVER "
+    "remove a piece and build it again to move it. name alone = the nearest free spot (un-stacks it). "
+    "near = a landmark from describe_world: a free spot beside it. at = [x, z] metres: exactly there. "
+    "near + offset [x, 0, z]: exactly that far from the landmark. height = metres above the ground. "
+    "rotate_y = degrees. Works on any piece, yours or not; moving it back undoes it.")
+
+
+@server.tool(description=MOVE_ASSET_DOC)
+def move_asset(name: str, near: str = "", offset: list | str | None = None, at: list | str | None = None,
+               height: float | None = None, rotate_y: float | None = None) -> dict:
+    if (t := _need_token()):
+        return t
+    for label, v in (("height", height), ("rotate_y", rotate_y)):
+        if v is not None and not (isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)):
+            return _err(f"{label} must be a number")
+    lms, rects, discs = _layout(exclude=(name,))
+    if lms is None:
+        return _err("the world server did not answer; nothing was moved")
+    status, j, _ = _world("GET", f"/api/assets/{name}")
+    if status != 200:
+        return _api_error(status, j)
+    fp = _rect((j or {}).get("summary") or {})
+    hw, hd = (fp[2] - fp[0]) / 2, (fp[3] - fp[1]) / 2
+    base = fp[4] if height is None else float(height)
+    yr = [base, base + fp[5] - fp[4]]
+    to, picked = None, False
+    if at is not None:
+        xz = _num_list(at, (2,)) or _num_list(at, (3,))
+        if xz is None:
+            return _err("at must be [x, z] in metres (world coordinates, as in describe_world)")
+        to = [xz[0], xz[-1]]
+    elif near:
+        lm = lms.get(near)
+        if not lm:
+            return _err(f'near "{near}" is not a landmark (have: {", ".join(sorted(lms)) or "none"})')
+        if offset is not None:
+            off = _num_list(offset, (3,)) or _num_list(offset, (2,))
+            if off is None:
+                return _err("offset must be [x, 0, z] metres from the landmark")
+            to = [lm["at"][0] + off[0], lm["at"][1] + off[-1]]
+            if len(off) == 3 and off[1] and height is None:
+                height = off[1]
+        else:
+            to = free_spot(hw, hd, lm["at"], list(rects.values()), discs,
+                           start_r=(lm.get("radius") or 0) + PLACE_GAP + hw, yr=yr)
+            picked = True
+    elif offset is not None:
+        return _err("offset needs near (a landmark); or give at = [x, z]")
+    elif height is None and rotate_y is None:
+        here = _centre(fp)
+        to = free_spot(hw, hd, here, list(rects.values()), discs, yr=yr)
+        picked = True
+        if to == [round(here[0], 1), round(here[1], 1)]:
+            return {"ok": True, "name": name, "at": to, "note": "it already stands clear of everything; not moved"}
+    if picked and to is None:
+        return _err("no free spot found: the world is full around there; give at = [x, z] yourself")
+    if to is not None and max(abs(to[0]) + hw, abs(to[1]) + hd) > WORLD_HALF:
+        return _err(f"that is outside the world: x and z must stay within {WORLD_HALF:g} m of the centre "
+                    "(describe_world shows where things stand)")
+    out = _move(name, to, height, rotate_y)
+    if out.get("ok"):
+        if height is not None and to is None:  # raised or lowered on the spot
+            yr = [float(height), float(height) + fp[5] - fp[4]]
+        now = [out["to"][0] - hw, out["to"][1] - hd, out["to"][0] + hw, out["to"][1] + hd, *yr]
+        hits = sorted(n for n, o in rects.items() if _touch(now, o, 0.0))
+        if hits:
+            out["overlaps"] = hits
+            out["next"] = (f'it now stands inside {", ".join(hits[:4])}: call move_asset("{name}") with the name '
+                           "alone for the nearest free spot, or tell the user it overlaps")
+        else:
+            out["next"] = "tell the user where it stands now (to = [x, z])"
+    return out
+
+
+SPREAD_ASSETS_DOC = (
+    "Spread out pieces that stand inside or too close to each other: every overlapping piece is moved, as "
+    "it is, to the nearest free spot (the larger ones stay). Nothing is rebuilt or removed. Use it when "
+    "the user says spread them out, un-stack, they are on top of each other, make room. names = only "
+    "these pieces may move (left out: any piece). gap = clear metres to keep between them (default 2).")
+
+
+@server.tool(description=SPREAD_ASSETS_DOC)
+def spread_assets(names: list | str | None = None, gap: float = PLACE_GAP) -> dict:
+    if (t := _need_token()):
+        return t
+    if isinstance(names, str):
+        try:
+            names = json.loads(names)
+        except ValueError:
+            names = [n.strip() for n in names.split(",") if n.strip()]
+    if names is not None and not (isinstance(names, list) and all(isinstance(n, str) for n in names)):
+        return _err('names must be a list of asset names, e.g. ["calm_current", "joy_burst"], or left out')
+    try:
+        gap = min(20.0, max(0.0, float(gap)))
+    except (TypeError, ValueError):
+        gap = PLACE_GAP
+    lms, rects, discs = _layout()
+    if lms is None:
+        return _err("the world server did not answer; nothing was moved")
+    unknown = sorted(set(names or []) - set(rects))
+    if unknown:
+        return _err(f'not standing in the world: {", ".join(unknown)} (list_assets shows the names)')
+    movable = set(rects) if names is None else set(names)
+    settled = [r for n, r in rects.items() if n not in movable]
+    moved, failed = [], []
+
+    def big_first(n):  # big pieces keep their place
+        r = rects[n]
+        return -(r[2] - r[0]) * (r[3] - r[1]), n
+
+    for n in sorted(movable, key=big_first):
+        r = rects[n]
+        if not any(_touch(r, o, gap) for o in settled):
+            settled.append(r)
+            continue
+        hw, hd = (r[2] - r[0]) / 2, (r[3] - r[1]) / 2
+        spot = free_spot(hw, hd, _centre(r), settled, discs, gap=gap, yr=r[4:])
+        m = _move(n, spot) if spot else _err("no free spot")
+        if m.get("ok"):
+            moved.append({"name": n, "from": m["from"], "to": m["to"]})
+            settled.append([spot[0] - hw, spot[1] - hd, spot[0] + hw, spot[1] + hd, *r[4:]])
+        else:
+            failed.append({"name": n, "error": m.get("error")})
+            settled.append(r)
+    out = {"ok": not failed, "moved": moved, "stayed": len(movable) - len(moved) - len(failed)}
+    if failed:
+        out["failed"] = failed
+    out["next"] = (f"tell the user: {len(moved)} moved, the rest already stood clear" if moved
+                   else "nothing overlapped; tell the user the pieces already stand clear of each other")
+    return out
+
+
 # ---------------------------------------------------------------- code mode
 #
 # The agent writes a generator script in its sandbox (worldgen library in the
@@ -1547,11 +1809,13 @@ def _fix_next(n, line=None, tool="build_from_code"):
 
 
 def _build(name, code, intent="", brief="", place=False, force=False, views=None, tool="build_from_code",
-           critique=True, place_gate=None):
+           critique=True, place_gate=None, auto_near=None, keep_spot=False):
     """build_from_code's (and build_sdf's / draw_curves') work; returns a dict
     (the tool turns it into text). `tool` names the call to repeat in fix
     hints. place_gate(run, rounds) -> a reason not to place yet, or None
-    (force=true skips it)."""
+    (force=true skips it). auto_near = the landmark of a build that gave no
+    offset: it is placed on a free spot there ("Where things go");
+    keep_spot = a rebuild of a standing name stays where that one stands."""
     t0 = time.monotonic()
     n = _file_name(name)
     if not n:
@@ -1623,6 +1887,12 @@ def _build(name, code, intent="", brief="", place=False, force=False, views=None
                            f"and call {tool} again with place=true (force=true places it anyway, only "
                            "if the user wants exactly this)")
         else:
+            if auto_near:
+                cur = _get_spec(n)[0] if v.get("name_taken") else None
+                if keep_spot and cur and isinstance(cur.get("placement"), dict):
+                    spec["placement"] = cur["placement"]
+                elif (spot := _auto_placement(n, v.get("summary"), auto_near)):
+                    spec["placement"] = spot
             if v.get("name_taken"):
                 p = update_asset(n, spec)
                 if not p.get("ok") and "not built by you" in str(p.get("error")):
@@ -1631,6 +1901,8 @@ def _build(name, code, intent="", brief="", place=False, force=False, views=None
                 p = place_asset(spec)
             if p.get("ok"):
                 out["placed"] = True
+                if (p.get("summary") or {}).get("at"):
+                    out["at"] = [round(x, 1) for x in _centre(_rect(p["summary"]))]
                 gallery_record(n, status="updated" if v.get("name_taken") else "placed")
                 out["next"] = ("show the image line, say it's placed and where" +
                                (f"; the critique still lists problems (score {score}/10): mention them in a line"
@@ -1668,7 +1940,8 @@ def build_text(d):
         size = d.get("size_m")
         dims = " x ".join(f"{x:g}" for x in size) + " m" if isinstance(size, list) else "size unknown"
         lines.append(f"BUILT {d['name']}: {d.get('parts')} parts, {dims}; "
-                     f"{'PLACED in the world' if d.get('placed') else 'not placed yet'}")
+                     f"{'PLACED in the world' if d.get('placed') else 'not placed yet'}"
+                     + (f" at x={d['at'][0]:g}, z={d['at'][1]:g}" if d.get("placed") and d.get("at") else ""))
     else:
         lines.append(f"FAILED at {d.get('stage', '?')}: {d.get('error')}")
         errs = [e for e in (d.get("errors") or []) if str(e) not in str(d.get("error"))]
@@ -1928,7 +2201,14 @@ def _clean_fp(fp):
 SDF_WARNING_TAG = "sdf warning: "
 
 
-def _build_sdf(name, formula, bounds, intent, brief="", near="plaza", offset=None, render="shader",
+def _spot_args(near, offset):
+    """_build's placement arguments for a formula tool: an offset is taken as
+    given; without one worldsmith picks a free spot by `near` (the plaza
+    when none is named), and a rebuild that names no place stays put."""
+    return {} if offset is not None else {"auto_near": near or "plaza", "keep_spot": not near}
+
+
+def _build_sdf(name, formula, bounds, intent, brief="", near="", offset=None, render="shader",
                color="#b0b8c8", place=False, force=False, views=None):
     """build_sdf's work. Like draw_curves: mechanical warnings (pieces, jumps)
     are the feedback and hold placement; the vision critic is off (it scored
@@ -1939,13 +2219,14 @@ def _build_sdf(name, formula, bounds, intent, brief="", near="plaza", offset=Non
                     stage="check")
     again = f'call build_sdf again with the WHOLE formula and the same name "{n}"'
     mood, fp, mline, mreal = _meaning_args(intent)
-    script, err = sdf_script(n, formula, bounds, near, offset, render, color, mood, fp)
+    script, err = sdf_script(n, formula, bounds, near or "plaza", offset, render, color, mood, fp)
     if err:
         return {"ok": False, "stage": "check", "error": err, "next": f"fix that and {again}",
                 "recap": LANGUAGE_RECAP}
     extra = _formula_extra_warnings(formula, mreal, n, "build_sdf")
     d = _build(n, script, intent, brief, place, force, views, tool="build_sdf", critique=False,
-               place_gate=_hold_until_clean("build_sdf", again, extra, SDF_WARNING_TAG))
+               place_gate=_hold_until_clean("build_sdf", again, extra, SDF_WARNING_TAG),
+               **_spot_args(near, offset))
     d["meaning"] = mline
     return _formula_result(d, n, "build_sdf", SDF_ERROR_TAG, SDF_WARNING_TAG, extra, again)
 
@@ -1997,8 +2278,9 @@ DRAW_CURVES_DOC = (
     "(at most 6 lines), then the functions. intent = the user's own words plus the vibe: they are embedded "
     "into numbers your code may use, mood_energy mood_weight mood_rise mood_tangle mood_warmth mood_bright "
     "and meaning(k) for k = 0..15 (all -1..1; the result lists them). strands = how many, 1..16. "
-    "density = optional 0..1 (0 wire-thin, 1 packed; left out = your own radius). near / offset = where "
-    "(landmark from describe_world, [x, 0, z] m). The piece is scaled to about 10 m and animates live. "
+    "density = optional 0..1 (0 wire-thin, 1 packed; left out = your own radius). near = a landmark from "
+    "describe_world (left out: the plaza); a free spot beside it is picked for you, so leave offset "
+    "([x, 0, z] m) out unless the user gave an exact place. The piece is scaled to about 10 m and animates live. "
     "Returns an image line (MEDIA:...) for its own line in your reply, a shape meter (numbers to steer "
     "by) and fix-it errors or warnings. place=true puts it in the world once the warnings are fixed (on "
     f"round {MAX_VIBE_ROUNDS} it places as it is); the same name again replaces your earlier one.")
@@ -2106,20 +2388,21 @@ def _formula_result(d, n, tool, error_tag, warn_tag, extra_warnings, again):
     return d
 
 
-def _draw_curves(name, code, strands, intent="", density=None, near="plaza", offset=None, place=False,
+def _draw_curves(name, code, strands, intent="", density=None, near="", offset=None, place=False,
                  force=False, views=None):
     n = _file_name(name)
     if not n:
         return _err('name must be the asset name, e.g. "slow_bloom" (lowercase a-z 0-9 _ -, max 40)', stage="check")
     mood, fp, mline, mreal = _meaning_args(intent)
-    script, err = vibe_script(n, code, strands, density, near, offset, mood, fp)
+    script, err = vibe_script(n, code, strands, density, near or "plaza", offset, mood, fp)
     again = f'call draw_curves again with the WHOLE code and the same name "{n}"'
     if err:
         return {"ok": False, "stage": "check", "error": err, "next": f"fix that and {again}",
                 "recap": LANGUAGE_RECAP}
     extra = _formula_extra_warnings(code, mreal, n, "draw_curves")
     d = _build(n, script, intent, "", place, force, views, tool="draw_curves", critique=False,
-               place_gate=_hold_until_clean("draw_curves", again, extra, VIBE_WARNING_TAG))
+               place_gate=_hold_until_clean("draw_curves", again, extra, VIBE_WARNING_TAG),
+               **_spot_args(near, offset))
     d["meaning"] = mline
     return _formula_result(d, n, "draw_curves", VIBE_ERROR_TAG, VIBE_WARNING_TAG, extra, again)
 
@@ -2141,7 +2424,7 @@ def formula_text(d):
 
 @server.tool(description=DRAW_CURVES_DOC)
 def draw_curves(name: str, code: str, strands: int, intent: str, density: float | None = None,
-                near: str = "plaza", offset: list | str | None = None, place: bool = False,
+                near: str = "", offset: list | str | None = None, place: bool = False,
                 force: bool = False) -> str:
     return formula_text(_draw_curves(name, code, strands, intent, density, near, offset, place, force))
 
@@ -2235,27 +2518,28 @@ def fractal_script(name, code, copies, depth, levels="all", density=None, near="
                                  fingerprint=_clean_fp(fingerprint)), None
 
 
-def _grow_fractal(name, code, copies, depth, intent="", levels="all", density=None, near="plaza", offset=None,
+def _grow_fractal(name, code, copies, depth, intent="", levels="all", density=None, near="", offset=None,
                   place=False, force=False, views=None):
     n = _file_name(name)
     if not n:
         return _err('name must be the asset name, e.g. "frost_rule" (lowercase a-z 0-9 _ -, max 40)', stage="check")
     mood, fp, mline, mreal = _meaning_args(intent)
-    script, err = fractal_script(n, code, copies, depth, levels, density, near, offset, mood, fp)
+    script, err = fractal_script(n, code, copies, depth, levels, density, near or "plaza", offset, mood, fp)
     again = f'call grow_fractal again with the WHOLE code and the same name "{n}"'
     if err:
         return {"ok": False, "stage": "check", "error": err, "next": f"fix that and {again}",
                 "recap": LANGUAGE_RECAP}
     extra = _formula_extra_warnings(code, mreal, n, "grow_fractal")
     d = _build(n, script, intent, "", place, force, views, tool="grow_fractal", critique=False,
-               place_gate=_hold_until_clean("grow_fractal", again, extra, VIBE_WARNING_TAG))
+               place_gate=_hold_until_clean("grow_fractal", again, extra, VIBE_WARNING_TAG),
+               **_spot_args(near, offset))
     d["meaning"] = mline
     return _formula_result(d, n, "grow_fractal", VIBE_ERROR_TAG, VIBE_WARNING_TAG, extra, again)
 
 
 @server.tool(description=GROW_FRACTAL_DOC)
 def grow_fractal(name: str, code: str, copies: int, depth: int, intent: str, levels: str = "all",
-                 density: float | None = None, near: str = "plaza", offset: list | str | None = None,
+                 density: float | None = None, near: str = "", offset: list | str | None = None,
                  place: bool = False, force: bool = False) -> str:
     return formula_text(_grow_fractal(name, code, copies, depth, intent, levels, density, near, offset, place,
                                       force))
@@ -2274,14 +2558,14 @@ BUILD_SDF_DOC = (
     "user's words: mood_* and meaning(k) work here too (see draw_curves). Vocabulary: "
     "everything draw_curves has, plus sdSphere sdBox sdRoundBox sdEllipsoid sdCylinder sdCone sdCapsule "
     "sdTorus sdOctahedron, min max smin smax smoothSubtract onion, twist bend repeat repeatLimited. "
-    "bounds = [[x0, y0, z0], [x1, y1, z1]], a box a little larger than the form. near / offset = where "
-    "(landmark from describe_world, [x, 0, z] m). render = \"shader\" (smooth live surface, default) | "
+    "bounds = [[x0, y0, z0], [x1, y1, z1]], a box a little larger than the form. near / offset = where, "
+    "as in draw_curves (a free spot is picked). render = \"shader\" (smooth live surface, default) | "
     "\"mesh\" | \"both\". Returns an image line (MEDIA:...) and fix-it errors or warnings; place=true puts "
     f"it in the world once the warnings are fixed (round {MAX_VIBE_ROUNDS} places it as it is).")
 
 
 @server.tool(description=BUILD_SDF_DOC)
-def build_sdf(name: str, formula: str, bounds: list | str, intent: str, brief: str = "", near: str = "plaza",
+def build_sdf(name: str, formula: str, bounds: list | str, intent: str, brief: str = "", near: str = "",
               offset: list | str | None = None, render: str = "shader", color: str = "#b0b8c8",
               place: bool = False, force: bool = False) -> str:
     return formula_text(_build_sdf(name, formula, bounds, intent, brief, near, offset, render, color, place,

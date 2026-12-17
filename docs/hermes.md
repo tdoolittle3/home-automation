@@ -208,7 +208,8 @@ check it out in the `~/src/hermes-agent` clone, rebuild the image, `up -d`, then
   [docs/world.md "Hermes: worldsmith"](world.md#hermes-worldsmith)) exposes
   `mcp__worldsmith__*` — **draw_curves** (vibe mode) and **build_sdf** (one
   intricate solid from a distance field), describe_world, list_assets,
-  get_asset, remove_asset, restore_asset — and the `world-builder` skill (one
+  get_asset, move_asset, spread_assets (re-place pieces without rebuilding
+  them), remove_asset, restore_asset — and the `world-builder` skill (one
   ~8 KB SKILL.md, no reference files; SOUL.md makes `skill_view` the first
   step, and the rules also lead the tool descriptions because Hermes skipped
   the skill in every traced run) is the whole card: the agent starts with a

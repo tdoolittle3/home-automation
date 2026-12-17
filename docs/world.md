@@ -246,7 +246,7 @@ clients only report hits.
 | `WORLD_GC_INTERVAL_S` | `3600` | how often GC runs (also at startup and after each destroy) |
 | `WORLD_BLOB_GRACE_S` | `3600` | an unreferenced [blob](#storage-blobs) younger than this survives GC |
 | `WORLD_MAX_BODY_BYTES` | `4194304` | spec / blob request body limit |
-| `WORLD_MAX_TRIANGLES` / `_INSTANCES` / `_DRAWN` | `400000` / `20000` / `2000000` | [world budgets](#budgets) |
+| `WORLD_MAX_TRIANGLES` / `_INSTANCES` / `_DRAWN` | `800000` / `20000` / `2000000` | [world budgets](#budgets) |
 
 **Threat model of the open hit endpoint.** Phones walking the world don't
 have `WORLD_TOKEN`, so `/hit` is the one write without it. It can only
@@ -675,10 +675,13 @@ v1 capped parts at 64. v2 caps what actually costs a phone, per asset
 | drawn triangles | 300 000 (copies × their shape) | per-frame vertex work |
 | dynamic colliders | 256 | a `dynamic` body with thousands of colliders is slow to simulate |
 
-World-wide soft caps (env, see [Shooting](#shooting) table): 400 000 unique
-triangles, 20 000 instances, 2 000 000 drawn triangles across everything
+World-wide soft caps (env, see [Shooting](#shooting) table): 800 000 unique
+triangles (400 000 until 2026-12; a curve piece is ~15 000, the older ones
+~48 000), 20 000 instances, 2 000 000 drawn triangles across everything
 standing. A write that would cross one is refused with the numbers; the
-world itself still loads. `/api/validate`, the write responses and
+world itself still loads. Only a write that ADDS counts: replacing an asset
+with one that is no bigger (a move) and a soft delete always pass, also in
+a world that is over a cap, so the agent can still tidy up there. `/api/validate`, the write responses and
 `/api/describe` report `triangles`, `instances` and `drawn_triangles`, and
 describe has `limits` and `totals`.
 
@@ -1478,6 +1481,40 @@ SKILL.md card as system prompt, checks fed back): round 1 (vocabulary only)
 techniques, required radius) left the axis; round 3 (irregular wobble) the
 best looks (13-33 bulges per strand); round 4 (`t` in the phases) 10/10
 valid and all animated, some compact. 30-200 s of model time each.
+
+## Where things go
+
+Two failures from a 2026-12-03 Telegram session, both fixed in worldsmith
+(no change to the spec or the client):
+
+- **Every build landed on the same spot.** The formula tools defaulted to
+  `near: plaza` with no offset, which the server resolves to one point at
+  the plaza's edge, so pieces stood inside each other. Now a build that
+  names no `offset` gets a free spot: worldsmith reads `/api/describe`,
+  takes every standing asset's footprint (its `bbox` on the ground plane)
+  and walks outward from the landmark in 2 m rings, +X first, to the first
+  place where the new footprint keeps `WORLDSMITH_PLACE_GAP` (2 m) from all
+  of them and stays out of every landmark's disc. The first piece in an
+  empty world still stands at the plaza's edge. An `offset` the agent gives
+  is used as given. Building the same name again (the fix-it rounds, or a
+  later change) keeps the spot the piece stands on, unless a `near` is
+  named.
+- **"Move it" meant remove + rebuild.** There was no way to move anything,
+  so the agent removed pieces and tried to invent them again, usually
+  failing. Two tools now change only `placement`; parts, blobs and
+  `created_by` are untouched, and they work on any piece (a move is undone
+  by moving back):
+
+| Tool | What |
+|---|---|
+| `move_asset(name, near, offset, at, height, rotate_y)` | name alone: the nearest free spot (un-stacks it). `near`: a free spot by that landmark. `at` `[x, z]` or `near` + `offset`: exactly there (the result lists `overlaps` if it now stands in something). `height`: metres above the ground. `rotate_y`: degrees. Coordinates are the footprint centre, as `describe_world` reports them |
+| `spread_assets(names, gap)` | every piece that stands inside or within `gap` m of another is moved to its nearest free spot; larger pieces keep their place. `names` limits which may move |
+
+A moved piece is stored as `placement: {at: [x, z]}` (+ `offset: [0, h, 0]`
+for a height, + `rotate_y`). The descriptions lead with "nothing is
+rebuilt, never remove + rebuild", because Hermes's tool search shows the
+first 500 characters only; the server instructions, `describe_world`'s
+notes, the skill and SOUL.md say the same.
 
 ## Deploy
 
