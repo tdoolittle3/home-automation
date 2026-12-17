@@ -75,7 +75,7 @@ const BLOB_CACHE_MAX = 32 * 1024 * 1024; // parsed blobs kept in memory, by JSON
 // World-wide soft caps on top of the per-asset LIMITS: a write that would
 // push the standing world past one is refused (the world still loads).
 const WORLD_MAX = {
-  triangles: num(process.env.WORLD_MAX_TRIANGLES, 400_000),
+  triangles: num(process.env.WORLD_MAX_TRIANGLES, 800_000),
   instances: num(process.env.WORLD_MAX_INSTANCES, 20_000),
   drawn: num(process.env.WORLD_MAX_DRAWN, 2_000_000),
 };
@@ -471,14 +471,20 @@ function check(spec) {
 
 // World-wide soft caps (WORLD_MAX): would the standing world, with `name`
 // replaced by `resolved`, go over one? Assets already over stay; only a
-// write that adds to an exceeded total is refused.
+// write that adds to an exceeded total is refused. Replacing an asset with
+// one that is no bigger (moving it: same parts, new placement) adds
+// nothing, so it passes even in a world that is over a cap.
 function worldBudgetErrors(name, resolved) {
   const sum = { triangles: 0, instances: 0, drawn: 0 };
-  for (const a of state.assets) if (a.name !== name) for (const k in sum) sum[k] += a.stats[k];
+  let was = null;
+  for (const a of state.assets) {
+    if (a.name === name) was = a.stats;
+    else for (const k in sum) sum[k] += a.stats[k];
+  }
   const errs = [];
   for (const k in sum) {
     const after = sum[k] + resolved.stats[k];
-    if (after > WORLD_MAX[k] && resolved.stats[k] > 0)
+    if (after > WORLD_MAX[k] && resolved.stats[k] > (was ? was[k] : 0))
       errs.push(
         `${name}: the world would hold ${after} ${k === 'drawn' ? 'drawn triangles' : k} (world cap ${WORLD_MAX[k]}; this asset adds ${resolved.stats[k]}). Simplify it, or remove something first (GET /api/describe shows totals and per-asset counts)`,
       );
@@ -490,6 +496,7 @@ function worldBudgetErrors(name, resolved) {
 function checkWrite(spec) {
   const { errors, resolved } = check(spec);
   if (errors.length) throw invalid(errors);
+  if (spec.destroyed) return resolved; // not built, so it uses no budget (removing must always work)
   const over = worldBudgetErrors(spec.name, resolved);
   if (over.length) throw invalid(over);
   return resolved;

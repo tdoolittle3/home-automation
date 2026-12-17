@@ -8,6 +8,7 @@ server is exercised end to end by hand (PR notes), and by its own tests.
 import hashlib
 import base64
 import json
+import math
 import os
 import subprocess
 import sys
@@ -43,6 +44,9 @@ class FakeWorld:
         self.runner_down = False
         self.embeds = []  # text lists sent to the meaning (CLIP text) service
         self.embed_down = False
+        self.sizes = {}  # asset name -> [w, h, d]; 1 m cubes otherwise
+        self.landmarks = {"plaza": {"at": [0, 0], "radius": 3.5, "kind": "plaza"},
+                          "pond": {"at": [12, -8], "radius": 5, "kind": "pond"}}
 
     @staticmethod
     def errors(spec):
@@ -54,7 +58,19 @@ class FakeWorld:
         return errs
 
     def summary(self, spec):
-        return {"parts": len(spec["parts"]), "body": "static", "at": [0, 0, 0], "size": [1, 1, 1]}
+        """Position and footprint as server.mjs resolves a placement (spec.js
+        resolveSpec): landmark + offset (its edge + 2 m without one), or at."""
+        pl = spec.get("placement") or {}
+        if "near" in pl:
+            lm = self.landmarks.get(pl["near"], self.landmarks["plaza"])
+            off = pl.get("offset") or [lm["radius"] + 2, 0, 0]
+            at = [lm["at"][0] + off[0], off[1], lm["at"][1] + off[2]]
+        else:
+            off = pl.get("offset") or [0, 0, 0]
+            at = [pl.get("at", [0, 0])[0] + off[0], off[1], pl.get("at", [0, 0])[1] + off[2]]
+        w, h, d = self.sizes.get(spec.get("name"), [1, 1, 1])
+        return {"parts": len(spec["parts"]), "body": "static", "at": at, "size": [w, h, d],
+                "bbox": {"min": [at[0] - w / 2, at[1], at[2] - d / 2], "max": [at[0] + w / 2, at[1] + h, at[2] + d / 2]}}
 
     def runner(self, body):
         """The worldgen-runner: by default the script 'writes' a valid spec
@@ -112,8 +128,8 @@ class FakeWorld:
             return httpx.Response(200, json={"version": 1, "world": {"assets": list(self.assets.values())}})
         if path == "/api/describe":
             return httpx.Response(200, json={
-                "landmarks": [{"name": "plaza", "kind": "plaza", "at": [0, 0], "radius": 3.5}],
-                "assets": [{"name": n, "role": a.get("role"), "at": [0, 0, 0], "size": [1, 1, 1],
+                "landmarks": [{"name": k, **lm} for k, lm in self.landmarks.items()],
+                "assets": [{"name": n, "role": a.get("role"), **self.summary(a),
                             **({"created_by": a["created_by"]} if a.get("created_by") else {})}
                            for n, a in self.assets.items() if not a.get("destroyed")],
                 "destroyed": [{"name": n} for n, a in self.assets.items() if a.get("destroyed")],
@@ -154,7 +170,7 @@ class FakeWorld:
                     return httpx.Response(404, json={"error": f'no asset "{name}"'})
                 spec = self.assets[name]
                 return httpx.Response(200, json={"ok": True, "spec": spec, "summary": {
-                    **self.summary(spec), "triangles": 6184, "bbox": {"min": [0, 0, 0], "max": [1, 1, 1]}}})
+                    **self.summary(spec), "triangles": 6184}})
             if not authed:
                 return httpx.Response(401, json={"error": "token"})
             if name not in self.assets:
@@ -207,7 +223,8 @@ def test_parse_spec_is_lenient_about_strings_and_wrapping():
 def test_describe_is_compact_and_marks_own_assets(world):
     world.assets["mine"] = mailbox("mine", created_by="hermes")
     d = ws.describe_world()
-    assert d["landmarks"] == [{"name": "plaza", "kind": "plaza", "at": [0, 0], "radius": 3.5}]
+    assert d["landmarks"][0] == {"name": "plaza", "kind": "plaza", "at": [0, 0], "radius": 3.5}
+    assert [lm["name"] for lm in d["landmarks"]] == ["plaza", "pond"]
     by = {a["name"]: a for a in d["assets"]}
     assert by["mine"]["yours"] is True and "yours" not in by["lamp_post"]
     assert ws.list_assets()["yours"] == ["mine"]
@@ -1068,9 +1085,10 @@ def test_tool_surface_is_formula_only():
     import asyncio
     tools = {t.name: t for t in asyncio.run(ws.server.list_tools())}
     assert sorted(tools) == ["build_sdf", "describe_world", "draw_curves", "get_asset", "grow_fractal", "inspire",
-                             "list_assets", "remove_asset", "restore_asset"]
-    assert len(ws.server.instructions) < 1300  # Hermes reads it with every turn's tool list
-    for must in ("skill_view", "`if` blocks", "ONE `return`", "MEANING", "execute_code"):
+                             "list_assets", "move_asset", "remove_asset", "restore_asset", "spread_assets"]
+    assert len(ws.server.instructions) < 1450  # Hermes reads it with every turn's tool list
+    for must in ("skill_view", "`if` blocks", "ONE `return`", "MEANING", "execute_code", "move_asset",
+                 "never remove + rebuild"):
         assert must in ws.server.instructions, must
 
 
@@ -1355,3 +1373,186 @@ def test_grow_fractal_runs_and_places_when_clean(world):
 def test_inspire_knows_the_fractal_rules():
     text = ws.inspire("grow_fractal", 5)
     assert text.count("\n- ") == 5 and "grow_fractal" in text
+
+
+# ---------------------------------------------------------------- where things go
+
+def stand(world, name, at, size=(1, 1, 1), **kw):
+    """Put an asset straight into the fake world at footprint centre `at`."""
+    world.assets[name] = {"name": name, "placement": {"at": list(at)},
+                          "parts": [{"id": "a", "shape": "box", "size": [1, 1, 1]}], **kw}
+    world.sizes[name] = list(size)
+
+
+def rect_of(world, name):
+    return ws._rect(world.summary(world.assets[name]))
+
+
+def clear_of_all(world, gap=ws.PLACE_GAP):
+    names = [n for n, a in world.assets.items() if not a.get("destroyed")]
+    return all(not ws._touch(rect_of(world, a), rect_of(world, b), gap - 0.11)  # spots are rounded to 0.1 m
+               for i, a in enumerate(names) for b in names[i + 1:])
+
+
+def test_free_spot_starts_on_the_x_side_and_walks_outward():
+    assert ws.free_spot(1, 1, [0, 0], [], [], start_r=6) == [6.0, 0.0]
+    taken = [[4, -2, 8, 2]]
+    spot = ws.free_spot(1, 1, [0, 0], taken, [([0, 0], 3.5)], start_r=6)
+    r = [spot[0] - 1, spot[1] - 1, spot[0] + 1, spot[1] + 1]
+    assert not ws._touch(r, taken[0], ws.PLACE_GAP - 0.11) and not ws._in_disc(r, [0, 0], 3.5)
+    assert math.hypot(*spot) < 9  # still by the landmark, not across the map
+    # nowhere left: one rect covers the whole world
+    assert ws.free_spot(1, 1, [0, 0], [[-300, -300, 300, 300]], []) is None
+    # never outside the world's placement limit
+    far = ws.free_spot(5, 5, [198, 0], [], [], start_r=0)
+    assert abs(far[0]) + 5 <= ws.WORLD_HALF
+
+
+def test_builds_without_an_offset_do_not_stack(world):
+    """Every build used to land on the same spot by the plaza."""
+    del world.assets["lamp_post"]
+    for k in range(5):
+        world.sizes[f"piece_{k}"] = [6, 8, 6]
+        text = ws.draw_curves(f"piece_{k}", MEANING + VIBE_CODE, 3, intent="x", place=True)
+        assert "PLACED in the world at x=" in text, text
+    assert len(world.assets) == 5 and clear_of_all(world)
+    first = world.assets["piece_0"]["placement"]
+    assert first == {"near": "plaza", "offset": [8.5, 0, 0.0]}, first  # plaza edge 3.5 + gap 2 + half 3
+    for a in world.assets.values():  # the plaza itself stays clear
+        assert not ws._in_disc(ws._rect(world.summary(a)), [0, 0], 3.5)
+
+
+def test_a_build_by_another_landmark_goes_there(world):
+    world.sizes["by_pond"] = [4, 4, 4]
+    ws.draw_curves("by_pond", MEANING + VIBE_CODE, 3, intent="x", near="pond", place=True)
+    pl = world.assets["by_pond"]["placement"]
+    assert pl["near"] == "pond" and pl["offset"] == [9.0, 0, 0.0], pl  # pond radius 5 + gap 2 + half 2
+
+
+def test_an_offset_from_the_agent_is_kept_as_given(world):
+    world.runner_reply = lambda b: {"ok": True, "spec_json": json.dumps(mailbox(b["name"])), "stdout": ""}
+    ws.draw_curves("exact_one", MEANING + VIBE_CODE, 3, intent="x", offset=[3, 0, 2], place=True)
+    assert world.assets["exact_one"]["placement"] == {"near": "plaza", "offset": [3, 0, 2]}
+    assert not any(c[1] == "/api/describe" for c in world.calls)
+
+
+def test_a_rebuild_stays_where_the_piece_stands(world):
+    """The same name again replaces the build; it must not hop back to the plaza."""
+    ws.draw_curves("mover", MEANING + VIBE_CODE, 3, intent="x", place=True)
+    assert ws.move_asset("mover", at=[40, -30])["ok"]
+    ws.draw_curves("mover", MEANING + VIBE_CODE, 3, intent="x again", place=True)
+    assert world.assets["mover"]["placement"] == {"at": [40.0, -30.0]}
+    # ... unless a place is named
+    ws.draw_curves("mover", MEANING + VIBE_CODE, 3, intent="x", near="pond", place=True)
+    assert world.assets["mover"]["placement"]["near"] == "pond"
+
+
+def test_move_asset_keeps_the_piece_and_changes_only_the_placement(world):
+    stand(world, "calm_current", [5.5, 0], size=[8, 6, 8], created_by="probe",
+          parts=[{"id": "tube", "shape": "mesh", "blob": "ab" * 32}])
+    before = json.dumps(world.assets["calm_current"]["parts"])
+    r = ws.move_asset("calm_current", at=[30, -12])
+    assert r["ok"] and r["from"] == [5.5, 0.0] and r["to"] == [30.0, -12.0], r
+    a = world.assets["calm_current"]
+    assert json.dumps(a["parts"]) == before and a["created_by"] == "probe" and "destroyed" not in a
+    assert a["placement"] == {"at": [30.0, -12.0]}
+    methods = [c[0] for c in world.calls if c[1] == "/api/assets/calm_current"]
+    assert methods.count("PUT") == 1 and "DELETE" not in methods and "POST" not in methods
+
+
+def test_move_asset_by_a_landmark_picks_a_free_spot(world):
+    stand(world, "a", [9, -8, ], size=[4, 4, 4])
+    stand(world, "b", [40, 40], size=[4, 4, 4])
+    r = ws.move_asset("b", near="pond")
+    assert r["ok"] and "overlaps" not in r and clear_of_all(world), r
+    assert math.hypot(r["to"][0] - 12, r["to"][1] + 8) < 16
+    assert not ws._in_disc(rect_of(world, "b"), [12, -8], 5)
+    # an exact offset is taken as given, even into something: it says so
+    r = ws.move_asset("b", near="pond", offset=[-3, 0, 0])
+    assert r["to"] == [9.0, -8.0] and r["overlaps"] == ["a"] and "nearest free spot" in r["next"], r
+    # the name alone un-stacks it
+    r = ws.move_asset("b")
+    assert r["ok"] and clear_of_all(world), r
+    assert ws.move_asset("b")["note"].startswith("it already stands clear")
+
+
+def test_move_asset_height_and_turn_leave_the_spot(world):
+    stand(world, "kite", [20, 20])
+    r = ws.move_asset("kite", height=10, rotate_y=45)
+    assert r["ok"] and r["to"] == [20.0, 20.0] and r["height"] == 10.0, r
+    assert world.assets["kite"]["placement"] == {"at": [20.0, 20.0], "offset": [0, 10.0, 0], "rotate_y": 45.0}
+    ws.move_asset("kite", at=[0, 30])  # height and turn survive a later move
+    assert world.assets["kite"]["placement"] == {"at": [0.0, 30.0], "offset": [0, 10.0, 0], "rotate_y": 45.0}
+    ws.move_asset("kite", height=0)
+    assert "offset" not in world.assets["kite"]["placement"]
+
+
+def test_a_piece_raised_clear_above_another_does_not_count_as_stacked(world):
+    del world.assets["lamp_post"]
+    stand(world, "ground", [20, 20], size=[4, 3, 4])
+    stand(world, "floater", [20, 20], size=[4, 3, 4])
+    assert ws.move_asset("floater", height=10)["ok"]
+    world.calls.clear()
+    assert "overlaps" not in ws.move_asset("floater", rotate_y=20)
+    assert ws.spread_assets()["moved"] == []
+    r = ws.move_asset("floater", height=0)  # back down into the other one: it says so
+    assert r["overlaps"] == ["ground"], r
+    assert [m["name"] for m in ws.spread_assets()["moved"]] == ["ground"]
+    assert clear_of_all(world)
+
+
+@pytest.mark.parametrize("kw, needle", [
+    ({"near": "nowhere"}, "is not a landmark (have: plaza, pond)"),
+    ({"at": [500, 0]}, "outside the world"),
+    ({"at": "over there"}, "at must be [x, z]"),
+    ({"offset": [1, 0, 1]}, "offset needs near"),
+    ({"height": "high"}, "height must be a number"),
+])
+def test_move_asset_explains_bad_input(world, kw, needle):
+    r = ws.move_asset("lamp_post", **kw)
+    assert r["ok"] is False and needle in r["error"], r
+    assert not any(c[0] == "PUT" for c in world.calls)
+
+
+def test_move_asset_wants_a_standing_piece(world, monkeypatch):
+    assert "no asset" in ws.move_asset("ghost")["error"]
+    world.assets["lamp_post"]["destroyed"] = {"at": "2026-12-01T00:00:00.000Z"}
+    assert "restore_asset" in ws.move_asset("lamp_post", at=[9, 9])["error"]
+    monkeypatch.setattr(ws, "WORLD_TOKEN", "")
+    assert "writes are disabled" in ws.move_asset("lamp_post", at=[9, 9])["error"]
+
+
+def test_spread_assets_unstacks_a_pile_without_removing_anything(world):
+    """The 2026-12-03 session: seven pieces on one spot, "spread them out"."""
+    del world.assets["lamp_post"]
+    for k in range(7):
+        stand(world, f"pile_{k}", [5.5, 0], size=[8 - k, 6, 8 - k])
+    stand(world, "loner", [-60, 60], size=[3, 3, 3])
+    r = ws.spread_assets()
+    assert r["ok"] and len(r["moved"]) == 6 and r["stayed"] == 2, r
+    assert "pile_0" not in [m["name"] for m in r["moved"]]  # the largest keeps its place
+    assert clear_of_all(world) and len(world.assets) == 8
+    assert not any(a.get("destroyed") for a in world.assets.values())
+    assert not any(c[0] in ("DELETE", "POST") for c in world.calls)
+    for m in r["moved"]:  # nobody was sent across the map
+        assert math.hypot(m["to"][0] - 5.5, m["to"][1]) < 40, m
+    again = ws.spread_assets()
+    assert again["moved"] == [] and "already stand clear" in again["next"]
+
+
+def test_spread_assets_moves_only_the_named_ones(world):
+    del world.assets["lamp_post"]
+    stand(world, "big", [10, 10], size=[2, 2, 2])
+    stand(world, "small", [10, 10], size=[1, 1, 1])
+    r = ws.spread_assets(names='["big"]')  # a model may send the list as text
+    assert [m["name"] for m in r["moved"]] == ["big"] and clear_of_all(world), r
+    assert world.assets["small"]["placement"] == {"at": [10, 10]}
+    assert "not standing in the world: nope" in ws.spread_assets(names=["nope"])["error"]
+
+
+@pytest.mark.parametrize("tool", ["move_asset", "spread_assets"])
+def test_moving_tools_say_never_rebuild_up_front(tool):
+    import asyncio
+    desc = {t.name: t for t in asyncio.run(ws.server.list_tools())}[tool].description
+    head = desc[:ws.SEARCH_PREVIEW_CHARS]
+    assert "as it is" in head and "rebuil" in head and len(desc) < 700, desc

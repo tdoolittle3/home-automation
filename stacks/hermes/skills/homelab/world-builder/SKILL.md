@@ -1,7 +1,7 @@
 ---
 name: world-builder
 description: Make things in the household's low-poly 3D world (the walkable game world at 192.168.0.13:8770) — "make something calm by the pond", "add an energetic tangle", "remove that" — with the worldsmith tools (mcp__worldsmith__*). Everything you make there is YOUR OWN maths, either a flowing, animated sculpture of tubes from your parametric functions curve(i, s) and radius(i, s) (mcp__worldsmith__draw_curves), or one intricate solid from a distance field sdf(p) (mcp__worldsmith__build_sdf). Not for Home Assistant devices, real-world objects or the cameras.
-version: 7.0.0
+version: 7.1.0
 author: homelab
 license: MIT
 platforms: [linux]
@@ -34,8 +34,8 @@ functions, told apart by their index `i`. Think fluid, wavy, alive.
    `code` = your comments + the functions; `strands` 1..16; `intent` =
    the user's words. Optional: `density` 0..1 (0 wire-thin, 1 packed;
    "sparse", "airy" ~0.2, "dense", "heavy" ~0.8; leave out to keep your own
-   radius), `near`, `offset` [x, 0, z] m. The tools are deferred: call them
-   through `tool_call` with the exact name (`tool_search` finds them).
+   radius), `near` (a free spot there is picked). The tools are deferred:
+   call them through `tool_call` with the exact name (`tool_search`).
 5. It returns an image line (MEDIA:...): put it on its own line in your
    reply, and a `shape meter` line of numbers (waves per axis, bending
    variety, bulges, sway) to steer by. An ERROR means nothing was built:
@@ -47,6 +47,8 @@ functions, told apart by their index `i`. Think fluid, wavy, alive.
    is. Never say it is placed or moving unless the result says PLACED. The
    same name again replaces your own earlier build; `remove_asset` /
    `restore_asset` undo.
+7. To move, raise, turn or spread out pieces: `move_asset` /
+   `spread_assets`. Never remove and rebuild a piece to move it.
 
 ## Meaning first
 

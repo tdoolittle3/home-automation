@@ -644,3 +644,27 @@ test('world budget: a write that would push the world past a soft cap is refused
     stop(s);
   }
 });
+
+test('world budget: in a world already over a cap, moving or removing an asset still works; growing does not', async () => {
+  const row = (name, count, at = [40, 40]) => ({ name, placement: { at }, parts: [{ id: 'p', shape: 'box', size: [0.5, 0.5, 0.5], repeat: { mode: 'linear', count, step: [1, 0, 0] } }] });
+  // 120 instances standing under a cap of 100 (the cap was lowered, or assets were restored past it)
+  const s = await startServer({ WORLD_TOKEN: TOKEN, WORLD_MAX_INSTANCES: '100' }, { name: 't', landmarks: {}, assets: [row('r1', 60), row('r2', 60)] });
+  try {
+    const put = (name, body) => fetch(`${s.base}/api/assets/${name}`, { method: 'PUT', body: json(body), headers: auth });
+    // same parts, new placement: adds nothing
+    let r = await put('r1', row('r1', 60, [-20, 10]));
+    assert.equal(r.status, 200);
+    assert.deepEqual((await r.json()).summary.at, [-20, 0, 10]);
+    // smaller is fine too; bigger is refused
+    assert.equal((await put('r1', row('r1', 50))).status, 200);
+    r = await put('r1', row('r1', 55));
+    assert.equal(r.status, 400);
+    assert.match((await r.json()).errors.join(' '), /world would hold 115 instances \(world cap 100/);
+    // a soft delete (how worldsmith removes) is never a budget question
+    r = await put('r2', { ...row('r2', 60), destroyed: { at: new Date().toISOString(), by: 'hermes' } });
+    assert.equal(r.status, 200);
+    assert.equal((await (await fetch(`${s.base}/api/describe`)).json()).totals.instances, 50);
+  } finally {
+    stop(s);
+  }
+});
