@@ -62,6 +62,23 @@ Layout on the box: `/opt/vision/venv` (uv Python 3.12 + paho-mqtt; Phase 2 adds 
 table in the DB — queue survives restarts, event jobs outrank sweep jobs, failures retry on a
 backoff then park as `error`.
 
+**Which cameras.** `[frigate] cameras` is the whole list the pipeline touches: those cameras are
+swept, their MQTT events are taken, and only they appear on the web view, in captions and in
+the agent's tools. The indoor camera (`simplicam`) was taken out on 2026-12-16 — Frigate still
+records it; vision ignores it. See [Dropping a camera](#dropping-a-camera).
+
+**Events Frigate announces but doesn't keep.** Frigate publishes an MQTT `end` for every track,
+then stores only some of them; for the rest its API answers 404 forever. The worker used to
+retry those for an hour and park them as `error` — 30 % of all Frigate events in a week. Now
+they get status `discarded`. The MQTT message says which they are: in a 30-minute listen
+(2026-12-16) every `end` with `has_clip` and `has_snapshot` both false was a 404 afterwards and
+every one with them true was stored, so those are marked `discarded` on arrival and nothing is
+fetched. As a backstop, an event Frigate still doesn't have `discard_after_secs` (120) after it
+ended is discarded too. The web view hides discarded events unless asked
+(`status: not kept by Frigate`), and the `events_discarded` counter on `:8098` counts them.
+Old rows are relabelled the same way on the first start after the change. `error` is left
+for real failures (ffmpeg, network), and the event page shows the error text.
+
 Verified at deploy (2026-10-20): a real driveway car event sampled to 2688×1520 frames
 (record-stream resolution — the whole point), sweep chunks each yield 1199 keyframes
 (1/s exactly) and take ~2 min of mostly-network time, and steady-state sweeping costs ~12 min
@@ -141,15 +158,69 @@ ViT-B/16 load in ~2 s and hold ~700 MiB VRAM):
   and comes through live. The registry is visible (and deletable per entry) on the web view's
   entities page; suppressed-detection totals show as `static_suppressed` in `:8098` counters.
 
-The web view groups an event's detections into one card per (entity, label) — best crop, count,
-time span, the member crops behind a disclosure — instead of a row per near-identical crop, and
-the event feed and the MCP `recent_events`/`search` results carry a composition line/field
-("person ×2 · car", with entity names where known) built the same way.
+Inside one **Frigate event** the per-batch rule is deliberately weaker than in the sweep. A
+clip of a few seconds can't tell scenery from someone standing still: re-running the detector on
+stored frames (2026-12-16) showed people at 0.91 confidence in every frame of a 4-second event,
+all masked as "static", leaving an event with frames and no detections — 29 % of Frigate events
+looked like that. So in an event batch nothing is masked unless the frames span
+`static_min_secs` (60), `static_exempt_labels` (people and animals) are never masked, and if
+everything still ends up masked the single best detection is kept so the event has a crop. The
+registry layer is unchanged: a Frigate event whose only object is the registered parked car
+still yields no detections, on purpose.
 
-Known rough edges: brief detect-only Frigate events can 404 from its API before the worker
-fetches them (they park as `error`; the sweep covers those spans anyway), and OpenAI CLIP
-weights must load as `ViT-B-16-quickgelu` — the plain variant silently uses the wrong
-activation.
+Known rough edge: OpenAI CLIP weights must load as `ViT-B-16-quickgelu` — the plain variant
+silently uses the wrong activation.
+
+## The web view (vision-web, :8099)
+
+[`webapp.py`](../snibbly/vision/webapp.py) + [`templates/`](../snibbly/vision/templates/),
+server-rendered, no auth (LAN/tailnet only). All times are shown in `[web] timezone`
+(America/Denver) — the box runs UTC, and the pages used to show that.
+
+* **Feed: one moment, one card.** Frigate raises an event per tracked object and the sweep adds
+  its own, so one person walking up the driveway used to be three or four cards. Events on the
+  same camera that start within `moment_gap_secs` (60) of each other are one card, showing the
+  best event's crop and caption, who was there across all of them ("person ×2 · car"), and an
+  "N events" badge. A moment stops growing after `moment_max_secs` (10 min), and an event Frigate
+  keeps open for hours (a tracked parked car) can't swallow the day.
+* **Navigation.** The feed is one day at a time — it opens on the newest day with events, with
+  earlier/later links that skip empty days and a date picker. Filters: camera, source, label,
+  tag, status, and a text search over the captions; a search (or a tag/entity filter) spans every
+  day, newest first, with day headings, unless a day is picked too. The summary line counts
+  moments and events and says how many discarded events are hidden.
+* **Cards without a crop** show the event's middle stored frame instead of a black box, with a
+  badge saying why there is no crop: *nothing detected*, *processing*, *failed* (hover for the
+  error) or *not kept by Frigate*. Cards the captioner called "Nothing notable." and cards with
+  nothing detected are dimmed.
+* **Event page.** Error text for failed events; the other events of the same moment; frame
+  thumbnails served scaled-down by `/thumb/…` (the stored frames are full camera resolution —
+  click for the original); detections grouped one row per (entity, label) — best crop, count,
+  time span, the member crops behind a disclosure. The feed and the MCP
+  `recent_events`/`search` results carry the same composition line ("person ×2 · car").
+* **Footage.** The page asks Frigate what it still has: the event's own clip, else a cut of the
+  continuous recordings over the event's time (this is also how sweep events get footage), else
+  a note that it has aged out. It plays in the page through `/clip/<event id>`, which streams
+  from Frigate via this server — so it works wherever the site does, including over the
+  tailnet, instead of linking to Frigate's LAN address. The driveway camera is H.265; a browser
+  that can't decode it gets a download link.
+
+## Dropping a camera
+
+Remove it from `[frigate] cameras` and restart the four services. From then on the worker
+ignores its MQTT events and stops sweeping it, the captioner skips it, and the web view and
+vision-mcp don't show or serve anything stored for it (pages, crops, frames, clips, search).
+Its data is still on disk; to delete it:
+
+```bash
+cd /opt/vision
+sudo -u vision venv/bin/python purge_camera.py simplicam           # dry run: counts only
+sudo -u vision venv/bin/python purge_camera.py simplicam --apply   # irreversible
+```
+
+[`purge_camera.py`](../snibbly/vision/purge_camera.py) removes the camera's events, frames,
+detections and tags, queued jobs, static-object and sweep bookkeeping, entities seen nowhere
+else, and its image directories. It refuses a camera that is still configured. The DB file
+keeps its size until a `VACUUM`.
 
 ## Captions (vision-captioner)
 

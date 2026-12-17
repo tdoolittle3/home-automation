@@ -2,6 +2,15 @@
 {% block title %}events — vision{% endblock %}
 {% block body %}
 <form class="filters" method="get" action="/">
+  {% if not searching %}
+  <span class="daynav">
+    {% if prev_day %}<a href="{{link(day=prev_day)}}" title="previous day with events">‹ earlier</a>{% else %}<span class="muted">‹ earlier</span>{% endif %}
+    <input type="date" name="day" value="{{f.day}}" max="{{today}}" onchange="this.form.submit()">
+    {% if next_day %}<a href="{{link(day=next_day)}}" title="next day with events">later ›</a>{% else %}<span class="muted">later ›</span>{% endif %}
+  </span>
+  {% else %}
+  <input type="date" name="day" value="" max="{{today}}" title="limit the search to one day" onchange="this.form.submit()">
+  {% endif %}
   <select name="camera"><option value="">camera: any</option>
     {% for c in cameras %}<option value="{{c}}" {{'selected' if f.camera==c}}>{{c}}</option>{% endfor %}
   </select>
@@ -14,34 +23,56 @@
   <select name="tag"><option value="0">tag: any</option>
     {% for t in tags %}<option value="{{t.id}}" {{'selected' if f.tag==t.id}}>{{t.name}}</option>{% endfor %}
   </select>
-  <button>filter</button>
-  {% if f.entity %}<span class="badge">entity #{{f.entity}} <a href="/">×</a></span>{% endif %}
+  <select name="status" title="events Frigate announced but did not keep are hidden unless asked for">
+    {% for v, name in [("", "status: kept events"), ("detected", "with detections"), ("empty", "nothing detected"), ("failed", "failed"), ("processing", "processing"), ("discarded", "not kept by Frigate"), ("all", "everything")] %}
+    <option value="{{v}}" {{'selected' if f.status==v}}>{{name}}</option>{% endfor %}
+  </select>
+  <input type="search" name="q" value="{{f.q}}" placeholder="search descriptions…" size="22">
+  {% if f.entity %}<input type="hidden" name="entity" value="{{f.entity}}">{% endif %}
+  <button>apply</button>
+  {% if f.camera or f.source or f.label or f.tag or f.status or f.q or f.entity or searching %}<a href="/">reset</a>{% endif %}
+  {% if f.entity %}<span class="badge">entity #{{f.entity}} <a href="{{link(entity=0)}}">×</a></span>{% endif %}
 </form>
 
+<p class="muted summary">
+  {{n_moments}} moment{{'' if n_moments == 1 else 's'}} from {{n_events}} event{{'' if n_events == 1 else 's'}}
+  {%- if searching %} · searching every day, newest first{% endif %}
+  {%- if hidden %} · {{hidden}} not kept by Frigate hidden (<a href="{{link(status='all')}}">show</a>){% endif %}
+</p>
+
+{% for heading, moments in days %}
+<h2 class="day">{{heading}} <span class="muted">({{moments|length}})</span></h2>
 <div class="grid">
-{% for e in events %}
-  <div class="card">
-    <a href="/event/{{e.id}}">
-      {% if e.thumb %}<img src="{{e.thumb|media}}" loading="lazy" alt="">{% else %}<img alt="">{% endif %}
+{% for m in moments %}
+  <div class="card{{' dim' if m.dim}}">
+    <a href="/event/{{m.lead.id}}">
+      {% if m.thumb %}<img src="{{m.thumb|media}}" loading="lazy" alt="">
+      {% elif m.frame %}<img class="frame" src="{{m.frame|thumb(300)}}" loading="lazy" alt="">
+      {% else %}<span class="noimg">{{state_labels.get(m.state, "no image")}}</span>{% endif %}
     </a>
     <div>
-      <span class="badge {{e.source}}">{{e.source}}</span>
-      <strong>{{e.label or "?"}}</strong> · {{e.camera}}
+      <strong>{{m.label or "?"}}</strong> · {{m.camera}}
+      {% if m.n > 1 %}<span class="badge count" title="events grouped into this moment">{{m.n}} events</span>{% endif %}
     </div>
-    <div class="muted">{{e.start_ts|dt}}
-      · {{((e.end_ts or e.start_ts) - e.start_ts)|round|int}}s · {{e.dets}} det</div>
-    {% if comp.get(e.id) %}<div class="muted">
-      {%- for lab, n in comp[e.id] %}{{lab}}{% if n > 1 %} ×{{n}}{% endif %}{{ " · " if not loop.last }}{% endfor -%}
+    <div class="muted">{{m.start|tm}} · {{(m.end - m.start)|dur}}
+      {% for s in m.sources %}<span class="badge {{s}}">{{s}}</span>{% endfor %}
+      {% if m.state != "ok" %}<span class="badge state-{{m.state}}"{% if m.error %} title="{{m.error}}"{% endif %}>{{state_labels[m.state]}}</span>{% endif %}
+    </div>
+    {% if m.comp %}<div class="muted">
+      {%- for lab, n in m.comp %}{{lab}}{% if n > 1 %} ×{{n}}{% endif %}{{ " · " if not loop.last }}{% endfor -%}
     </div>{% endif %}
-    {% if e.caption %}<div class="caption">{{e.caption}}</div>{% endif %}
+    {% if m.caption %}<div class="caption">{{m.caption}}</div>{% endif %}
   </div>
+{% endfor %}
+</div>
 {% else %}
   <p class="muted">No events match.</p>
 {% endfor %}
-</div>
 
-<p>
-  {% if page > 0 %}<a href="?camera={{f.camera}}&source={{f.source}}&label={{f.label}}&tag={{f.tag}}&entity={{f.entity}}&page={{page-1}}">« newer</a>{% endif %}
-  {% if events|length == 48 %}<a href="?camera={{f.camera}}&source={{f.source}}&label={{f.label}}&tag={{f.tag}}&entity={{f.entity}}&page={{page+1}}">older »</a>{% endif %}
+<p class="pager">
+  {% if not searching %}
+    {% if prev_day %}<a href="{{link(day=prev_day)}}">‹ earlier day</a>{% endif %}
+    {% if next_day %}<a href="{{link(day=next_day)}}">later day ›</a>{% endif %}
+  {% elif older_link %}<a href="{{older_link}}">older ›</a>{% endif %}
 </p>
 {% endblock %}

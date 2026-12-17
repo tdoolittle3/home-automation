@@ -19,13 +19,32 @@
           gap:12px; }
   .card { background:#1c2027; border:1px solid #2a2f38; border-radius:8px;
           padding:10px; }
-  .card img { width:100%; height:150px; object-fit:contain; background:#0e1013;
-              border-radius:4px; }
+  .card img, .card .noimg { width:100%; height:150px; object-fit:contain;
+              background:#0e1013; border-radius:4px; display:block; }
+  .card img.frame { object-fit:cover; }  /* whole-scene fallback, no crop */
+  .card .noimg { display:flex; align-items:center; justify-content:center;
+              color:#5d6572; font-size:13px; }
+  .card a { text-decoration:none; }
+  .card.dim { opacity:.5; } .card.dim:hover { opacity:1; }
   .muted { color:#8b93a1; font-size:13px; }
   .caption { font-size:14px; line-height:1.4; margin:6px 0; }
   .badge { display:inline-block; padding:1px 7px; border-radius:9px; font-size:12px;
            background:#2a3240; color:#a9c7ff; margin-right:4px; }
   .badge.sweep { background:#3a2f1c; color:#ffd599; }
+  .badge.count { background:#2b2440; color:#cdb8ff; }
+  .badge.state-empty, .badge.state-discarded, .badge.state-processing {
+           background:#2a2d33; color:#aab1bd; }
+  .badge.state-failed { background:#40201f; color:#ffb4ab; }
+  .notice { background:#1c2027; border:1px solid #2a2f38; border-left:3px solid #5d6572;
+            border-radius:5px; padding:8px 12px; max-width:900px; }
+  .notice.error { border-left-color:#e0635a; }
+  h2.day { border-bottom:1px solid #2a2f38; padding-bottom:4px; }
+  .daynav { display:inline-flex; gap:8px; align-items:center; }
+  .summary { margin:0 0 6px; }
+  .pager { display:flex; gap:18px; margin-top:18px; }
+  video.clip { width:100%; max-width:960px; aspect-ratio:16/9; max-height:70vh;
+               background:#000; border-radius:6px; display:block; }
+  .siblings { margin:0; padding-left:18px; }
   .chip { display:inline-block; padding:0 6px; border-radius:8px; font-size:12px;
           background:#223027; color:#9fd6ad; margin:1px; }
   input, select, button { background:#242a33; color:#d8dce2; border:1px solid #39414e;
@@ -35,7 +54,8 @@
   table { border-collapse:collapse; width:100%; }
   td, th { padding:6px 10px; border-bottom:1px solid #2a2f38; text-align:left;
            vertical-align:top; }
-  .filters { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:14px; }
+  .filters { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px;
+             align-items:center; }
   .thumbs img { height:96px; border-radius:4px; margin:2px; background:#0e1013; }
   h2 { margin:18px 0 10px; }
 </style>

@@ -4,25 +4,61 @@
 <h2>
   <span class="badge {{ev.source}}">{{ev.source}}</span>
   {{ev.label or "?"}} · {{ev.camera}}
+  {% if state != "ok" %}<span class="badge state-{{state}}">{{state_label}}</span>{% endif %}
 </h2>
 <p class="muted">
-  {{ev.start_ts|dt}} → {{ev.end_ts|dt}}
-  ({{((ev.end_ts or ev.start_ts) - ev.start_ts)|round|int}}s)
-  · status {{ev.status}}
-  {% if ev.top_score %}· top score {{"%.2f"|format(ev.top_score)}}{% endif %}
-  {% if clip %}· <a href="{{clip}}">frigate clip</a> <span class="muted">(while retained)</span>{% endif %}
+  {{ev.start_ts|dt}} → {{ev.end_ts|tm}}
+  ({{((ev.end_ts or ev.start_ts or 0) - (ev.start_ts or 0))|dur}})
+  {% if ev.top_score %}· Frigate score {{"%.2f"|format(ev.top_score)}}{% endif %}
+  {% if ev.start_ts %}· <a href="/?day={{ev.start_ts|isoday}}&camera={{ev.camera}}">that day on {{ev.camera}}</a>{% endif %}
 </p>
+
+{% if state == "failed" %}
+<p class="notice error"><strong>Fetching this event failed.</strong> {{ev.error or "No error was recorded."}}</p>
+{% elif state == "discarded" %}
+<p class="notice"><strong>Not kept by Frigate.</strong> {{ev.error or "Frigate announced this event but stored nothing for it."}}
+  Usually a track too brief or too faint for Frigate to keep; the recordings for that time may still be below.</p>
+{% elif state == "processing" %}
+<p class="notice">Still being fetched or analysed — check back in a minute.</p>
+{% elif state == "empty" %}
+<p class="notice">The frames were analysed and nothing was detected in them
+  (too faint for the detector, or only a registered static object such as a parked car).</p>
+{% endif %}
+
 {% if ev.caption %}<p class="caption">{{ev.caption}}
   <span class="muted">— {{ev.caption_model}}</span></p>{% endif %}
 
+{% if footage in ("event", "recordings") %}
+<h2>Footage {% if footage == "recordings" %}<span class="muted">(cut from the recordings)</span>{% endif %}</h2>
+<video class="clip" controls preload="none" src="/clip/{{ev.id}}"{% if poster %} poster="{{poster|thumb(540)}}"{% endif %}></video>
+<p class="muted">Player stays black? Some browsers can't play this camera's video format —
+  <a href="/clip/{{ev.id}}" download>download the clip</a> instead.</p>
+{% elif footage == "unreachable" %}
+<p class="notice">Couldn't reach Frigate to check for footage — try reloading.</p>
+{% else %}
+<p class="muted">Frigate no longer has footage for this time (its recordings have aged out); the frames below are what was kept.</p>
+{% endif %}
+
+{% if siblings %}
+<h2>Same moment <span class="muted">({{siblings|length}} other event{{'' if siblings|length == 1 else 's'}})</span></h2>
+<ul class="siblings">
+  {% for s in siblings %}
+  <li><a href="/event/{{s.id}}"><span class="badge {{s.source}}">{{s.source}}</span>
+    {{s.label or "?"}}</a>
+    <span class="muted">{{s.start_ts|tm}} · {{((s.end_ts or s.start_ts) - s.start_ts)|dur}} · {{s.dets}} det</span></li>
+  {% endfor %}
+</ul>
+{% endif %}
+
 {% if frames %}
-<h2>Frames <span class="muted">(first {{frames|length}})</span></h2>
+<h2>Frames <span class="muted">(first {{frames|length}}; click for full size)</span></h2>
 <div class="thumbs">
-  {% for fr in frames %}<a href="{{fr.path|media}}"><img src="{{fr.path|media}}" loading="lazy" alt=""></a>{% endfor %}
+  {% for fr in frames %}<a href="{{fr.path|media}}"><img src="{{fr.path|thumb(192)}}" loading="lazy" alt=""></a>{% endfor %}
 </div>
 {% endif %}
 
 <h2>Detections <span class="muted">({{groups|length}} distinct · {{ndets}} total)</span></h2>
+{% if groups %}
 <table>
   <tr><th>crop</th><th>what</th><th>seen</th><th>tags</th></tr>
   {% for g in groups %}{% set d = g.best %}
@@ -34,7 +70,7 @@
     </td>
     <td>
       {{g.n}}×
-      {% if g.n > 1 %}· {{g.first|dt}} → {{g.last|dt}}
+      {% if g.n > 1 %}· {{g.first|dt}} → {{g.last|tm}}
       <details><summary class="muted">crops ({{g.crops|length}}{% if g.n > g.crops|length %} of {{g.n}}{% endif %})</summary>
         <div class="thumbs">
           {% for cd in g.crops %}<a href="{{cd.crop_path|media}}"><img src="{{cd.crop_path|media}}" loading="lazy" alt=""></a>{% endfor %}
@@ -63,4 +99,7 @@
   </tr>
   {% endfor %}
 </table>
+{% else %}
+<p class="muted">None.</p>
+{% endif %}
 {% endblock %}
