@@ -26,7 +26,7 @@ port = 8097
 timezone = "America/Denver"             # snibbly runs UTC; queries and "night" are local
 night_start_hour = 21                   # night_only window for recent_events
 night_end_hour = 7
-web_base_url = "http://192.168.0.19:8099"   # event links handed to the agent
+web_base_url = "http://snibbly.tail0e6756.ts.net:8099"   # event links handed to the agent (tailnet name: they are for the owner to open)
 
 [storage]
 data_dir = "/opt/vision/data"
