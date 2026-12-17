@@ -1232,18 +1232,41 @@ acts on.
 ### Fit, density, parts
 
 - **Fit:** the piece is scaled so its box over the whole animation (8
-  sample times up to 11 s) is 10 m, centred, bottom on the ground. The
-  model never judges metres.
+  sample times up to 11 s) is `size` m (25 by default, 5..50; it was a
+  fixed 10 m until 2026-12-16), centred, bottom on the ground. The model
+  never judges metres; `size` is for "huge" or "small".
 - **density** (optional 0..1): rescales every radius by one factor so the
   tubes fill a target share of the box, log scale: 0 = 0.5 % (wire-thin),
   0.5 ~ 4 %, 1 = 30 % (packed); a tube never gets fatter than 15 % of the
   piece. Path and wobble pattern stay the model's. Left out = the model's own
   radius (probe outputs ranged 0.2 %..67 %).
-- **Parts:** one hidden, coarse `mesh` per strand (6 sides, ~3 k triangles
-  in all: collider, far level of detail, debris) and one **`flow` part**
-  (~12 k triangles, >= 32 samples, 8 or 16 sides per strand by thickness):
-  ~15 k a piece, so the 400 k world holds ~25 of them (it was ~48 k, and
-  the world filled up after 8).
+- **Parts:** one hidden `mesh` per strand (the strand's own sides, at
+  most ~3 k triangles in all: collider, far level of detail, debris) and
+  one **`flow` part** (~4 k triangles, 24..96 rings, 4 or 5 sides per
+  strand by thickness): ~7 k a piece. See [Low poly](#low-poly) for the
+  numbers before.
+
+### Low poly
+
+Since 2026-12-16 every curve and fractal piece is low poly and larger. The
+functions the model writes are unchanged; only how they are drawn is:
+
+| | before | now |
+|---|---|---|
+| sides per tube | 8 thin / 16 thick | 4 thin / 5 thick (thick = over 0.5 m); fractal sticks 4 (was 6) |
+| rings along a strand | 32..400 | 24..96 |
+| shading | smooth | flat: the flow part carries `facet: true` and build.js sets `flatShading`, so three derives one normal per triangle from screen-space derivatives and every facet of the moving tube catches the light on its own |
+| size | 10 m | 25 m, or the caller's `size` 5..50 |
+| triangles a piece | ~15 k (12 k live + 3 k stand-ins) | ~7 k (4 k + up to 3 k); fractals ~9 k (6 k + 3 k) |
+| live animation range | 90 m (45 on phones) | 180 m (90 on phones) |
+
+Facets come from the ratio of piece size to rings, so the same triangle
+count over a 25 m piece gives metre-sized facets. The stand-in meshes use
+the same sides and no more rings than the live tubes, so the far level of
+detail keeps the look. A `flow` part without `facet` (anything built
+before) still draws smooth. Distance fields (`build_sdf`) are not changed:
+their live surface is smooth, and the faceted route there is a static
+mesh.
 
 ### Flow parts (client)
 

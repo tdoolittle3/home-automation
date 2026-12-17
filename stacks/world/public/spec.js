@@ -472,6 +472,8 @@ function checkShape(errs, where, p, inOf) {
       if (p.repeat !== undefined) errs.push(`${where}: a flow part can't repeat`);
       if (p.meshes !== undefined && !(Array.isArray(p.meshes) && p.meshes.every((m) => typeof m === 'string' && ID.test(m))))
         errs.push(`${where}: meshes must list the ids of the parts that stand in for it`);
+      // facet: flat-shaded (low poly) instead of smooth; older parts have none
+      if (p.facet !== undefined && typeof p.facet !== 'boolean') errs.push(`${where}: facet must be true or false`);
       if (errs.length > before) return null;
       return done(flowTris(p), 0, 0);
     }

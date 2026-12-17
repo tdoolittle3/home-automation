@@ -31,8 +31,8 @@ MAX_COPIES, MAX_DEPTH, MAX_STRANDS = 8, 6, 256
 LEVELS = ("all", "leaves")
 EPS = 0.01                   # finite-difference step for each copy's scale (motif units)
 CHECK_SAMPLES = 32
-FLOW_TRIS = 12000            # all copies together (was 30 k; see vibe.FLOW_TRIS)
-SIDES = 6
+FLOW_TRIS = 6000             # all copies together (was 12 k, before that 30 k; see vibe.FLOW_TRIS)
+SIDES = 4                    # low poly: square sticks (was 6)
 MIN_SAMPLES = 6
 RESERVED_NAMES = ("curve", "radius", "color")
 

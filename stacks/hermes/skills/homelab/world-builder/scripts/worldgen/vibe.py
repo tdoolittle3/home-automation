@@ -33,15 +33,19 @@ from . import accel
 from . import sdf as F
 
 MAX_STRANDS = 16
-FIT = 10.0                  # metres: the largest side over the whole animation
+FIT = 25.0                  # metres: the largest side over the whole animation (10 until 2026-12-16)
+FIT_RANGE = (5.0, 50.0)     # what a caller may ask for
 MIN_RADIUS = 0.015          # metres after fitting: thinner (even 0) is drawn this thin
 DEFAULT_COLOR = "#c8d0e0"
-SIDES, SIDES_THICK, THICK = 8, 16, 0.2     # flow tube sides: thin / thick (> THICK m) strands
+# Low poly (docs/world.md "Low poly"): few flat sides and few rings, drawn
+# flat-shaded (the flow part's `facet`), so a piece reads as facets, not as
+# a smooth hose. Was 8 / 16 sides and 12 000 triangles.
+SIDES, SIDES_THICK, THICK = 4, 5, 0.5      # flow tube sides: thin / thick (> THICK m) strands
+MAX_SAMPLES = 96            # rings along a strand, at most
 # ~15 k a piece (was ~48 k): the world's 400 k triangle cap held only ~8 vibe
 # pieces, so evals and new builds were refused at placement (2026-12 A/B)
-FLOW_TRIS = 12000           # the animated template
+FLOW_TRIS = 4000            # the animated template
 STAND_TRIS = 3000           # the hidden stand-ins (colliders, shadow, far LOD)
-STAND_SIDES = 6
 FILL_SPARSE, FILL_DENSE = 0.005, 0.30      # tube volume / box at density 0 and 1
 MAX_RADIUS_FRAC = 0.15      # density never makes a tube fatter than this share of the piece
 ENVELOPE_T = (0.0, 0.7, 1.9, 3.1, 4.6, 6.2, 8.3, 11.0)  # times the fit box covers
@@ -467,7 +471,7 @@ STAND_GROUP = 64
 
 
 def parts(code, strands, density=None, size=FIT, animate=True, color=DEFAULT_COLOR, pid="vibe",
-          flow_tris=FLOW_TRIS, min_samples=32, sides=None):
+          flow_tris=FLOW_TRIS, min_samples=24, sides=None):
     """Asset parts for the functions (see the module docstring). animate=False
     gives visible full-resolution meshes only (no shader); the default gives
     hidden coarse stand-ins + one `flow` part. flow_tris / min_samples /
@@ -488,15 +492,16 @@ def parts(code, strands, density=None, size=FIT, animate=True, color=DEFAULT_COL
     thick = [bool(R0[k].max() > THICK) for k in range(n)]
     sides = [thick_sides if th else thin_sides for th in thick]
     per = sum((s * 2) for s in sides)  # triangles per sample step, all strands
-    m_flow = int(max(min_samples, min(400, flow_tris // per)))
+    m_flow = int(max(min_samples, min(MAX_SAMPLES, flow_tris // per)))
     merged = animate and n > MERGE_STANDS_ABOVE
-    stand_sides = (4 if merged else STAND_SIDES) if animate else None
+    # a stand-in has its strand's own sides, so the far LOD keeps the facets
+    stand_sides = min(sides) if merged else None
     if not animate:
         m_stand = m_flow
     elif merged:
-        m_stand = int(max(3, min(200, STAND_TRIS // (n * stand_sides * 2))))
+        m_stand = int(max(3, min(m_flow, STAND_TRIS // (n * stand_sides * 2))))
     else:
-        m_stand = int(max(16, min(200, STAND_TRIS // (n * STAND_SIDES * 2))))
+        m_stand = int(max(min(12, m_flow), min(m_flow, STAND_TRIS // per)))
     out = []
     Ps, Rs, Cs = at(0.0, m_stand)
     ids = []
@@ -533,7 +538,7 @@ def parts(code, strands, density=None, size=FIT, animate=True, color=DEFAULT_COL
         hi = np.maximum(hi, (P + R[..., None]).reshape(-1, 3).max(axis=0))
     fp = {"id": pid, "shape": "flow", "glsl": prog.glsl(scale, off, rk), "strands": n, "samples": m_flow,
           "sides": sides, "frame": frame, "size": [round(float(max(x, 0.05)), 3) for x in hi - lo],
-          "at": [round(float(x), 3) for x in (lo + hi) / 2], "collider": False, "meshes": ids}
+          "at": [round(float(x), 3) for x in (lo + hi) / 2], "collider": False, "meshes": ids, "facet": True}
     if not prog.has_color:
         fp["color"] = color
     out.append(fp)

@@ -402,15 +402,19 @@ function flowMaterials(part, uniforms) {
     }
     shader.vertexShader = vs;
   };
+  // facet (low poly, docs/world.md "Low poly"): three derives one normal per
+  // triangle from screen-space derivatives, so every facet of the moving
+  // tube catches the light on its own; flowNrm is then unused.
   const mat = new THREE.MeshStandardMaterial({
     color: hasColor ? '#ffffff' : part.color || '#cccccc',
     vertexColors: hasColor,
-    roughness: 0.6,
+    roughness: part.facet ? 0.8 : 0.6,
     metalness: 0,
     side: THREE.DoubleSide,
+    flatShading: part.facet === true,
   });
   mat.onBeforeCompile = (shader) => inject(shader, true);
-  mat.customProgramCacheKey = () => key;
+  mat.customProgramCacheKey = () => `${key}|${part.facet === true}`;
   const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
   depth.onBeforeCompile = (shader) => inject(shader, false);
   depth.customProgramCacheKey = () => key;
