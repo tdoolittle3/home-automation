@@ -714,6 +714,27 @@ def test_mqtt_event_takes_only_ended_events_from_configured_cameras():
     assert vision_worker.mqtt_event(cfg, _mqtt(camera="simplicam")) is not None
 
 
+def test_mqtt_event_frigate_is_not_keeping_is_discarded_on_arrival():
+    cfg = vision_worker.load_config()
+    db = MemDB()
+    kept = dict(_mqtt(has_clip=True, has_snapshot=True, start_time=10.0, end_time=12.0,
+                      label="car")["after"], id="kept")
+    unkept = dict(kept, id="unkept", has_clip=False, has_snapshot=False)
+    bare = {"id": "bare", "camera": "driveway"}     # no flags: fetch, 404 check decides
+    for after in (kept, unkept, bare):
+        vision_worker.record_mqtt_event(cfg, db, after)
+    rows = {r["id"]: r for r in db.query("SELECT id, status, error FROM events")}
+    assert rows["kept"]["status"] == "pending" and rows["bare"]["status"] == "pending"
+    assert rows["unkept"]["status"] == "discarded"
+    assert rows["unkept"]["error"] == vision_worker.DISCARDED_MSG
+    queued = [json.loads(r["payload"])["id"] for r in db.query("SELECT payload FROM jobs")]
+    assert sorted(queued) == ["bare", "kept"]       # nothing to fetch for the third
+    counters = {r["key"]: r["value"] for r in db.query("SELECT * FROM counters")}
+    assert counters == {"mqtt_events_seen": 3, "events_discarded": 1}
+    # only one of clip/snapshot is still an event Frigate stores
+    assert vision_worker.frigate_kept({"has_clip": False, "has_snapshot": True})
+
+
 def test_sweep_job_for_a_dropped_camera_is_a_noop(tmp_path, monkeypatch):
     def boom(*a, **k):
         raise AssertionError("must not fetch recordings for a dropped camera")

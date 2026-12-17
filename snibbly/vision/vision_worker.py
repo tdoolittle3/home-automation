@@ -331,6 +331,49 @@ def mqtt_event(cfg, payload):
     return after
 
 
+def frigate_kept(after):
+    """Whether Frigate stores this ended event. It publishes an `end` for
+    every track but keeps only those with a clip or a snapshot: in a listen
+    on 2026-12-16 every message with both flags false answered 404 from the
+    API afterwards, every one with them true was there. Only an explicit
+    false/false counts — a payload without the flags goes the normal route,
+    where handle_event's 404 check is the backstop."""
+    return not (after.get("has_clip") is False and after.get("has_snapshot") is False)
+
+
+def record_mqtt_event(cfg, db, after):
+    """Store an ended Frigate event and queue its clip fetch — or, when
+    Frigate isn't keeping it, store it as 'discarded' with nothing to fetch."""
+    event_id = after["id"]
+    if db.query("SELECT 1 FROM events WHERE id=? AND status='sampled'", (event_id,)):
+        return  # duplicate end message for an event we already have
+    top = after.get("top_score")
+    if top is None:
+        top = (after.get("data") or {}).get("top_score")
+    kept = frigate_kept(after)
+    db.execute(
+        "INSERT OR REPLACE INTO events"
+        "(id, source, camera, label, start_ts, end_ts, top_score, status, error,"
+        " created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
+        (event_id, "frigate", after.get("camera"), after.get("label"),
+         after.get("start_time"), after.get("end_time"), top,
+         "pending" if kept else "discarded", None if kept else DISCARDED_MSG,
+         time.time()))
+    db.bump("mqtt_events_seen")
+    if not kept:
+        db.bump("events_discarded")
+        log.info("mqtt: event %s ended (%s/%s), not kept by Frigate", event_id,
+                 after.get("camera"), after.get("label"))
+        return
+    enqueue(db, "event",
+            {"id": event_id, "camera": after.get("camera"),
+             "label": after.get("label"), "start_ts": after.get("start_time"),
+             "end_ts": after.get("end_time")},
+            not_before=time.time() + cfg["events"]["clip_wait_secs"])
+    log.info("mqtt: event %s ended (%s/%s)", event_id,
+             after.get("camera"), after.get("label"))
+
+
 # ---- job handlers ----
 
 def handle_event(cfg, db, p):
@@ -510,28 +553,8 @@ def start_mqtt(cfg, db, state):
         except json.JSONDecodeError:
             return
         after = mqtt_event(cfg, payload)
-        if after is None:
-            return
-        event_id = after["id"]
-        if db.query("SELECT 1 FROM events WHERE id=? AND status='sampled'", (event_id,)):
-            return  # duplicate end message for an event we already have
-        top = after.get("top_score")
-        if top is None:
-            top = (after.get("data") or {}).get("top_score")
-        db.execute(
-            "INSERT OR REPLACE INTO events"
-            "(id, source, camera, label, start_ts, end_ts, top_score, created_at) "
-            "VALUES(?,?,?,?,?,?,?,?)",
-            (event_id, "frigate", after.get("camera"), after.get("label"),
-             after.get("start_time"), after.get("end_time"), top, time.time()))
-        enqueue(db, "event",
-                {"id": event_id, "camera": after.get("camera"),
-                 "label": after.get("label"), "start_ts": after.get("start_time"),
-                 "end_ts": after.get("end_time")},
-                not_before=time.time() + cfg["events"]["clip_wait_secs"])
-        db.bump("mqtt_events_seen")
-        log.info("mqtt: event %s ended (%s/%s)", event_id,
-                 after.get("camera"), after.get("label"))
+        if after is not None:
+            record_mqtt_event(cfg, db, after)
 
     client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="vision-worker")
     client.on_connect, client.on_disconnect, client.on_message = \

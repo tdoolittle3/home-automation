@@ -46,9 +46,10 @@ fps = 2.0             # event clips are short — decode fully at 2 fps
 clip_wait_secs = 15   # Frigate finalizes the clip shortly after the event ends
 max_frames = 120      # cap per event: long events (a parked car tracked for hours) get a
                       # lower fps so frames spread over the whole event, not 10-20 GB of JPGs
-discard_after_secs = 120   # Frigate announces every track over MQTT but stores only some;
-                           # one it still doesn't have this long after the end is marked
-                           # 'discarded' (hidden on the web UI) instead of retried for an hour
+discard_after_secs = 120   # Frigate announces every track over MQTT but stores only some.
+                           # Most are spotted from the message itself (no clip, no snapshot);
+                           # one that slips through and still isn't in Frigate this long after
+                           # the end is marked 'discarded' too, instead of retried for an hour
 
 [sweep]
 enabled = true

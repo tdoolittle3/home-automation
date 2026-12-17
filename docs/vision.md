@@ -70,8 +70,11 @@ records it; vision ignores it. See [Dropping a camera](#dropping-a-camera).
 **Events Frigate announces but doesn't keep.** Frigate publishes an MQTT `end` for every track,
 then stores only some of them; for the rest its API answers 404 forever. The worker used to
 retry those for an hour and park them as `error` — 30 % of all Frigate events in a week. Now
-an event Frigate still doesn't have `discard_after_secs` (120) after it ended gets status
-`discarded`: its job finishes cleanly, the web view hides it unless asked
+they get status `discarded`. The MQTT message says which they are: in a 30-minute listen
+(2026-12-16) every `end` with `has_clip` and `has_snapshot` both false was a 404 afterwards and
+every one with them true was stored, so those are marked `discarded` on arrival and nothing is
+fetched. As a backstop, an event Frigate still doesn't have `discard_after_secs` (120) after it
+ended is discarded too. The web view hides discarded events unless asked
 (`status: not kept by Frigate`), and the `events_discarded` counter on `:8098` counts them.
 Old rows are relabelled the same way on the first start after the change. `error` is left
 for real failures (ffmpeg, network), and the event page shows the error text.
