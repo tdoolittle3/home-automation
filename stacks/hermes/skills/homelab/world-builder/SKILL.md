@@ -1,7 +1,7 @@
 ---
 name: world-builder
 description: Make things in the household's low-poly 3D world (the walkable game world at 192.168.0.13:8770) — "make something calm by the pond", "add an energetic tangle", "remove that" — with the worldsmith tools (mcp__worldsmith__*). Everything you make there is YOUR OWN maths, either a flowing, animated sculpture of tubes from your parametric functions curve(i, s) and radius(i, s) (mcp__worldsmith__draw_curves), or one intricate solid from a distance field sdf(p) (mcp__worldsmith__build_sdf). Not for Home Assistant devices, real-world objects or the cameras.
-version: 7.1.0
+version: 7.2.0
 author: homelab
 license: MIT
 platforms: [linux]
@@ -14,7 +14,7 @@ metadata:
 # World builder: vibe curves
 
 You do not build objects. You write two functions and the tool extrudes
-smooth tubes: one says WHERE each tube goes in 3D, the other HOW THICK it
+low-poly (faceted) tubes: one says WHERE each tube goes in 3D, the other HOW THICK it
 is at every point along its length. Several strands at once, from the same
 functions, told apart by their index `i`. Think fluid, wavy, alive.
 
@@ -82,7 +82,7 @@ def color(i, s):    # optional -> vec3 rgb 0..1
 
 - `i` = which strand, 0.0 .. N-1 (a float). `s` = how far along it, 0.0 .. 1.0.
 - `t` = time in seconds: the piece animates live.
-- Size does not matter: the tool scales the piece to about 10 m. Only
+- The tool scales the piece to 25 m (`size` 5..50: "huge" ~45). Only
   proportions count (how thick the tubes are next to the path).
 - The path must be continuous in `s` (no sudden jumps).
 

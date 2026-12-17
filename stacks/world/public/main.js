@@ -81,7 +81,7 @@ setSdfSteps(touchDevice ? 64 : 128);
 // raymarched shader: only nearby assets pay the per-pixel cost.
 const SDF_LOD = touchDevice ? 20 : 40;
 // Flow parts (animated tubes) cost per vertex, not per pixel: a longer reach.
-const FLOW_LOD = touchDevice ? 45 : 90;
+const FLOW_LOD = touchDevice ? 90 : 180; // doubled with the low-poly tubes: pieces are 25 m and a third of the triangles
 renderer.setPixelRatio(Math.min(devicePixelRatio, touchDevice ? 1.5 : 2));
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;

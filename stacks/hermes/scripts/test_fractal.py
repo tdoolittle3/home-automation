@@ -161,3 +161,7 @@ def test_fractal_assets_pass_the_world_validator(tmp_path):
     for name, stats in res.items():
         spec = json.load(open(os.path.join(tmp_path, f"{name}.spec.json"), encoding="utf-8"))
         assert S.estimate(spec)["triangles"] == stats["triangles"], name
+
+
+def test_fractal_sticks_are_low_poly():
+    assert FR.SIDES == 4 and FR.FLOW_TRIS <= 6000

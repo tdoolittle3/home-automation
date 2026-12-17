@@ -2280,7 +2280,9 @@ DRAW_CURVES_DOC = (
     "and meaning(k) for k = 0..15 (all -1..1; the result lists them). strands = how many, 1..16. "
     "density = optional 0..1 (0 wire-thin, 1 packed; left out = your own radius). near = a landmark from "
     "describe_world (left out: the plaza); a free spot beside it is picked for you, so leave offset "
-    "([x, 0, z] m) out unless the user gave an exact place. The piece is scaled to about 10 m and animates live. "
+    "([x, 0, z] m) out unless the user gave an exact place. The piece is drawn low poly (a few flat "
+    "sides, faceted) and scaled to size metres across (5..50, left out: 25; \"huge\" ~45, \"small\" ~8); "
+    "it animates live. "
     "Returns an image line (MEDIA:...) for its own line in your reply, a shape meter (numbers to steer "
     "by) and fix-it errors or warnings. place=true puts it in the world once the warnings are fixed (on "
     f"round {MAX_VIBE_ROUNDS} it places as it is); the same name again replaces your earlier one.")
@@ -2297,7 +2299,7 @@ for w in r["warnings"]:
     print({wtag!r} + w)
 print({mtag!r} + V.meter(r["stats"]))
 try:
-    parts = V.parts(CODE, {strands!r}, density={density!r})
+    parts = V.parts(CODE, {strands!r}, density={density!r}, size={size!r})
 except V.F.SdfError as e:
     print({tag!r} + str(e))
     sys.exit(3)
@@ -2305,8 +2307,29 @@ S.write(S.asset({name!r}, parts, near={near!r}, offset={offset!r}, role="sculptu
 """
 
 
-def vibe_script(name, code, strands, density=None, near="plaza", offset=None, mood=None, fingerprint=None):
+PIECE_SIZE, PIECE_SIZE_RANGE = 25.0, (5.0, 50.0)  # metres across; worldgen/vibe.py FIT, FIT_RANGE
+
+
+def _piece_size(size):
+    """(metres, None) or (None, error) for a tool's size argument."""
+    if size is None or size == "":
+        return PIECE_SIZE, None
+    try:
+        size = float(size)
+    except (TypeError, ValueError):
+        size = math.nan
+    lo, hi = PIECE_SIZE_RANGE
+    if not (math.isfinite(size) and lo <= size <= hi):
+        return None, f"size must be metres across, {lo:g}..{hi:g} (left out: {PIECE_SIZE:g})"
+    return size, None
+
+
+def vibe_script(name, code, strands, density=None, near="plaza", offset=None, mood=None, fingerprint=None,
+                size=None):
     """(script, None) or (None, error): the generator draw_curves runs."""
+    size, err = _piece_size(size)
+    if err:
+        return None, err
     if not isinstance(code, str) or "def curve" not in code or "def radius" not in code:
         return None, "code must be the text of your `def curve(i, s):` and `def radius(i, s):` (+ optional color)"
     if len(code.encode()) > 8000:
@@ -2331,7 +2354,7 @@ def vibe_script(name, code, strands, density=None, near="plaza", offset=None, mo
         off = _num_list(offset, (3,))
         if off is None:
             return None, "offset must be [x, 0, z] metres from the landmark"
-    return VIBE_SCRIPT.format(code=code, strands=strands, density=density, name=name, near=near, offset=off,
+    return VIBE_SCRIPT.format(code=code, strands=strands, density=density, size=size, name=name, near=near, offset=off,
                               tag=VIBE_ERROR_TAG, wtag=VIBE_WARNING_TAG, mtag=VIBE_METER_TAG,
                               mood=_clean_mood(mood), fingerprint=_clean_fp(fingerprint)), None
 
@@ -2389,12 +2412,12 @@ def _formula_result(d, n, tool, error_tag, warn_tag, extra_warnings, again):
 
 
 def _draw_curves(name, code, strands, intent="", density=None, near="", offset=None, place=False,
-                 force=False, views=None):
+                 force=False, views=None, size=None):
     n = _file_name(name)
     if not n:
         return _err('name must be the asset name, e.g. "slow_bloom" (lowercase a-z 0-9 _ -, max 40)', stage="check")
     mood, fp, mline, mreal = _meaning_args(intent)
-    script, err = vibe_script(n, code, strands, density, near or "plaza", offset, mood, fp)
+    script, err = vibe_script(n, code, strands, density, near or "plaza", offset, mood, fp, size)
     again = f'call draw_curves again with the WHOLE code and the same name "{n}"'
     if err:
         return {"ok": False, "stage": "check", "error": err, "next": f"fix that and {again}",
@@ -2425,8 +2448,9 @@ def formula_text(d):
 @server.tool(description=DRAW_CURVES_DOC)
 def draw_curves(name: str, code: str, strands: int, intent: str, density: float | None = None,
                 near: str = "", offset: list | str | None = None, place: bool = False,
-                force: bool = False) -> str:
-    return formula_text(_draw_curves(name, code, strands, intent, density, near, offset, place, force))
+                force: bool = False, size: float | None = None) -> str:
+    return formula_text(_draw_curves(name, code, strands, intent, density, near, offset, place, force,
+                                     size=size))
 
 
 # ---------------------------------------------------------------- grow_fractal
@@ -2449,7 +2473,7 @@ GROW_FRACTAL_DOC = (
     "deepest: curves that replace each piece). At most 256 pieces (copies^depth). Thickness is in motif "
     "units and shrinks with each copy by itself. intent = the user's words: mood_* and meaning(k) work here "
     "too. t in child (a slow turn, a breathing scale) animates every level. near / offset / density / "
-    "place as in draw_curves; it places once the warnings are fixed (round "
+    "size / place as in draw_curves (low-poly square sticks); it places once the warnings are fixed (round "
     f"{MAX_VIBE_ROUNDS} places it as it is).")
 
 FRACTAL_SCRIPT = """from worldgen import fractal as FR, spec as S
@@ -2464,7 +2488,7 @@ for w in r["warnings"]:
     print({wtag!r} + w)
 print({mtag!r} + FR.meter(r["stats"]))
 try:
-    parts = FR.parts(CODE, {copies!r}, {depth!r}, {levels!r}, density={density!r})
+    parts = FR.parts(CODE, {copies!r}, {depth!r}, {levels!r}, density={density!r}, size={size!r})
 except FR.F.SdfError as e:
     print({tag!r} + str(e))
     sys.exit(3)
@@ -2481,8 +2505,11 @@ def _whole(v, lo, hi):
 
 
 def fractal_script(name, code, copies, depth, levels="all", density=None, near="plaza", offset=None, mood=None,
-                   fingerprint=None):
+                   fingerprint=None, size=None):
     """(script, None) or (None, error): the generator grow_fractal runs."""
+    size, err = _piece_size(size)
+    if err:
+        return None, err
     if not isinstance(code, str) or "def motif" not in code or "def child" not in code or "def thickness" not in code:
         return None, ("code must be the text of your `def motif(s):`, `def child(k, p):` and "
                       "`def thickness(level, s):` (+ optional `def tint(level, s):`)")
@@ -2512,19 +2539,20 @@ def fractal_script(name, code, copies, depth, levels="all", density=None, near="
         off = _num_list(offset, (3,))
         if off is None:
             return None, "offset must be [x, 0, z] metres from the landmark"
-    return FRACTAL_SCRIPT.format(code=code, copies=c, depth=d, levels=levels, density=density, name=name,
+    return FRACTAL_SCRIPT.format(code=code, copies=c, depth=d, levels=levels, density=density, size=size, name=name,
                                  near=near, offset=off, tag=VIBE_ERROR_TAG, wtag=VIBE_WARNING_TAG,
                                  mtag=VIBE_METER_TAG, mood=_clean_mood(mood),
                                  fingerprint=_clean_fp(fingerprint)), None
 
 
 def _grow_fractal(name, code, copies, depth, intent="", levels="all", density=None, near="", offset=None,
-                  place=False, force=False, views=None):
+                  place=False, force=False, views=None, size=None):
     n = _file_name(name)
     if not n:
         return _err('name must be the asset name, e.g. "frost_rule" (lowercase a-z 0-9 _ -, max 40)', stage="check")
     mood, fp, mline, mreal = _meaning_args(intent)
-    script, err = fractal_script(n, code, copies, depth, levels, density, near or "plaza", offset, mood, fp)
+    script, err = fractal_script(n, code, copies, depth, levels, density, near or "plaza", offset, mood, fp,
+                                 size)
     again = f'call grow_fractal again with the WHOLE code and the same name "{n}"'
     if err:
         return {"ok": False, "stage": "check", "error": err, "next": f"fix that and {again}",
@@ -2540,9 +2568,9 @@ def _grow_fractal(name, code, copies, depth, intent="", levels="all", density=No
 @server.tool(description=GROW_FRACTAL_DOC)
 def grow_fractal(name: str, code: str, copies: int, depth: int, intent: str, levels: str = "all",
                  density: float | None = None, near: str = "", offset: list | str | None = None,
-                 place: bool = False, force: bool = False) -> str:
+                 place: bool = False, force: bool = False, size: float | None = None) -> str:
     return formula_text(_grow_fractal(name, code, copies, depth, intent, levels, density, near, offset, place,
-                                      force))
+                                      force, size=size))
 
 
 # build_sdf's tool entry sits here: its description shares the vibe constants.

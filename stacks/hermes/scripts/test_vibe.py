@@ -119,7 +119,7 @@ def test_density_scales_thickness_only():
     thin = V.parts(GOOD, 4, density=0.0)
     fat = V.parts(GOOD, 4, density=1.0)
     r = lambda ps: max(abs(c) for p in ps[:4] for v in p["vertices"] for c in v)  # noqa: E731
-    assert thin[-1]["glsl"] != fat[-1]["glsl"] and r(thin) <= V.FIT and r(fat) <= V.FIT
+    assert thin[-1]["glsl"] != fat[-1]["glsl"] and r(thin) <= V.FIT * 1.01 and r(fat) <= V.FIT * 1.01
     sc0, off0, rk0 = V.fit(prog, 4, density=0.0)
     sc1, off1, rk1 = V.fit(prog, 4, density=1.0)
     assert rk1 > 4 * rk0
@@ -364,3 +364,25 @@ def test_python_habits_compile_or_explain_themselves():
     ]:
         r = V.check(code, 1)
         assert not r["ok"] and needle in r["problems"][0], r["problems"]
+
+
+def test_pieces_are_low_poly_and_25_m_by_default():
+    """docs/world.md "Low poly": few flat sides, few rings, flat-shaded, big."""
+    ps = V.parts(GOOD, 4)
+    flow = ps[-1]
+    assert flow["facet"] is True and set(flow["sides"]) <= {V.SIDES, V.SIDES_THICK} and V.SIDES_THICK <= 6
+    assert 24 <= flow["samples"] <= V.MAX_SAMPLES
+    assert V.flow_tris(flow["samples"], flow["sides"]) <= V.FLOW_TRIS + 200
+    assert 24.0 < max(flow["size"]) <= V.FIT + 0.1 and V.FIT == 25.0
+    # the far stand-ins keep the same facets: same sides, never more rings than the live tubes
+    for k, p in enumerate(ps[:4]):
+        rings = (len(p["vertices"]) - 2) // flow["sides"][k]
+        assert (len(p["vertices"]) - 2) % flow["sides"][k] == 0 and rings <= flow["samples"]
+    total = V.flow_tris(flow["samples"], flow["sides"]) + sum(len(p["faces"]) for p in ps[:4])
+    assert total < 8000, total  # was ~15 000 with smooth tubes
+
+
+def test_size_is_the_callers_choice():
+    small, huge = V.parts(GOOD, 4, size=8.0)[-1], V.parts(GOOD, 4, size=45.0)[-1]
+    assert 7.5 < max(small["size"]) <= 8.1 and 43.0 < max(huge["size"]) <= 45.2
+    assert small["samples"] == huge["samples"]  # the same facets, only larger

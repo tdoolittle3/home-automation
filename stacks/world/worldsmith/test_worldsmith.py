@@ -1556,3 +1556,27 @@ def test_moving_tools_say_never_rebuild_up_front(tool):
     desc = {t.name: t for t in asyncio.run(ws.server.list_tools())}[tool].description
     head = desc[:ws.SEARCH_PREVIEW_CHARS]
     assert "as it is" in head and "rebuil" in head and len(desc) < 700, desc
+
+
+# ---------------------------------------------------------------- low poly: size
+
+def test_size_reaches_the_generator_and_defaults_to_25(world):
+    ws.draw_curves("sized", MEANING + VIBE_CODE, 3, intent="x")
+    assert "size=25.0)" in world.runs[-1]["code"]
+    ws.draw_curves("sized", MEANING + VIBE_CODE, 3, intent="x", size=45)
+    assert "size=45.0)" in world.runs[-1]["code"]
+    ws.grow_fractal("sized_f", FRACTAL_CODE, 3, 3, intent="x", size="8")
+    assert "size=8.0)" in world.runs[-1]["code"]
+
+
+@pytest.mark.parametrize("size", [0, 4.9, 51, "big", float("nan")])
+def test_a_bad_size_is_refused_before_running(world, size):
+    text = ws.draw_curves("sized", MEANING + VIBE_CODE, 3, intent="x", size=size)
+    assert "size must be metres across, 5..50" in text and not world.runs, text
+
+
+def test_descriptions_say_low_poly_and_size():
+    import asyncio
+    tools = {t.name: t.description for t in asyncio.run(ws.server.list_tools())}
+    assert "low poly" in tools["draw_curves"] and "size" in tools["draw_curves"]
+    assert "size" in tools["grow_fractal"]

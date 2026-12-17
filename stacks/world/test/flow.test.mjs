@@ -87,3 +87,12 @@ test('glsl and frame are bulk data the server may move to a blob', () => {
   assert.ok(BULK_KEYS.includes('glsl'));
   assert.ok(BULK_KEYS.includes('frame'));
 });
+
+test('facet (low poly) is an optional boolean', () => {
+  const e = (extra) => errs(asset([standIn('vibe_0'), standIn('vibe_1'), flowPart(extra)]));
+  assert.equal(e({ facet: true }), '');
+  assert.equal(e({ facet: false }), '');
+  assert.match(e({ facet: 'yes' }), /facet must be true or false/);
+  const r = resolveSpec(asset([standIn('vibe_0'), standIn('vibe_1'), flowPart({ facet: true })]), {}, { geometry: false });
+  assert.equal(r.parts.find((p) => p.shape === 'flow').facet, true); // reaches build.js
+});
