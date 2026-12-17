@@ -74,8 +74,9 @@ def env(name, default=""):
 
 WORLD_URL = env("WORLD_URL", "http://world:8770").rstrip("/")
 WORLD_TOKEN = env("WORLD_TOKEN")
-# Where people (and the VLM) see things. The world API answers on the LAN.
-WORLD_PUBLIC_URL = env("WORLD_PUBLIC_URL", "http://192.168.0.13:8770").rstrip("/")
+# Base of the world links handed to the agent and written into the gallery:
+# for people to open, so the tailnet name (same port as on the LAN).
+WORLD_PUBLIC_URL = env("WORLD_PUBLIC_URL", "http://ladybird.tail0e6756.ts.net:8770").rstrip("/")
 OWNER = "hermes"  # stamped into created_by on every asset this server creates
 
 # Previews: written into the Hermes reports dir (bind-mounted here at
