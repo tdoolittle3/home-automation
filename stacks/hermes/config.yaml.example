@@ -139,3 +139,13 @@ mcp_servers:
   # (WORLDSMITH_ALLOWED_HOSTS in the world stack's .env).
   worldsmith:
     url: "http://192.168.0.13:8772/mcp"
+  # Pictures from the local image models on snibbly (imagesmith stack on
+  # ladybird; docs/hermes.md "Image generation") -- mcp__imagesmith__generate_image:
+  # new picture (Z-Image / klein) or an edit of an earlier one (klein). Writes
+  # only PNGs into reports/images, no shell: Operator profile. A render swaps
+  # the chat model out (load + render 1-4 min, more if queued), so the timeout
+  # must cover imagesmith's queue wait + render (420 + 420 s) -- 900, not the
+  # 300 s default.
+  imagesmith:
+    url: "http://192.168.0.13:8775/mcp"
+    timeout: 900

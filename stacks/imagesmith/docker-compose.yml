@@ -1,0 +1,37 @@
+# imagesmith: MCP server (:8775) with one tool, generate_image, for the
+# Hermes agent. Renders on snibbly's GPU 0 through llama-swap :9292 (models
+# image-zimage / image-klein, snibbly/etc/llama-swap/config.yaml) and saves
+# the picture into the Hermes reports dir, so a MEDIA:/opt/data/reports/
+# images/<name>.png line in the agent's reply arrives in Telegram as a photo
+# and the reports nginx serves it on the tailnet (:9123/images/).
+#
+# Like the world stack: file-synced by ansible (stacks_whole_dirs), image
+# BUILT here, NOT auto-up'd. Deploy / update:
+#   cd /opt/stacks/imagesmith && docker compose up -d --build
+#
+# Secret: LLAMA_API_KEY (snibbly's llama-swap key) from ./.env (gitignored,
+# template .env.example), read by compose's own interpolation.
+services:
+  imagesmith:
+    build: ./imagesmith
+    image: imagesmith:local
+    container_name: imagesmith
+    restart: unless-stopped
+    # Hermes (host network on this box) connects to 192.168.0.13:8775/mcp;
+    # the MCP DNS-rebinding guard only accepts hosts in IMAGESMITH_ALLOWED_HOSTS.
+    ports:
+      - "8775:8775"
+    volumes:
+      # converge creates this dir owned by the admin user (= uid 1000).
+      - /opt/stacks/hermes/reports/images:/images
+    environment:
+      TZ: America/Denver
+      LLAMA_SWAP_URL: http://192.168.0.19:9292
+      LLAMA_API_KEY: ${LLAMA_API_KEY:-}
+      IMAGESMITH_ALLOWED_HOSTS: 192.168.0.13:8775
+      IMAGESMITH_PUBLIC_URL: https://ladybird.tail0e6756.ts.net:9123/images
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M

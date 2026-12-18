@@ -138,6 +138,17 @@
     mode: "0755"
   ignore_errors: "{{ ansible_check_mode }}"
 
+# imagesmith (uid 1000) writes the agent's pictures here; the gateway sends
+# them as MEDIA:/opt/data/reports/images/<name>.png, nginx serves :9123/images/.
+- name: imagesmith pictures dir in the hermes reports dir
+  ansible.builtin.file:
+    path: "{{ stacks_root }}/hermes/reports/images"
+    state: directory
+    owner: "{{ admin_user }}"
+    group: "{{ admin_user }}"
+    mode: "0755"
+  ignore_errors: "{{ ansible_check_mode }}"
+
 # Code mode (docs/world.md): the agent's generator scripts, running in its
 # docker sandbox (as root), write /reports/world/gen/<name>.spec.json there;
 # worldsmith (uid 1000) reads them and prunes old ones, which needs the dir
