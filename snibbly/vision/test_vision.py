@@ -1185,3 +1185,25 @@ def test_purge_camera_refuses_a_camera_still_in_the_config(monkeypatch):
     import purge_camera
     with pytest.raises(SystemExit, match="still in"):
         purge_camera.main(["driveway", "--apply"])
+
+
+def test_image_busy_reads_llama_swap_running(monkeypatch):
+    import io
+    import captioner
+
+    def fake(models):
+        def urlopen(req, timeout=None):
+            assert req.full_url == "http://127.0.0.1:9292/running"
+            return io.BytesIO(json.dumps({"running": [{"model": m} for m in models]}).encode())
+        return urlopen
+
+    cfg = {"base_url": "http://127.0.0.1:9292/v1"}
+    monkeypatch.setattr(captioner.urllib.request, "urlopen", fake(["image-klein"]))
+    assert captioner.image_busy(cfg)
+    monkeypatch.setattr(captioner.urllib.request, "urlopen", fake(["qwen4-35b", "vlm-8b"]))
+    assert not captioner.image_busy(cfg)
+
+    def down(req, timeout=None):
+        raise captioner.urllib.error.URLError("refused")
+    monkeypatch.setattr(captioner.urllib.request, "urlopen", down)
+    assert not captioner.image_busy(cfg)
