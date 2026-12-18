@@ -343,6 +343,38 @@ check it out in the `~/src/hermes-agent` clone, rebuild the image, `up -d`, then
   MCP tool calls time out after 300 s by default (`mcp_servers.<name>.timeout`
   overrides); build_from_code's worst case (60 s run + render + 90 s
   critique) fits.
+- **Image generation** (MCP): `imagesmith` on ladybird `:8775`
+  ([stacks/imagesmith](../stacks/imagesmith/docker-compose.yml)) exposes one
+  tool, `mcp__imagesmith__generate_image(prompt, model, size, seed,
+  previous_image)`. It renders through snibbly's llama-swap `:9292` (models
+  `image-zimage` = Z-Image Turbo, generate only, best at text / sprites / pixel
+  art; `image-klein` = FLUX.2 klein 4B, photos and **edits**), saves
+  `reports/images/img-<time>-<hex>.png` (+ a `.json` with prompt and seed), and
+  returns a `MEDIA:/opt/data/reports/images/<name>.png` line (Telegram photo),
+  the tailnet link `https://ladybird.tail0e6756.ts.net:9123/images/<name>.png`,
+  and the `name` to pass back as `previous_image` for "change it so that ...".
+  The routing rules live in the tool description and server instructions (use
+  this, not code/SVG/web search; one call, then wait), not only in a skill.
+  **Straight to llama-swap, not litellm** (decided 2026-12-18): edits are
+  multipart, the busy check needs llama-swap anyway, and 2-3 MB base64 per
+  picture would bloat Langfuse; the cost is no Langfuse trace (imagesmith logs
+  each render) and llama-swap's key in `stacks/imagesmith/.env`.
+  **GPU sharing:** an image request unloads the agent model and a chat request
+  mid-render unloads the image model, so the two fight (2026-12-18 test with a
+  live Telegram chat: klein 225 s instead of ~20 s, and the chat's stream was
+  cut once and retried). So imagesmith runs one render at a time (others wait
+  up to 420 s), refuses renders 03:00-04:30 Mountain (nightly eval at 03:15),
+  and the vision captioner skips its turn while an `image-*` model is loaded.
+  The agent's own chat call is paused while it waits on the tool, so its turn
+  never fights the render; other chat clients can't be seen in advance
+  (llama-swap reports loaded models, not in-flight requests).
+  MCP timeout 900 s (`config.yaml.example`), above queue wait + render.
+  **Deploy** (after the PR merges and converge syncs the stack + creates
+  `reports/images`): `LLAMA_API_KEY` in `/opt/stacks/imagesmith/.env`, then
+  `cd /opt/stacks/imagesmith && docker compose up -d --build`; add the
+  `imagesmith:` entry from `config.yaml.example` to `data/config.yaml` (back it
+  up first) and `docker compose restart gateway`; `docker exec hermes hermes
+  tools list` shows `imagesmith`.
 - **World bake-off** ([`scripts/world_bakeoff.py`](../stacks/hermes/scripts/world_bakeoff.py)):
   8 hard build prompts (15x15 hedge maze, (3,7) torus knot on a star plinth,
   rainbow Klein bottle ~9 m, gyroid voxel cloud ~2000 cubes, walkable 20 m

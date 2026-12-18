@@ -117,6 +117,27 @@ def ask_vlm(cfg, image_url, prompt):
     return out["choices"][0]["message"]["content"].strip()
 
 
+def image_busy(cfg):
+    """True while llama-swap has an image model (group "image") loaded or
+    starting. vlm-8b's group is non-exclusive, so a caption asked for during a
+    render would load beside sd-server and squeeze GPU 0 (measured 2026-12-18:
+    6.8 of 8 GB). Renders are short and rare; the captioner just waits them out.
+    Any error reading /running counts as not busy: the guard must never stop
+    captions on its own."""
+    root = cfg["base_url"].rstrip("/").removesuffix("/v1")
+    headers = {}
+    key = os.environ.get("LLAMA_API_KEY")
+    if key:
+        headers["Authorization"] = f"Bearer {key}"
+    try:
+        with urllib.request.urlopen(urllib.request.Request(root + "/running", None, headers),
+                                    timeout=5) as r:
+            running = json.load(r).get("running") or []
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+        return False
+    return any(str(m.get("model", "")).startswith("image-") for m in running)
+
+
 def clean(text):
     text = " ".join(text.split())
     return text[:600]
@@ -152,6 +173,11 @@ def run(db, cfg, labels, cameras=None):
             continue
         for ev in batch:
             if stop.is_set():
+                break
+            if image_busy(cfg):
+                log.info("image model loaded on GPU 0; captions wait %ds",
+                         cfg["retry_secs"])
+                stop.wait(cfg["retry_secs"])
                 break
             t0 = time.time()
             try:
