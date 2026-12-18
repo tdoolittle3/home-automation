@@ -197,6 +197,44 @@ models:
     env: ["CUDA_VISIBLE_DEVICES=0"]
     ttl: 300
 
+  # ---- Image generation (stable-diffusion.cpp sd-server, /opt/sd.cpp, tag
+  # master-1254-25168e5). OpenAI routes: /v1/images/generations and
+  # /v1/images/edits (multipart; llama-swap reads the `model` form field).
+  # Own exclusive group "image": a request unloads qwen4-35b / the big group
+  # and vlm-8b, and the next chat request swaps back. GPU 0 only: diffusion +
+  # VAE on CUDA0, Qwen3-4B text encoder on CPU, --auto-fit off so it never
+  # spreads to the 1050 Ti. Weights load on the first request (~5-10 s from
+  # page cache), not at start; sd-server has no /health, so the check is
+  # /v1/models. Measured 2026-12-17 (sd-cli, cold each call): 1024 px in
+  # 18 s (klein, 4 steps) / 27 s (Z-Image, 8 steps), GPU0 peak 4.5 GB.
+  # Short ttl so the VRAM goes back to the agent model soon after a render.
+  # Z-Image Turbo: generate only, best at text, sprites, pixel art.
+  "image-zimage":
+    cmd: |
+      /opt/sd.cpp/build-cuda/bin/sd-server --listen-ip 127.0.0.1 --listen-port ${PORT}
+      --diffusion-model /opt/models/image/z_image_turbo-Q4_K.gguf
+      --vae /opt/models/image/ae.safetensors
+      --llm /opt/models/image/Qwen3-4B-Instruct-2507-Q4_K_M.gguf
+      --steps 8 --cfg-scale 1.0 --backend all=CUDA0,te=CPU
+      --offload-to-cpu --vae-tiling --auto-fit off -t 4
+      --output-dir /tmp/sd-server-zimage
+    env: ["CUDA_VISIBLE_DEVICES=0"]
+    checkEndpoint: /v1/models
+    ttl: 120
+  # FLUX.2 klein 4B: generate AND edit (reference image), better photos.
+  "image-klein":
+    cmd: |
+      /opt/sd.cpp/build-cuda/bin/sd-server --listen-ip 127.0.0.1 --listen-port ${PORT}
+      --diffusion-model /opt/models/image/flux-2-klein-4b-Q4_0.gguf
+      --vae /opt/models/image/flux2-vae.safetensors
+      --llm /opt/models/image/Qwen3-4B-Q4_K_M.gguf
+      --steps 4 --cfg-scale 1.0 --backend all=CUDA0,te=CPU
+      --offload-to-cpu --vae-tiling --auto-fit off -t 4
+      --output-dir /tmp/sd-server-klein
+    env: ["CUDA_VISIBLE_DEVICES=0"]
+    checkEndpoint: /v1/models
+    ttl: 120
+
 routing:
   router:
     use: group
@@ -220,3 +258,7 @@ routing:
           swap: false
           exclusive: false
           members: ["vlm-8b"]
+        "image":
+          swap: true
+          exclusive: true
+          members: ["image-zimage", "image-klein"]
