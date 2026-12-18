@@ -146,6 +146,9 @@ cameras:
   # record (no sub stream exists). Detect runs at native size; drop to 1280x720
   # only if iGPU load says so. With the privacy shutter closed the frames are
   # black: zero events from this camera does not prove nothing happened.
+  # Object detection is OFF for this camera (no tracked objects, events or
+  # snapshots); it still records under the global continuous retention. The
+  # detect role stays on the input because Frigate requires one per camera.
   simplicam:
     ffmpeg:
       inputs:
@@ -155,6 +158,7 @@ cameras:
       output_args:
         record: preset-record-generic-audio-copy
     detect:
+      enabled: false
       width: 1920
       height: 1080
       fps: 5
