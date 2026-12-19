@@ -85,7 +85,7 @@ jobs:
         # pure-logic tests only — no torch/ultralytics/GPU, see test_vision.py.
         # scikit-image: the world-builder's worldgen library meshes blobs with
         # its marching cubes (test_worldgen.py also forces the pure-Python path)
-        run: pip install pytest numpy scikit-image fastapi jinja2 python-multipart httpx pillow "mcp>=2" pyyaml
+        run: pip install pytest numpy scikit-image manifold3d fastapi jinja2 python-multipart httpx pillow "mcp>=2" pyyaml
 
       - name: Run pytest
         # snibbly/blackbox: the freeze flight recorder against a fake /sys+/proc
