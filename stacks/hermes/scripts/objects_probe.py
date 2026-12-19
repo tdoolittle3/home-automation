@@ -154,7 +154,9 @@ def prims_check(obj):
             if not ok:
                 problems.append(f"{where}.{k}: " + ("[sx, sy, sz] > 0" if k == "size" else "> 0"))
                 break
-            geo[k] = v
+            # the world's smallest size is 2 cm; whisker-thin parts are lifted to it
+            lo = S.LIMITS["dim"][0]
+            geo[k] = [max(lo, x) for x in v] if k == "size" else max(lo, v)
         else:
             # object frame -> world frame (x<->z swap), see objects.to_spec_parts
             rot = p.get("rotate") or [0, 0, 0]
