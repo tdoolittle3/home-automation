@@ -55,7 +55,8 @@ DEFAULTS = {
     "web": {"bind": "0.0.0.0", "port": 8099, "timezone": "America/Denver",
             "moment_gap_secs": 60, "moment_max_secs": 600},
     "storage": {"data_dir": "/opt/vision/data",
-                "event_frames_retain_days": 30, "sweep_frames_retain_days": 7},
+                "event_frames_retain_days": 30, "sweep_frames_retain_days": 7,
+                "min_free_gb": 50, "orphan_grace_hours": 24},
     "events": {"fps": 2.0, "clip_wait_secs": 15, "max_frames": 120,
                "discard_after_secs": 120},
     "sweep": {"enabled": True, "chunk_minutes": 20, "lag_minutes": 10,
@@ -507,9 +508,32 @@ def handle_sweep(cfg, db, p, analyzer):
              time.strftime("%H:%M", time.localtime(end)), n, kept, events)
 
 
-def job_runner(db, handlers):
+def free_gb(path):
+    return shutil.disk_usage(path).free / 1e9
+
+
+def disk_low(cfg):
+    """True while the data disk has less free space than storage.min_free_gb.
+    The ingest runner holds its jobs (they stay queued, no attempts spent)
+    rather than keep writing frames into a full disk (2026-12-20)."""
+    floor = cfg["storage"].get("min_free_gb") or 0
+    return floor > 0 and free_gb(cfg["storage"]["data_dir"]) < floor
+
+
+def job_runner(db, handlers, hold=None):
+    """hold: optional callable; while it returns True no job is started."""
     kinds = ",".join(f"'{k}'" for k in handlers)
+    held = False
     while not shutdown.is_set():
+        if hold is not None and hold():
+            if not held:
+                log.warning("disk below the free-space floor: holding %s jobs", kinds)
+                held = True
+            shutdown.wait(60)
+            continue
+        if held:
+            log.info("free space back above the floor: resuming %s jobs", kinds)
+            held = False
         rows = db.query(
             f"SELECT * FROM jobs WHERE state='queued' AND kind IN ({kinds}) "
             "AND not_before <= ? ORDER BY kind='event' DESC, created_at LIMIT 1",
@@ -632,6 +656,61 @@ def retention(cfg, db):
             log.info("retention: dropped %d %s frame files", len(old), source)
     db.execute("DELETE FROM jobs WHERE state='done' AND updated_at < ?",
                (time.time() - 7 * 86400,))
+    sweep_orphans(cfg, db)
+
+
+def sweep_orphans(cfg, db):
+    """Remove event frame folders that no frames row points at, and stale
+    scratch dirs. The row-based pass above never sees these: a sample that
+    failed or timed out left its folder with no rows (393 GB on 2026-12-20),
+    and folders whose frames were all pruned stay behind empty. Anything
+    touched within orphan_grace_hours is left alone, so a job writing right
+    now is never raced."""
+    data_dir = cfg["storage"]["data_dir"]
+    grace = cfg["storage"].get("orphan_grace_hours", 24) * 3600
+    cutoff = time.time() - grace
+    live = {r["event_id"] for r in db.query(
+        "SELECT DISTINCT event_id FROM frames WHERE path IS NOT NULL")}
+
+    def newest_mtime(d):
+        newest = os.path.getmtime(d)
+        with os.scandir(d) as it:
+            for e in it:
+                try:
+                    newest = max(newest, e.stat(follow_symlinks=False).st_mtime)
+                except FileNotFoundError:
+                    pass
+        return newest
+
+    removed = freed = 0
+    events_root = os.path.join(data_dir, "frames", "events")
+    stale = []
+    if os.path.isdir(events_root):
+        for camera in os.listdir(events_root):
+            cam_dir = os.path.join(events_root, camera)
+            if not os.path.isdir(cam_dir):
+                continue
+            for event_id in os.listdir(cam_dir):
+                d = os.path.join(cam_dir, event_id)
+                if event_id not in live and os.path.isdir(d):
+                    stale.append(d)
+    tmp_root = os.path.join(data_dir, "tmp")
+    if os.path.isdir(tmp_root):
+        stale += [os.path.join(tmp_root, n) for n in os.listdir(tmp_root)]
+    for d in stale:
+        try:
+            if not os.path.isdir(d) or newest_mtime(d) >= cutoff:
+                continue
+            with os.scandir(d) as it:
+                freed += sum(e.stat(follow_symlinks=False).st_size
+                             for e in it if e.is_file(follow_symlinks=False))
+        except FileNotFoundError:
+            continue
+        shutil.rmtree(d, ignore_errors=True)
+        removed += 1
+    if removed:
+        log.info("retention: removed %d orphan folders (%.1f GB)", removed, freed / 1e9)
+    db.bump("orphan_dirs_removed", removed)
 
 
 # ---- health endpoint ----
@@ -654,6 +733,8 @@ def start_health(cfg, db, state):
                 "uptime_secs": round(time.time() - state["started"]),
                 "jobs": jobs,
                 "sweep_lag_secs": sweep,
+                "disk_free_gb": round(free_gb(cfg["storage"]["data_dir"]), 1),
+                "ingest_held_low_disk": disk_low(cfg),
                 "counters": counters,
             }, indent=2).encode()
             self.send_response(200)
@@ -692,7 +773,8 @@ def main():
     ingest = {"event": lambda p: handle_event(cfg, db, p),
               "sweep": lambda p: handle_sweep(cfg, db, p, analyzer)}
     gpu = {"analyze": lambda p: handle_analyze(cfg, db, p, analyzer)}
-    threads = [threading.Thread(target=job_runner, args=(db, ingest), daemon=True),
+    threads = [threading.Thread(target=job_runner, args=(db, ingest),
+                                kwargs={"hold": lambda: disk_low(cfg)}, daemon=True),
                threading.Thread(target=job_runner, args=(db, gpu), daemon=True),
                threading.Thread(target=sweep_scheduler, args=(cfg, db), daemon=True)]
     if not cfg["sweep"]["enabled"]:

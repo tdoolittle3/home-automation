@@ -40,6 +40,11 @@ web_base_url = "http://snibbly.tail0e6756.ts.net:8099"   # event links handed to
 data_dir = "/opt/vision/data"
 event_frames_retain_days = 30
 sweep_frames_retain_days = 7
+min_free_gb = 50          # below this, event/sweep jobs wait in the queue instead of writing
+                          # frames (the disk filled on 2026-12-20); they resume on their own
+orphan_grace_hours = 24   # daily retention also removes event folders no frames row points
+                          # at (failed samples, emptied folders) and stale tmp dirs, once
+                          # untouched this long
 
 [events]
 fps = 2.0             # event clips are short — decode fully at 2 fps
