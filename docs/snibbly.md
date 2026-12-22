@@ -18,7 +18,7 @@ ladybird's.
 
 The LiteLLM proxy is the chat door: it owns `:8080`, speaks the OpenAI API, logs every
 request/response to [Langfuse](langfuse.md), and forwards untouched (one exception: the model
-name `current` is rewritten to whichever clean model llama-swap has loaded, see
+name `current` is rewritten to whichever model llama-swap has loaded (if it is on the hook's list), see
 [hermes.md](hermes.md#3-configure)) to llama-swap on
 `127.0.0.1:9292`, which starts/stops llama-server backends on demand. The backends bind to
 `127.0.0.1` on ephemeral ports (5800+) with no auth of their own. Clients never noticed the
@@ -45,6 +45,7 @@ edits apply on the next model load — no restart needed.
 | `big-30b-thinking` | Qwen3-30B-A3B-Thinking Q4_K_M, MoE layers on CPU | GPU 0 + RAM | — |
 | `big-14b` | Qwen3-14B Q4_K_M, split 7/1 across both cards | both | — |
 | `8b-abliterated` | Qwen3-8B abliterated (uncensored), 8k ctx, 2 slots | GPU 0 | 5.5 GB |
+| `8b-abliterated-32k` | the same weights, one 32k slot, so Hermes fits | GPU 0 | not measured |
 
 The 4B models (`small-4b`, `small-4b-abliterated`) that used to occupy GPU 1 were **removed
 2026-10-20** to hand the card to the vision pipeline. They were never fast anyway — measured
@@ -64,8 +65,8 @@ shared-expert matrices, which keeps the routed experts and the n-gram table unto
 against stock `qwen4-35b` on the same probe and 42-item bench (low effort): refusals on the 18-prompt
 probe fell from 17–18/18 to 1–2/18, while bench quality held at 42/42 and prefill dropped only ~20 %
 (276 → 221 tok/s). So it is "best abliterated" in the sense that matters — it stops refusing without
-the coherence loss the 8B shows — at a modest speed cost. It is Lab-profile material: keep it out of
-the tool-using agent profiles. Refusal counts and the probe are in
+the coherence loss the 8B shows — at a modest speed cost. Hermes follows it when it is loaded
+([hermes.md](hermes.md) "Trust model"). Refusal counts and the probe are in
 [snibbly/bench](../snibbly/bench/refusal_probe.py); per-answer text is deliberately not in the repo.
 
 ## Groups: what evicts what
