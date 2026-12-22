@@ -62,6 +62,7 @@ in over Tailscale.
 | **Aircraft map** (tar1090) | `http://192.168.0.13:8080` | [setup notes](docs/sdr.md) |
 | **File share** (Samba) | `//192.168.0.13/files` | serves `/srv/storage/files` |
 | Speech-to-text (whisper) | `http://192.168.0.13:8990` | used by the dashboard's `/api/stt` |
+| Text-to-speech (Kokoro) | `http://192.168.0.13:8880` | voice `am_michael`; see [tts.md](docs/tts.md) |
 | Frigate API | `http://192.168.0.13:5000` | **no login** — LAN only, never port-forward |
 | MQTT (Mosquitto) | `192.168.0.13:1883` | anonymous, LAN only |
 | TV guide (XMLTV) | `http://192.168.0.13:3000/guide.xml` | feeds Jellyfin's live TV |

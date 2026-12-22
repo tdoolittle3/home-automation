@@ -1,0 +1,12 @@
+services:
+  tts:
+    container_name: kokoro-tts
+    # Kokoro-82M behind an OpenAI-style API (POST /v1/audio/speech).
+    # CPU build; the model and voices ship inside the image. See docs/tts.md.
+    image: ghcr.io/remsky/kokoro-fastapi-cpu:v0.10.0@sha256:f54c5960c2b9387f6349080a9944f8bc7e8cdb98a4ef9238cb0b0f9ff9795f44
+    restart: unless-stopped
+    # Capped so a long read-out can't starve frigate.
+    cpus: 6
+    mem_limit: 3g
+    ports:
+      - "8880:8880"

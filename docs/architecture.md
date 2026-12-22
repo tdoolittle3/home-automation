@@ -186,6 +186,7 @@ stacks/          -> deploys to /opt/stacks on the server
                  (kuma-monitors.yml defines the monitor set)
   sdr/           RTL-SDR: ADS-B decoding, tar1090 map, adsb.fi/adsb.lol feeding, rtl_433
   stt/           whisper.cpp speech-to-text server for the assistant's mic (docs/stt.md)
+  tts/           Kokoro text-to-speech, voice am_michael (docs/tts.md)
 host/etc/        -> deploys to /etc on the server
 host/snippets/   fragments to append to existing system files
 host/scripts/    one-shot host setup scripts (run with sudo on the server)
