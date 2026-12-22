@@ -159,6 +159,20 @@ file, mode 600. From a tailnet device: web vault → Tools → **Import data** �
 sudo shred -u /root/vault-seed.json /root/repo-dotenv
 ```
 
+The harvest sweeps `/opt/stacks/*/.env`, `*/data/.env`, `*/data/profiles/*/.env`,
+`net/*.env` and every `net/kuma-*push-url*.txt`, so a new stack is picked up without
+editing the list (`vaultwarden/.env` is always excluded).
+
+**Top-up (vault already seeded):** write only the named notes, with no folder, to a
+separate file. Delete any stale note of the same name from the vault first, or the
+import leaves two:
+
+```bash
+sudo env OUT=/root/vault-seed-N.json   ONLY='ladybird:/opt/stacks/world/.env,snibbly:/etc/litellm/litellm.env'   python3 /opt/stacks/net/vault-seed-build.py
+# bw unlock session:  bw import bitwardenjson /root/vault-seed-N.json
+sudo shred -u /root/vault-seed-N.json
+```
+
 **Rotate as you migrate.** Every one of these values has been sitting in plaintext;
 entering the vault is the natural moment to mint a new value, update the vault entry,
 and re-render (below). After rotation, the harvested originals are dead values and the

@@ -11,6 +11,11 @@ Convention: each file becomes a Secure Note named "<host>:<absolute path>" in
 folder "homelab files" - vault-render.sh regenerates files from those names.
 Human-facing credentials additionally become proper login items.
 
+Targeted top-up (vault already seeded): set ONLY to a comma-separated list of
+note names and OUT to another path. Only those notes are written, logins are
+skipped, and items carry no folder (so the import doesn't create a duplicate
+"homelab files" folder - move them into it afterwards if you like).
+
 No secret is printed to stdout.
 """
 import glob
@@ -20,7 +25,8 @@ import subprocess
 import sys
 import uuid
 
-OUT = "/root/vault-seed.json"
+OUT = os.environ.get("OUT", "/root/vault-seed.json")
+ONLY = {n for n in os.environ.get("ONLY", "").split(",") if n}
 
 folders = [
     {"id": str(uuid.uuid4()), "name": "homelab files"},
@@ -52,16 +58,19 @@ def snibbly(cmd):
 
 
 def note(name, content):
-    if content is None:
+    if content is None or (ONLY and name not in ONLY):
         return
     items.append({
-        "id": str(uuid.uuid4()), "organizationId": None, "folderId": FILES_ID,
+        "id": str(uuid.uuid4()), "organizationId": None,
+        "folderId": None if ONLY else FILES_ID,
         "type": 2, "reprompt": 0, "name": name, "notes": content,
         "favorite": False, "secureNote": {"type": 0}, "collectionIds": None,
     })
 
 
 def login(name, username, password, uri=None, notes=None):
+    if ONLY:
+        return
     if not password:
         skipped.append(f"login {name!r}: value not found")
         return
@@ -92,18 +101,24 @@ LADYBIRD_FILES = [
     "/opt/stacks/immich/.env",
     "/opt/stacks/sdr/.env",
     "/opt/stacks/home/homeassistant/secrets.yaml",
-    "/opt/stacks/net/kuma-push-url.txt",
-    "/opt/stacks/net/kuma-push-url-ups.txt",
-    "/opt/stacks/net/kuma-frigate-push-url.txt",
-    "/opt/stacks/net/kuma-vw-backup-push-url.txt",
     "/opt/stacks/n8n/n8n-data/config",      # n8n encryption key
     "/home/thomas/portfolio-advisor/.env",  # outside the /opt/stacks tree
+    "/opt/stacks/hermes/data/auth.json",    # Hermes provider credential pool
 ]
 # Sweep per-stack data/.env files (e.g. hermes/data/.env) so a NEW stack's
 # secrets are harvested automatically instead of being forgotten here. The
 # vaultwarden stack's own .env is intentionally never captured (it holds no
 # secret, and the vault must not bootstrap from itself).
-LADYBIRD_FILES += sorted(set(glob.glob("/opt/stacks/*/data/.env")) - set(LADYBIRD_FILES))
+SWEEP = [
+    "/opt/stacks/*/.env",                 # top-level stack env (world, imagesmith, ...)
+    "/opt/stacks/*/data/.env",            # e.g. hermes/data/.env
+    "/opt/stacks/*/data/profiles/*/.env", # hermes per-profile env
+    "/opt/stacks/net/*.env",              # e.g. tv-fleet.env
+    "/opt/stacks/net/kuma-*push-url*.txt",
+]
+NEVER = {"/opt/stacks/vaultwarden/.env"}
+swept = {p for g in SWEEP for p in glob.glob(g)} - NEVER - set(LADYBIRD_FILES)
+LADYBIRD_FILES += sorted(swept)
 
 texts = {}
 for path in LADYBIRD_FILES:
@@ -112,13 +127,14 @@ for path in LADYBIRD_FILES:
 
 # The control node's repo .env, staged next to this script by hand (optional).
 repo_env_text = read("/root/repo-dotenv") if os.path.exists("/root/repo-dotenv") else None
-if repo_env_text is None:
+if repo_env_text is None and not ONLY:
     skipped.append("repo .env not staged at /root/repo-dotenv (logins from it skipped)")
 note("repo:home-automation/.env (control node)", repo_env_text)
 
 note("snibbly:/etc/llama/llama.env", snibbly("sudo -n cat /etc/llama/llama.env"))
 note("snibbly:/opt/stacks/langfuse/.env",
      snibbly("cat /opt/stacks/langfuse/.env 2>/dev/null || sudo -n cat /opt/stacks/langfuse/.env"))
+note("snibbly:/etc/litellm/litellm.env", snibbly("sudo -n cat /etc/litellm/litellm.env"))
 
 repo_env = parse_env(repo_env_text)
 dash_env = parse_env(texts.get("/opt/stacks/dash/.env"))
