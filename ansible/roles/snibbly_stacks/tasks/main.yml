@@ -43,14 +43,14 @@
     - { port: 9100, name: node-exporter }
     - { port: 9102, name: cadvisor }
     - { port: 9835, name: gpu-exporter }
-  register: snibbly_ufw
-  changed_when: snibbly_ufw.stdout is not search('Skipping')
+  register: snibbly_stacks_ufw
+  changed_when: snibbly_stacks_ufw.stdout is not search('Skipping')
   when: not ansible_check_mode
 
 - name: monitor exporters up (no-op for unchanged services)
   ansible.builtin.command: docker compose up -d
   args:
     chdir: /opt/stacks/monitor
-  register: snibbly_monitor_up
-  changed_when: snibbly_monitor_up.stderr is search('(Started|Created|Recreated)')
+  register: snibbly_stacks_monitor_up
+  changed_when: snibbly_stacks_monitor_up.stderr is search('(Started|Created|Recreated)')
   ignore_errors: "{{ ansible_check_mode }}"
