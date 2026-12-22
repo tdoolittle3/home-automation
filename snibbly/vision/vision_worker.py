@@ -274,8 +274,11 @@ def api_json(cfg, path, timeout=10):
         return json.load(r)
 
 
-def sample_clip(url, out_dir, fps=None, keyframes_only=False, timeout=900):
-    """ffmpeg samples frames straight from the URL into out_dir. Returns count."""
+def sample_clip(url, out_dir, fps=None, keyframes_only=False, timeout=900,
+                frame_limit=None):
+    """ffmpeg samples frames straight from the URL into out_dir. Returns count.
+    frame_limit makes ffmpeg stop after that many files, whatever the clip's
+    timestamps claim."""
     os.makedirs(out_dir, exist_ok=True)
     cmd = ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error"]
     pattern = "%06d.jpg"
@@ -291,11 +294,16 @@ def sample_clip(url, out_dir, fps=None, keyframes_only=False, timeout=900):
             pattern = "pts%012d.jpg"
     else:
         cmd += ["-i", url, "-vf", f"fps={fps}"]
+    if frame_limit:
+        cmd += ["-frames:v", str(int(frame_limit))]
     cmd += ["-q:v", "4", os.path.join(out_dir, pattern)]
     proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
     if proc.returncode != 0:
         raise RuntimeError(f"ffmpeg: {proc.stderr.strip()[:300]}")
     return len(os.listdir(out_dir))
+
+
+EVENT_FRAME_HEADROOM = 4  # ffmpeg may write max_frames x this, then we thin
 
 
 class Retry(Exception):
@@ -418,8 +426,19 @@ def handle_event(cfg, db, p):
     if duration * base_fps > max_frames:
         fps = max_frames / duration
     shutil.rmtree(out_dir, ignore_errors=True)  # a retried job starts clean
-    n = sample_clip(url, out_dir, fps=None if (keyframes and fps == base_fps) else fps,
-                    keyframes_only=keyframes)
+    # The fps math above is not enough on its own: on 2026-12-20 three parked-
+    # car clips (0.015 fps requested) still made 120-140k JPGs each and filled
+    # the disk, so ffmpeg also gets a hard file limit (headroom so the thinning
+    # backstop below still spreads frames). A failed or timed-out sample leaves
+    # no rows behind, so retention would never prune it: remove it here.
+    try:
+        n = sample_clip(url, out_dir,
+                        fps=None if (keyframes and fps == base_fps) else fps,
+                        keyframes_only=keyframes,
+                        frame_limit=max_frames * EVENT_FRAME_HEADROOM)
+    except BaseException:
+        shutil.rmtree(out_dir, ignore_errors=True)
+        raise
     if n == 0:
         shutil.rmtree(out_dir, ignore_errors=True)
         raise Retry(f"event {event_id}: clip produced 0 frames")
