@@ -356,6 +356,18 @@ monitors:
     # serving when this is red — the proxy drops traces rather than block —
     # so this is "conversations are not being captured", not an outage.
 
+  - name: Snibbly storage
+    group: Snibbly
+    type: push
+    heartbeat_interval: 900        # guard beats every 10 min; 15 min of silence is down
+    retries: 0
+    push_url_file: /etc/snibbly-disk-guard/kuma-push-url.txt   # ON SNIBBLY, mode 600
+    # snibbly-disk-guard (snibbly/disk-guard/) beats up while healthy and
+    # pushes status=down ACTIVELY at 80% / 90% / under 60 GB free, with the
+    # reason as the message. Added after runaway vision frames filled the
+    # disk on 2026-12-20 and nothing alerted for two days. Silence also means
+    # down here: snibbly off the network, or the timer stopped.
+
   # ---- Host and network ----------------------------------------------------
 
   - name: Storage guard

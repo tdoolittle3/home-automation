@@ -29,6 +29,13 @@ Two ingest paths feed one database, each event marked by source:
   `[events] max_frames` (120) per event. Frigate holds an event open for as long as a parked
   car stays tracked (hours), so a long event gets a lower fps spread over its whole span; before
   the cap, single events reached 10–20 GB of JPGs and filled snibbly's disk (2026-11-12).
+  It filled again on 2026-12-20 (393 GB from three parked-car clips that ffmpeg sampled far
+  past the requested fps), so there are now three more stops: ffmpeg gets a hard file limit
+  (`-frames:v`, 4× `max_frames`) and a failed sample's folder is deleted; the daily retention
+  pass also removes event folders no `frames` row points at plus stale `data/tmp` dirs, once
+  untouched for `[storage] orphan_grace_hours` (24); and the event/sweep job runner holds its
+  queue while free space is under `[storage] min_free_gb` (50), resuming by itself. The
+  host-level alert is `snibbly-disk-guard` ([snibbly.md](snibbly.md#disk-guard)).
 * **Sweep path** — periodically pull the continuous recordings (retained 2 days at full quality)
   and sample **keyframes only** — no full decode — running detection on everything, Frigate's
   opinion not required. Keyframe spacing is each camera's GOP, and it isn't 1 s everywhere:
