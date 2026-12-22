@@ -218,7 +218,31 @@ def test_sample_clip_keyframes_named_by_pts(tmp_path, monkeypatch):
     assert os.path.basename(cmd[-1]) == "pts%012d.jpg"
     vision_worker.sample_clip("http://x/clip.mp4", str(tmp_path / "e"), fps=2.0)
     assert "-frame_pts" not in calls["cmd"]
+    assert "-frames:v" not in calls["cmd"]
     assert os.path.basename(calls["cmd"][-1]) == "%06d.jpg"
+    vision_worker.sample_clip("http://x/clip.mp4", str(tmp_path / "l"), fps=0.01,
+                              frame_limit=480)
+    cmd = calls["cmd"]
+    assert cmd[cmd.index("-frames:v") + 1] == "480"
+    assert cmd.index("-frames:v") < len(cmd) - 1  # output options precede the path
+
+
+def test_handle_event_failed_sample_leaves_no_files(tmp_path, monkeypatch):
+    # 2026-12-20: ffmpeg timed out mid-write on parked-car clips and the
+    # half-written folders (no frames rows, so retention never saw them)
+    # filled snibbly's disk
+    def timeout(url, out_dir, **kw):
+        os.makedirs(out_dir, exist_ok=True)
+        open(os.path.join(out_dir, "000001.jpg"), "w").close()
+        raise vision_worker.subprocess.TimeoutExpired("ffmpeg", 900)
+
+    monkeypatch.setattr(vision_worker, "sample_clip", timeout)
+    monkeypatch.setattr(vision_worker, "api_json", lambda cfg, path, timeout=10:
+                        {"has_clip": True, "start_time": 0.0, "end_time": 8000.0})
+    with pytest.raises(vision_worker.subprocess.TimeoutExpired):
+        vision_worker.handle_event(_event_cfg(tmp_path), MemDB(),
+                                   {"id": "ev", "camera": "driveway", "start_ts": 0.0})
+    assert not os.path.exists(tmp_path / "frames" / "events" / "driveway" / "ev")
 
 
 # ---- webapp ----
@@ -365,8 +389,10 @@ def _fake_clip(monkeypatch, meta, n_at_base):
     n_at_base frames when no fps cap is requested."""
     calls = {}
 
-    def sample(url, out_dir, fps=None, keyframes_only=False, timeout=900):
+    def sample(url, out_dir, fps=None, keyframes_only=False, timeout=900,
+               frame_limit=None):
         calls["fps"] = fps
+        calls["frame_limit"] = frame_limit
         os.makedirs(out_dir, exist_ok=True)
         dur = (meta.get("end_time") or 0) - (meta.get("start_time") or 0)
         n = int(dur * fps) + 1 if (fps and dur) else n_at_base
@@ -396,6 +422,7 @@ def test_handle_event_caps_frames_over_long_event(tmp_path, monkeypatch):
     rows = db.query("SELECT ts FROM frames WHERE event_id='ev' ORDER BY ts")
     assert len(rows) == 120
     assert calls["fps"] == pytest.approx(120 / 7553)
+    assert calls["frame_limit"] == 120 * vision_worker.EVENT_FRAME_HEADROOM
     assert rows[0]["ts"] == 1000.0 and rows[-1]["ts"] > 8000  # spans the event
     assert len(os.listdir(tmp_path / "frames/events/driveway/ev")) == 120
 
