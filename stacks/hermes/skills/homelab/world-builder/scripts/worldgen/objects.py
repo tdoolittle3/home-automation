@@ -187,8 +187,9 @@ def _carve(where, part, problems):
         b = bounds[ax]
         bounds[ax] = (float(r[0]), float(r[1])) if b is None else (max(b[0], r[0]), min(b[1], r[1]))
     missing = [AXIS[i] for i in range(3) if bounds[i] is None]
-    if not shapes:
-        problems.append(f"{where}: draw it with at least one of side/front/top (or give lathe)")
+    if not shapes and missing:
+        problems.append(f"{where}: draw it with side/front/top outlines (or lathe, or all three of "
+                        "length/height/width for a plain block)")
         return None
     if missing:
         names = {"x": "side or top view (or length)", "y": "side or front view (or height)", "z": "front or top view (or width)"}
@@ -200,14 +201,11 @@ def _carve(where, part, problems):
                             f"(each view must cover the same {AXIS[i]} range, e.g. the side's and the top's x)")
             return None
     pad = 0.5
-    solid = None
+    solid = m3.Manifold.cube([b[1] - b[0] for b in bounds]).translate([b[0] for b in bounds])
     for view, pts, axes in shapes:
         third = 3 - axes[0] - axes[1]
         lo, hi = bounds[third]
-        p = _prism(pts, axes, lo - pad, hi + pad)
-        solid = p if solid is None else solid ^ p
-    box = m3.Manifold.cube([b[1] - b[0] for b in bounds]).translate([b[0] for b in bounds])
-    solid = solid ^ box
+        solid = solid ^ _prism(pts, axes, lo - pad, hi + pad)
     if solid.volume() < 1e-5:
         problems.append(f"{where}: its views share no solid space (check they line up on the shared axes)")
         return None
@@ -319,9 +317,9 @@ def _analyse(built, warnings):
             "groups": len(groups), "triangles": int(tris)}
 
 
-def to_spec_parts(built, prefix=""):
+def to_spec_parts(built, prefix="", scale=1.0):
     """One raw-mesh spec part per drawn part (copies merged), grounded at y = 0
-    and centred on x/z, flat colour each."""
+    and centred on x/z, flat colour each; `scale` enlarges the whole object."""
     allb = [s.bounding_box() for _, _, cs in built for s in cs]
     lo = np.min([b[:3] for b in allb], axis=0)
     hi = np.max([b[3:] for b in allb], axis=0)
@@ -335,7 +333,7 @@ def to_spec_parts(built, prefix=""):
         verts, faces = [], []
         for s in cs:
             mesh = s.transform(to_world).to_mesh()
-            v = np.asarray(mesh.vert_properties)[:, :3] + shift
+            v = (np.asarray(mesh.vert_properties)[:, :3] + shift) * float(scale)
             f = np.asarray(mesh.tri_verts) + len(verts)
             verts.extend(v.tolist())
             faces.extend(f.tolist())

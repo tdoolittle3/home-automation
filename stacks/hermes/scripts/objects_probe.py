@@ -14,8 +14,8 @@ Problems (and warnings, up to --rounds) go back to the model, as the other
 probes do. Passing answers are written as asset specs for previews; scoring
 (CLIP: does a render read as the subject?) is objects_score.py.
 Stateless and short on purpose: it measures the model and the method, not
-Hermes. No shapes or subjects are taught: the card's one example is an
-object that is not in the test set.
+Hermes. carve uses the skill's own Object mode section as the card; no
+shapes or subjects are taught: the one example (a bench) is in neither set.
 
     LLAMA_API_KEY=... python3 objects_probe.py --out probe-obj --mode carve --tries 3
 """
@@ -35,42 +35,26 @@ sys.path.insert(0, os.path.join(SKILL, "scripts"))
 from worldgen import objects as O  # noqa: E402
 from worldgen import spec as S  # noqa: E402
 
-SUBJECTS = ["house", "cat", "fence", "tree", "person", "car"]
+SETS = {
+    "basic": {"house": "house", "cat": "cat", "fence": "fence", "tree": "tree", "person": "person", "car": "car"},
+    "hard": {"horse": "horse", "chair": "chair", "bicycle": "bicycle", "boat": "sailing boat",
+             "windmill": "windmill", "dragon": "dragon"},
+}
+SUBJECTS = list(SETS["basic"])
 
 AXES = """Axes, metres, ground at y = 0. The object FACES +x.
 - x: back (-) to front (+)
 - y: up
 - z: the object's right side (-) to its left side (+)"""
 
-CARVE_CARD = f"""You draw low-poly 3D objects the way a draughtsman does: as flat 2D outlines seen from the side, the front and the top. You never write 3D points. A tool turns each part into a solid: every outline you give is pushed straight through space and the solid is what ALL of the part's outlines agree on. Two outlines of one part (side + front) are usually enough; add top when the part's footprint is not a rectangle.
 
-{AXES}
+def carve_card():
+    """The skill's own Object mode section (what Hermes reads), so the probe
+    measures the real card."""
+    text = open(os.path.join(SKILL, "SKILL.md"), encoding="utf-8").read()
+    sec = text[text.index("## Object mode"):text.index("## Vibe curves")]
+    return sec.strip() + "\n\nNo tools here: answer with the plan, palette and parts as JSON."
 
-Views (each a list of [a, b] points going around the edge, 3..64 points, no crossing):
-- "side":  [x, y] points, as seen from the object's left side (front of the object on the right of your drawing)
-- "front": [z, y] points, as seen from the front
-- "top":   [x, z] points, as seen from above
-Instead of a view you may give a straight range: "length": [x0, x1], "height": [y0, y1], "width": [z0, z1].
-Every part must be bounded along x, y and z by its views/ranges, and views of one part must cover the same span on the axis they share (the side's y range and the front's y range).
-
-Other part kinds and options:
-- "lathe": [[radius, y], ...] bottom to top, with "at": [x, z] and "sides": 3..16 (low poly: 5-8). For round things.
-- "mirror": true  adds a copy flipped to the other side of z = 0 (pairs: legs, ears, eyes, wheels, arms). Draw ONE of the pair, off-centre (z > 0).
-- "repeat": {{"count": n, "step": [dx, dy, dz]}}  n copies, each moved by step (rows of identical things).
-- "color": a palette name or "#rrggbb". Palette: 3-6 flat colours.
-
-Low poly = few, bold, straight-edged outlines. Proportions are what make it recognisable: get the big masses right first, then 2-4 telling details. Parts must touch or overlap the part they belong to; nothing floats. Size it like the real thing in metres.
-
-Example (a mailbox on a post; NOT one of the things you will be asked for):
-```json
-{{"plan": "post, box with arched top, flag",
- "palette": {{"wood": "#8a6a48", "metal": "#3d6fa8", "red": "#c43c2e"}},
- "parts": [
-  {{"name": "post", "color": "wood", "lathe": [[0.06, 0], [0.06, 1.0]], "at": [0, 0], "sides": 6}},
-  {{"name": "box", "color": "metal", "side": [[-0.25, 1.0], [0.25, 1.0], [0.25, 1.15], [0.18, 1.24], [-0.18, 1.24], [-0.25, 1.15]], "width": [-0.12, 0.12]}},
-  {{"name": "flag", "color": "red", "side": [[-0.1, 1.1], [-0.05, 1.1], [-0.05, 1.32], [-0.1, 1.32]], "width": [0.12, 0.14]}}
- ]}}
-```"""
 
 PRIMS_CARD = f"""You build low-poly 3D objects from primitive shapes placed in 3D.
 
@@ -81,14 +65,15 @@ Each part: {{"name", "shape": "box"|"sphere"|"cylinder"|"cone", "color": palette
  box: "size": [sx, sy, sz]; sphere: "radius"; cylinder/cone: "radius", "height" (upright along y)}}
 Palette: 3-6 flat colours. Parts must touch or overlap; nothing floats. Size it like the real thing in metres.
 
-Example (a mailbox on a post; NOT one of the things you will be asked for):
+Example (draw your own, never this one):
 ```json
-{{"plan": "post, box, flag",
- "palette": {{"wood": "#8a6a48", "metal": "#3d6fa8", "red": "#c43c2e"}},
+{{"plan": "seat, slanted back, two leg frames",
+ "palette": {{"wood": "#9a6b3f", "iron": "#3b3f45"}},
  "parts": [
-  {{"name": "post", "shape": "cylinder", "radius": 0.06, "height": 1.0, "at": [0, 0.5, 0], "color": "wood"}},
-  {{"name": "box", "shape": "box", "size": [0.5, 0.24, 0.24], "at": [0, 1.12, 0], "color": "metal"}},
-  {{"name": "flag", "shape": "box", "size": [0.05, 0.22, 0.02], "at": [-0.08, 1.21, 0.13], "color": "red"}}
+  {{"name": "seat", "shape": "box", "size": [0.44, 0.05, 1.8], "at": [0, 0.445, 0], "color": "wood"}},
+  {{"name": "back", "shape": "box", "size": [0.06, 0.45, 1.8], "at": [-0.26, 0.675, 0], "rotate": [0, 0, 10], "color": "wood"}},
+  {{"name": "leg_l", "shape": "box", "size": [0.44, 0.42, 0.08], "at": [0, 0.21, 0.76], "color": "iron"}},
+  {{"name": "leg_r", "shape": "box", "size": [0.44, 0.42, 0.08], "at": [0, 0.21, -0.76], "color": "iron"}}
  ]}}
 ```"""
 
@@ -196,9 +181,9 @@ def ground_prims(parts):
 # ---------------------------------------------------------------- one try
 
 def probe(args, subject, n):
-    card = CARVE_CARD if args.mode == "carve" else PRIMS_CARD
+    card = carve_card() if args.mode == "carve" else PRIMS_CARD
     msgs = [{"role": "system", "content": card},
-            {"role": "user", "content": f"Make a low-poly {subject}. {ANSWER}"}]
+            {"role": "user", "content": f"Make a low-poly {SETS[args.set][subject]}. {ANSWER}"}]
     key = f"{args.mode}_{subject}_{n}"
     rec = {"key": key, "subject": subject, "mode": args.mode, "model": args.model, "rounds": []}
     best = None
@@ -265,6 +250,7 @@ def main(argv=None):
     ap.add_argument("--key", default=os.environ.get("LLAMA_API_KEY", ""))
     ap.add_argument("--out", required=True)
     ap.add_argument("--mode", choices=["carve", "prims"], default="carve")
+    ap.add_argument("--set", choices=sorted(SETS), default="basic")
     ap.add_argument("--only", default="", help="comma list of subjects")
     ap.add_argument("--tries", type=int, default=3)
     ap.add_argument("--rounds", type=int, default=4)
@@ -274,7 +260,7 @@ def main(argv=None):
     ap.add_argument("--pause", type=float, default=10.0, help="idle seconds between tries (cooldown)")
     args = ap.parse_args(argv)
     os.makedirs(args.out, exist_ok=True)
-    subjects = [s for s in SUBJECTS if not args.only or s in args.only.split(",")]
+    subjects = [s for s in SETS[args.set] if not args.only or s in args.only.split(",")]
     first = True
     for n in range(1, args.tries + 1):
         for s in subjects:

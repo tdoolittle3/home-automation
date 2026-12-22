@@ -1084,11 +1084,12 @@ VIBE_CODE = (
 def test_tool_surface_is_formula_only():
     import asyncio
     tools = {t.name: t for t in asyncio.run(ws.server.list_tools())}
-    assert sorted(tools) == ["build_sdf", "describe_world", "draw_curves", "get_asset", "grow_fractal", "inspire",
-                             "list_assets", "move_asset", "remove_asset", "restore_asset", "spread_assets"]
-    assert len(ws.server.instructions) < 1450  # Hermes reads it with every turn's tool list
+    assert sorted(tools) == ["build_sdf", "describe_world", "draw_curves", "draw_object", "get_asset", "grow_fractal",
+                             "inspire", "list_assets", "move_asset", "remove_asset", "restore_asset", "spread_assets"]
+    # Hermes reads it with every turn's tool list; object mode (2026-12-22) 1450 -> 1600
+    assert len(ws.server.instructions) < 1600
     for must in ("skill_view", "`if` blocks", "ONE `return`", "MEANING", "execute_code", "move_asset",
-                 "never remove + rebuild"):
+                 "never remove + rebuild", "draw_object", "side/front/top"):
         assert must in ws.server.instructions, must
 
 
@@ -1580,3 +1581,114 @@ def test_descriptions_say_low_poly_and_size():
     tools = {t.name: t.description for t in asyncio.run(ws.server.list_tools())}
     assert "low poly" in tools["draw_curves"] and "size" in tools["draw_curves"]
     assert "size" in tools["grow_fractal"]
+
+
+# ---------------------------------------------------------------- draw_object
+
+OBJ_PARTS = [
+    {"name": "block", "color": "main", "side": [[-1, 0], [1, 0], [1, 1], [-1, 1]], "width": [-0.5, 0.5]},
+    {"name": "cap", "color": "#884422", "front": [[-0.6, 1], [0.6, 1], [0, 1.6]], "length": [-1.1, 1.1]},
+    {"name": "post", "color": "main", "lathe": [[0.1, 0], [0.1, 0.5]], "at": [0.6, 0.3], "sides": 6, "mirror": True},
+]
+OBJ_PALETTE = {"main": "#cc8844"}
+
+
+def test_object_script_is_a_fixed_wrapper_and_really_builds(tmp_path):
+    pytest.importorskip("manifold3d")
+    script, err = ws.object_script("obj_demo", OBJ_PARTS, OBJ_PALETTE, "block, cap, posts", 2, "plaza", [4, 0, 2])
+    assert err is None and "OBJ = json.loads(" in script
+    import ast as _ast
+    kinds = [type(n).__name__ for n in _ast.parse(script).body]
+    assert kinds == ["ImportFrom", "Import", "Assign", "Assign", "If", "For", "Assign", "Expr", "Assign", "Expr"], kinds
+    env = dict(os.environ, PYTHONPATH=os.path.abspath(TOOLKIT_DIR), WORLDGEN_OUT=str(tmp_path))
+    p = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=120, env=env,
+                       cwd=str(tmp_path))
+    assert p.returncode == 0, p.stderr + p.stdout
+    assert ws.VIBE_METER_TAG + "object: 3 parts, 4 pieces" in p.stdout
+    spec = json.load(open(tmp_path / "obj_demo.spec.json", encoding="utf-8"))
+    assert [q["shape"] for q in spec["parts"]] == ["mesh"] * 3 and spec["role"] == "prop"
+    assert spec["placement"] == {"near": "plaza", "offset": [4.0, 0.0, 2.0]}
+    assert all(q["at"] == [0, 0, 0] for q in spec["parts"])
+    ys = [v[1] for q in spec["parts"] for v in q["vertices"]]
+    assert min(ys) == 0 and max(ys) == pytest.approx(3.2)  # grounded, scale 2
+
+
+def test_object_script_errors_and_warnings_are_tagged(tmp_path):
+    pytest.importorskip("manifold3d")
+    env = dict(os.environ, PYTHONPATH=os.path.abspath(TOOLKIT_DIR), WORLDGEN_OUT=str(tmp_path))
+    bad = [{"name": "a", "color": "#ffffff", "side": [[0, 0], [1, 0], [1, 1]]}]
+    script, _ = ws.object_script("bad_obj", bad)
+    p = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=120, env=env)
+    assert p.returncode == 3 and p.stdout.startswith(ws.OBJECT_ERROR_TAG) and "nothing bounds z" in p.stdout, p.stdout
+    loose = [{"name": "a", "color": "#ffffff", "side": [[0, 0], [1, 0], [1, 1], [0, 1]], "width": [0, 1]},
+             {"name": "b", "color": "#ffffff", "side": [[0, 3], [1, 3], [1, 4], [0, 4]], "width": [0, 1]}]
+    script, _ = ws.object_script("loose_obj", loose)
+    p = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=120, env=env,
+                       cwd=str(tmp_path))
+    assert p.returncode == 0 and ws.OBJECT_WARNING_TAG + "part(s) ['b'] touch nothing" in p.stdout, p.stdout
+
+
+@pytest.mark.parametrize("kw, needle", [
+    ({"parts": []}, "parts must be a list"),
+    ({"parts": "[{bad"}, "parts is not valid JSON"),
+    ({"parts": [1, 2]}, "parts must be a list"),
+    ({"palette": ["#ffffff"]}, "palette must be"),
+    ({"scale": 50}, "scale must be"),
+    ({"scale": "big"}, "scale must be"),
+    ({"near": "plaza'); import os; ('"}, "landmark name"),
+    ({"offset": ["1", 0, 0]}, "offset must be"),
+    ({"parts": [{"name": "x", "side": [[0, 0]] * 5000}]}, "over 24 KB"),
+])
+def test_draw_object_rejects_bad_inputs_without_running(world, kw, needle):
+    args = dict(name="o_one", parts=OBJ_PARTS, intent="a small shed", palette=OBJ_PALETTE)
+    args.update(kw)
+    d = ws._draw_object(**args)
+    assert d["ok"] is False and d["stage"] == "check" and needle in d["error"], d
+    assert "draw_object" in d["next"] and d["recap"] == ws.OBJECT_RECAP and not world.runs
+
+
+def test_draw_object_accepts_json_text_and_previews_without_critique(world):
+    text = ws.draw_object("obj_demo", json.dumps(OBJ_PARTS), "a small shed", palette=json.dumps(OBJ_PALETTE),
+                          plan="block, cap, posts", offset="[4, 0, 2]")
+    assert text.startswith("BUILT obj_demo") and "MEDIA:" in text and "place=true" in text, text
+    assert "look at the image" in text, text
+    code = world.runs[-1]["code"]
+    assert "from worldgen import objects as O" in code and '"plan":"block, cap, posts"' in code
+    assert world.vlm == []
+
+
+def test_draw_object_warnings_hold_placing_until_the_last_round(world):
+    world.runner_reply = lambda b: {"ok": True, "spec_json": json.dumps(mailbox(b["name"])),
+                                    "stdout": ws.OBJECT_WARNING_TAG + "part(s) ['ear'] touch nothing else\n"
+                                    + ws.VIBE_METER_TAG + "object: 5 parts\n"}
+    for rnd in (1, 2, 3):
+        text = ws.draw_object("held_obj", OBJ_PARTS, "x", palette=OBJ_PALETTE, place=True)
+        assert "NOT placed yet" in text and f"round {rnd} of 4" in text and "touch nothing" in text, text
+        assert "draw_object again with the WHOLE parts list" in text
+        assert world.assets.get("held_obj") is None
+    text = ws.draw_object("held_obj", OBJ_PARTS, "x", palette=OBJ_PALETTE, place=True)
+    assert "PLACED in the world" in text and "\nobject: 5 parts" in text, text
+
+
+def test_draw_object_places_at_once_when_clean(world):
+    text = ws.draw_object("clean_obj", OBJ_PARTS, "x", palette=OBJ_PALETTE, place=True)
+    assert "PLACED in the world" in text and "warnings" not in text, text
+
+
+def test_draw_object_error_comes_back_clean_with_the_object_recap(world):
+    world.runner_reply = {"ok": False, "exit_code": 3, "error": "the script exited with code 3", "line": 5,
+                          "traceback": "Traceback ... SystemExit: 3",
+                          "stdout": ws.OBJECT_ERROR_TAG + "part 'leg': nothing bounds z; add a front or top view\n"}
+    d = ws._draw_object("typo_obj", OBJ_PARTS, "x", palette=OBJ_PALETTE)
+    assert d["ok"] is False and d["error"] == "part 'leg': nothing bounds z; add a front or top view", d
+    assert "traceback" not in d and "WHOLE parts list" in d["next"]
+    text = ws.formula_text(d)
+    assert "Object mode recap" in text and "`if` blocks" not in text, text
+
+
+def test_draw_object_description_leads_with_the_rules():
+    import asyncio
+    desc = {t.name: t for t in asyncio.run(ws.server.list_tools())}["draw_object"].description
+    head = desc[:ws.SEARCH_PREVIEW_CHARS]
+    for must in ('skill_view("world-builder")', '"side"', '"front"', '"top"', "faces +x", "ground y=0"):
+        assert must in head, must

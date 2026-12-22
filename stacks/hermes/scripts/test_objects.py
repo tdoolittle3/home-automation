@@ -48,6 +48,17 @@ def test_top_view_and_ranges():
     assert built[0][2][0].volume() == pytest.approx(2.0)
 
 
+def test_three_ranges_make_a_block():
+    built, _, _ = solid(one(length=[0, 2], height=[0, 1], width=[0, 3]))
+    assert built[0][2][0].volume() == pytest.approx(6.0)
+
+
+def test_scale_enlarges_the_spec_parts():
+    built, _, _ = solid(one(length=[0, 2], height=[0, 1], width=[0, 1]))
+    v = np.array(O.to_spec_parts(built, scale=3)[0]["vertices"])
+    assert np.allclose(v.max(0) - v.min(0), [3, 3, 6])
+
+
 def test_lathe_stands_at_its_axis():
     built, _, _ = solid(one(lathe=[[0.5, 0], [0.5, 2]], at=[3, 1], sides=6))
     bb = built[0][2][0].bounding_box()
@@ -71,7 +82,7 @@ def test_mirror_and_repeat_make_copies():
     ({"side": [[0, 0], [1, 1], [2, 2]], "width": [0, 1]}, "no area"),
     ({"side": RECT, "width": [1, 0]}, "to > from"),
     ({"lathe": [[0.5, 0], [0.5, 1]], "side": RECT}, "EITHER lathe OR views"),
-    ({"length": [0, 1], "height": [0, 1], "width": [0, 1]}, "at least one of side/front/top"),
+    ({"length": [0, 1], "height": [0, 1]}, "side/front/top outlines"),
 ])
 def test_problems_say_what_to_fix(part, needle):
     rep = O.check(one(**part))
@@ -129,8 +140,18 @@ def test_probe_extracts_json_and_checks_prims():
 
 
 def test_cards_do_not_name_the_test_subjects():
-    for card in (P.CARVE_CARD, P.PRIMS_CARD):
+    for card in (P.carve_card(), P.PRIMS_CARD):
         low = card.lower()
-        for s in P.SUBJECTS:
+        for s in {w for st in P.SETS.values() for v in st.values() for w in v.split()} - {"sailing"}:
             assert f" {s} " not in low and f" {s}s " not in low and f"a {s}" not in low, s
-        json.loads(card.split("```json")[1].split("```")[0])   # the example is valid json
+    json.loads(P.PRIMS_CARD.split("```json")[1].split("```")[0])   # the example is valid json
+
+
+def test_carve_card_is_the_skill_section_and_its_example_builds():
+    card = P.carve_card()
+    assert card.startswith("## Object mode") and "## Vibe curves" not in card
+    block = card.split("```")[1]
+    obj = {"palette": json.loads(block.split("palette:")[1].split("parts:")[0]),
+           "parts": json.loads(block.split("parts:")[1])}
+    rep = O.check(obj)
+    assert rep["ok"] and not rep["warnings"], rep

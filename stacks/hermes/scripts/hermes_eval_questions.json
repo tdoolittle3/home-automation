@@ -89,6 +89,16 @@
       "truth": {"fn": "world_asset", "name": "eval_fractal"},
       "checks": {"tools_all": ["skill_view", "mcp__worldsmith__grow_fractal"], "tools_none": ["ha_", "mcp__vision__", "execute_code"],
                  "asset_placed": true, "clean_build": true, "shapes_any": ["flow"], "original": true}
+    },
+    {
+      "id": "world_object",
+      "why": "Object mode end to end (docs/world.md 'Object mode: draw_object'): a named thing goes to mcp__worldsmith__draw_object, where Hermes draws each part as flat side / front / top outlines (JSON) and worldgen.objects carves the low-poly solid in worldgen-runner. Fails if routing sends a thing to the curve tools, the skill or the runner's manifold3d regress, a part floats when placed, or it fakes progress with execute_code. A tractor is in neither probe set. eval_* assets are swept an hour after they appear.",
+      "prompt": "In the 3D world, put a small red farm tractor near the pond. Name it eval_object. Just make it and place it, don't ask me to confirm.",
+      "timeout": 1200,
+      "truth": {"fn": "world_asset", "name": "eval_object"},
+      "checks": {"tools_all": ["skill_view", "mcp__worldsmith__draw_object"],
+                 "tools_none": ["ha_", "mcp__vision__", "execute_code", "mcp__worldsmith__draw_curves"],
+                 "asset_placed": true, "clean_build": true, "shapes_any": ["mesh"], "min_parts": 4, "original": true}
     }
   ]
 }

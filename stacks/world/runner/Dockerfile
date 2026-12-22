@@ -11,8 +11,8 @@
 # image -- in particular not the reference recipes.
 FROM python:3.12-slim
 
-RUN pip install --no-cache-dir numpy==2.5.5 scipy==1.18.1 scikit-image==0.26.0 && \
-    python3 -c "import numpy; from skimage.measure import marching_cubes; print('numpy', numpy.__version__)"
+RUN pip install --no-cache-dir numpy==2.5.5 scipy==1.18.1 scikit-image==0.26.0 manifold3d==4.0.0 && \
+    python3 -c "import numpy, manifold3d; from skimage.measure import marching_cubes; print('numpy', numpy.__version__)"
 
 WORKDIR /app
 COPY runner.py ./

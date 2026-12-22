@@ -19,10 +19,11 @@ import os
 import re
 import sys
 
-SUBJECTS = ["house", "cat", "fence", "tree", "person", "car"]
-DISTRACTORS = ["dog", "horse", "cow", "bird", "chair", "table", "bench", "truck", "bus", "boat", "tower",
-               "lamp post", "robot", "rock", "bridge", "flower", "barn", "train", "airplane", "box", "tent",
-               "wall", "statue", "mushroom"]
+SUBJECTS = ["house", "cat", "fence", "tree", "person", "car",
+            "horse", "chair", "bicycle", "boat", "windmill", "dragon"]
+DISTRACTORS = ["dog", "cow", "bird", "table", "bench", "truck", "bus", "tower", "lamp post", "robot", "rock",
+               "bridge", "flower", "barn", "train", "airplane", "box", "tent", "wall", "statue", "mushroom",
+               "motorcycle", "dinosaur", "lighthouse", "giraffe"]
 TEMPLATE = "a low poly 3D model of a {}"
 GAP = 4  # px between tiles in renderSheet
 TRIM = 44  # px label strip top/bottom

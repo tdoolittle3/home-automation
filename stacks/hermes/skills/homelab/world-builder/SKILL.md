@@ -1,7 +1,7 @@
 ---
 name: world-builder
-description: Make things in the household's low-poly 3D world (the walkable game world at 192.168.0.13:8770) — "make something calm by the pond", "add an energetic tangle", "remove that" — with the worldsmith tools (mcp__worldsmith__*). Everything you make there is YOUR OWN maths, either a flowing, animated sculpture of tubes from your parametric functions curve(i, s) and radius(i, s) (mcp__worldsmith__draw_curves), or one intricate solid from a distance field sdf(p) (mcp__worldsmith__build_sdf). Not for Home Assistant devices, real-world objects or the cameras.
-version: 7.2.0
+description: Make things in the household's low-poly 3D world (the walkable game world at 192.168.0.13:8770) — "put a little cottage by the pond", "make something calm", "add an energetic tangle", "remove that" — with the worldsmith tools (mcp__worldsmith__*). A named thing is drawn by YOU as flat side, front and top outlines that the tool carves into a low-poly object (mcp__worldsmith__draw_object); a feeling is YOUR OWN maths, a flowing sculpture of tubes from curve(i, s) and radius(i, s) (mcp__worldsmith__draw_curves) or one intricate solid from a distance field sdf(p) (mcp__worldsmith__build_sdf). Not for Home Assistant devices or the cameras.
+version: 8.0.0
 author: homelab
 license: MIT
 platforms: [linux]
@@ -11,12 +11,63 @@ metadata:
     category: homelab
 ---
 
-# World builder: vibe curves
+# World builder
 
-You do not build objects. You write two functions and the tool extrudes
-low-poly (faceted) tubes: one says WHERE each tube goes in 3D, the other HOW THICK it
-is at every point along its length. Several strands at once, from the same
-functions, told apart by their index `i`. Think fluid, wavy, alive.
+Two kinds of request:
+- A THING with a name (a cottage, a lamp, a pet, a vehicle, people,
+  a plant, furniture): draw it as an object, see "Object mode" right below.
+- A FEELING or an abstract piece ("something calm", "an energetic
+  tangle"): vibe curves (the loop after Object mode), a fractal or an SDF.
+
+## Object mode: things with a name
+
+`mcp__worldsmith__draw_object(name, parts, palette, intent, plan)` builds
+a faceted low-poly object from flat outlines YOU draw, the way a
+draughtsman does: you never write 3D points. Each part is drawn from the
+side, the front and/or the top; the tool pushes every outline straight
+through space and keeps the solid all of them agree on. Two views (side +
+front) are usually enough; add top when the footprint is not a rectangle.
+
+Axes, metres, ground y = 0, the object FACES +x: x back (-) to front (+),
+y up, z its right side (-) to its left side (+).
+- `"side"`: [x, y] points around the outline seen from its left side
+  (front on the right of your drawing); `"front"`: [z, y]; `"top"`: [x, z].
+  3..64 points in order around the edge, no crossing.
+- Instead of a view, a straight range: `"length": [x0, x1]`,
+  `"height": [y0, y1]`, `"width": [z0, z1]`; all three = a plain block.
+- Views of one part must cover the same span on the axis they share.
+- `"lathe": [[radius, y], ...]` bottom to top + `"at": [x, z]` +
+  `"sides"` 5..8: round parts.
+- `"mirror": true` adds a copy flipped across z = 0: draw ONE of a pair
+  (legs, ears, eyes, wheels, arms) off-centre, z > 0.
+- `"repeat": {"count": n, "step": [dx, dy, dz]}`: rows of alike parts.
+- `"color"`: a palette name; palette = 3 to 6 flat `"#rrggbb"` colours.
+
+Real size in metres (`scale` enlarges the whole thing: "giant" 5..10).
+Big masses and proportions first, then 2 to 4 telling details. Parts must
+touch or overlap what they belong to: nothing floats. `plan` = one line of
+the parts. Example (draw your own, never this one):
+
+```
+plan: seat, slanted back, two leg frames
+palette: {"wood": "#9a6b3f", "iron": "#3b3f45"}
+parts: [
+ {"name": "seat", "color": "wood", "length": [-0.22, 0.22], "height": [0.42, 0.47], "width": [-0.9, 0.9]},
+ {"name": "back", "color": "wood", "side": [[-0.24, 0.45], [-0.18, 0.45], [-0.27, 0.9], [-0.33, 0.9]], "width": [-0.9, 0.9]},
+ {"name": "leg", "color": "iron", "side": [[-0.24, 0], [0.22, 0], [0.18, 0.42], [-0.2, 0.42]],
+  "front": [[0.72, 0], [0.8, 0], [0.8, 0.42], [0.72, 0.42]], "mirror": true}]
+```
+
+ERRORS name the part and what to fix; WARNINGS (floating parts) hold
+placing: fix all at once, call again with the WHOLE parts list and the
+same name. `near`, `offset`, `place`, moving: as in the loop below.
+
+## Vibe curves
+
+You write two functions and the tool extrudes low-poly (faceted) tubes:
+one says WHERE each tube goes in 3D, the other HOW THICK it is at every
+point along its length. Several strands at once, from the same functions,
+told apart by their index `i`. Think fluid, wavy, alive.
 
 ## The loop
 
@@ -52,8 +103,8 @@ functions, told apart by their index `i`. Think fluid, wavy, alive.
 
 ## Meaning first
 
-The request is a feeling, not an object: never draw the thing the words
-name (no buildings, pointed solids, figures or props made of tubes). Pick
+In vibe, fractal and SDF mode the request is a feeling: never draw the
+thing the words name with tubes (a named thing goes to Object mode). Pick
 4 to 6 qualities of the words and let each one set a number:
 `# MEANING: homesick, restless -> two groups of strands drifting apart
 and back, slow uneven t, low frequencies swelling at the ends, faded
