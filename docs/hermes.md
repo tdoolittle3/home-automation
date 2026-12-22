@@ -28,19 +28,24 @@ litellm, so every step is captured in Langfuse.
 
 ## Trust model — read before adding tools
 
-Two profiles, **never mixed**:
+Two profiles:
 
-- **Operator** (the default profile): the *clean* `coder-30b` (and later the
-  clean 35B). Gets real tools — HA control, scoped service-restart, preview
+- **Operator** (the default profile): whatever llama-swap has loaded, else the
+  clean `qwen4-35b`. Gets real tools — HA control, scoped service-restart, preview
   deploys.
 - **Lab** (`profiles/lab/` in this stack): DeepHat / heretic / abliterated
   models. **Chat-only** — no terminal backend, no plugins, no MCP servers, and
   the shell toolsets disabled inside the profile. See "The Lab profile" below.
 
-Abliterated models are kept away from tools on purpose: stripping refusals also
-degrades tool-calling discipline and removes the safety margin that matters when
-a tool can actuate. The real guardrail is always the **tool allowlist and the
-limited HA user**, not the prompt.
+Until 2026-12-22 abliterated models were kept away from tools on purpose. Since
+then, by the owner's decision, the Operator profile also follows a heretic /
+abliterated model **that was loaded by hand** and it gets the same tools. The
+cost: stripping refusals can degrade tool-calling discipline, and such a model is
+less likely to balk at a bad instruction, including one planted in a web page or
+message it reads. Cron jobs without a pinned model follow it too. The hook never
+picks one unless one is already loaded; load `qwen4-35b` to go back. The real
+guardrail is always the **tool allowlist, the command approvals and the limited
+HA user**, not the model or the prompt.
 
 ## Deploy
 
@@ -99,14 +104,14 @@ name is resolved per request on snibbly by a litellm hook,
 
 | llama-swap has loaded… | the agent runs on |
 |---|---|
-| a clean model on the hook's `ALLOWED` list (qwen4-35b, coder-30b, big-30b-thinking, qwen36-35b, caveling-ora, caveling-mini, inkling-mini, fast-8b-32k) | that model |
-| the same, but the request is larger than ~80% of its window (the 32k models, once a chat grows) | `qwen4-35b` — llama-swap loads it |
-| a heretic / abliterated model, or anything not on the list | `qwen4-35b` — llama-swap loads it, **evicting the other model** |
+| a model on the hook's `ALLOWED` list: qwen4-35b, coder-30b, big-30b-thinking, qwen36-35b, vl-30b, caveling-ora, caveling-mini, inkling-mini, fast-8b-32k, and the uncensored qwen4-35b-heretic, qwen36-35b-heretic, 8b-abliterated-32k | that model |
+| the same, but the request is larger than ~80% of its window (the 32k models, once a chat grows) | `qwen4-35b`, or `qwen4-35b-heretic` if the loaded model is uncensored — llama-swap loads it |
+| anything not on the list (fast-8b, big-14b, 8b-abliterated: 8k per slot is smaller than Hermes's own prompt) | `qwen4-35b` — llama-swap loads it, **evicting the other model** |
 | nothing, or llama-swap can't be asked | `qwen4-35b` |
 
 Fallbacks are logged (`journalctl -u litellm | grep current_model`). A model
-added to llama-swap is not followed until it is added to `ALLOWED`; uncensored
-models never go there (see "Trust model" above). To pin a chat to one model
+added to llama-swap is not followed until it is added to `ALLOWED` (and to
+`UNCENSORED` if it is one). To pin a chat to one model
 regardless of what is loaded: `/model openai/<name>` in Telegram (`/model
 reset` to undo) — each name needs its own litellm entry, see below. To pin the
 whole agent: set `model.default` to that name and `docker compose restart
@@ -124,7 +129,7 @@ prefix and all. litellm's wildcard would double-prefix that, so add an explicit
 alias mapping `openai/coder-30b` → the bare `coder-30b`, plus `drop_params: true`
 (the coder rejects Hermes's `reasoning.effort` param otherwise). Both live in
 `snibbly/etc/litellm/config.yaml`; deploy and restart litellm. The same file
-now has an entry for every clean model (so `/model openai/<name>` works) and
+now has an entry for every model on the list (so `/model openai/<name>` works) and
 the `openai/current` entry plus the `callbacks:` line that loads the hook.
 
 ### 4. Enable Home Assistant + pick the shell posture

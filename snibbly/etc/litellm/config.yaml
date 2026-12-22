@@ -43,9 +43,8 @@ model_list:
       model: "openai/8b-abliterated"
       api_base: http://127.0.0.1:9292/v1
       api_key: os.environ/LLAMA_API_KEY
-  # The other clean models, so `/model openai/<name>` in a Hermes chat works
-  # (same double-prefix reason as above). No entries for the heretic models:
-  # the Operator profile is not meant to reach them.
+  # The other models current_model.py can follow, so `/model openai/<name>` in
+  # a Hermes chat works for each (same double-prefix reason as above).
   - model_name: "openai/qwen36-35b"
     litellm_params:
       model: "openai/qwen36-35b"
@@ -64,6 +63,33 @@ model_list:
   - model_name: "openai/inkling-mini"
     litellm_params:
       model: "openai/inkling-mini"
+      api_base: http://127.0.0.1:9292/v1
+      api_key: os.environ/LLAMA_API_KEY
+  - model_name: "openai/vl-30b"
+    litellm_params:
+      model: "openai/vl-30b"
+      api_base: http://127.0.0.1:9292/v1
+      api_key: os.environ/LLAMA_API_KEY
+  - model_name: "openai/fast-8b-32k"
+    litellm_params:
+      model: "openai/fast-8b-32k"
+      api_base: http://127.0.0.1:9292/v1
+      api_key: os.environ/LLAMA_API_KEY
+  # Uncensored: reachable from the tool-using Operator profile since 2026-12-22
+  # (docs/hermes.md "Trust model").
+  - model_name: "openai/qwen4-35b-heretic"
+    litellm_params:
+      model: "openai/qwen4-35b-heretic"
+      api_base: http://127.0.0.1:9292/v1
+      api_key: os.environ/LLAMA_API_KEY
+  - model_name: "openai/qwen36-35b-heretic"
+    litellm_params:
+      model: "openai/qwen36-35b-heretic"
+      api_base: http://127.0.0.1:9292/v1
+      api_key: os.environ/LLAMA_API_KEY
+  - model_name: "openai/8b-abliterated-32k"
+    litellm_params:
+      model: "openai/8b-abliterated-32k"
       api_base: http://127.0.0.1:9292/v1
       api_key: os.environ/LLAMA_API_KEY
   # "current" = whatever llama-swap has loaded. The current_model.py hook
@@ -95,7 +121,7 @@ litellm_settings:
   success_callback: ["langfuse"]
   failure_callback: ["langfuse"]
   # current_model.py beside this file: resolves the model name "current" to
-  # the model llama-swap has loaded (clean models only, see the file).
+  # the model llama-swap has loaded (which ones it follows: see the file).
   callbacks: ["current_model.proxy_handler_instance"]
   # Local llama.cpp models don't advertise support for every OpenAI param
   # (e.g. reasoning.effort from agent clients like Hermes). Drop unsupported
