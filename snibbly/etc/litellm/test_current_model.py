@@ -39,8 +39,18 @@ def test_nothing_loaded_goes_to_default():
     assert cm.pick([running("coder-30b", state="stopping")])[0] == cm.DEFAULT_MODEL
 
 
-def test_uncensored_models_are_never_followed():
-    for name in ("qwen4-35b-heretic", "qwen36-35b-heretic", "8b-abliterated"):
+def test_loaded_uncensored_models_are_followed():
+    for name in ("qwen4-35b-heretic", "qwen36-35b-heretic", "8b-abliterated-32k"):
+        assert cm.pick([running(name)]) == (name, "loaded")
+
+
+def test_uncensored_models_are_never_picked_unless_one_is_loaded():
+    for loaded in ([], [running("vlm-8b")], [running("caveling-ora", ORA)]):
+        assert cm.pick(loaded, need_tokens=30000)[0] == cm.DEFAULT_MODEL
+
+
+def test_models_too_small_for_hermes_are_not_followed():
+    for name in ("fast-8b", "big-14b", "8b-abliterated"):
         model, reason = cm.pick([running(name)])
         assert model == cm.DEFAULT_MODEL and name in reason
 
@@ -55,6 +65,8 @@ def test_request_too_big_for_the_loaded_model_goes_to_default():
     assert cm.pick([running("caveling-ora", ORA)], need_tokens=20000)[0] == "caveling-ora"
     model, reason = cm.pick([running("caveling-ora", ORA)], need_tokens=30000)
     assert model == cm.DEFAULT_MODEL and "32768" in reason
+    # an uncensored model hands over to the 64k uncensored one, not the clean one
+    assert cm.pick([running("qwen36-35b-heretic", ORA)], need_tokens=30000)[0] == cm.UNCENSORED_DEFAULT
     # unknown window: follow rather than guess
     assert cm.pick([running("coder-30b", "llama-server")], need_tokens=10**6)[0] == "coder-30b"
 
@@ -90,13 +102,24 @@ def _yaml(*parts):
         return yaml.safe_load(fh)
 
 
-def test_allowed_models_exist_and_are_clean():
+def test_allowed_models_exist_and_fit_hermes():
     swap = _yaml("..", "llama-swap", "config.yaml")
     assert cm.ALLOWED <= set(swap["models"]), "ALLOWED names a model llama-swap does not serve"
-    assert cm.DEFAULT_MODEL in cm.ALLOWED
+    assert cm.DEFAULT_MODEL in cm.ALLOWED - cm.UNCENSORED
+    assert cm.UNCENSORED_DEFAULT in cm.UNCENSORED
     for name in cm.ALLOWED:
-        assert not re.search(r"heretic|ablit|uncensored", name + swap["models"][name]["cmd"], re.I)
-        assert cm.context_per_slot(swap["models"][name]["cmd"]) >= 32768
+        cmd = swap["models"][name]["cmd"]
+        assert cm.context_per_slot(cmd) >= 32768
+        # UNCENSORED must be complete, or an oversized chat hops to a clean model
+        assert bool(re.search(r"heretic|ablit|uncensored", name + cmd, re.I)) == (name in cm.UNCENSORED)
+    for name in (cm.DEFAULT_MODEL, cm.UNCENSORED_DEFAULT):
+        assert cm.context_per_slot(swap["models"][name]["cmd"]) >= 65536
+
+
+def test_every_followed_model_can_also_be_named_in_a_chat():
+    routes = {m["model_name"]: m["litellm_params"]["model"] for m in _yaml("config.yaml")["model_list"]}
+    for name in cm.ALLOWED:
+        assert routes.get("openai/" + name) == "openai/" + name
 
 
 def test_litellm_config_loads_the_hook_and_has_a_fallback_route():

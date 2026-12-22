@@ -7,11 +7,12 @@
 
 # Model = snibbly litellm (OPENAI_BASE_URL in .env) -> llama-swap -> whatever
 # model is loaded there. "current" is resolved per request by litellm
-# (snibbly/etc/litellm/current_model.py): the loaded model if it is a clean one
-# and the request fits its window, else qwen4-35b (Qwen4-35B-A3B, the default
+# (snibbly/etc/litellm/current_model.py): the loaded model if it is on that
+# file's list and the request fits its window, else qwen4-35b (Qwen4-35B-A3B, the default
 # since the 2026-12-10 trial switch from coder-30b). So loading another model
-# by hand moves the agent onto it instead of the agent evicting it; a loaded
-# heretic/abliterated model is never followed (the agent reloads qwen4-35b).
+# by hand moves the agent onto it instead of the agent evicting it. That includes the
+# heretic/abliterated models, which then hold this profile's tools
+# (docs/hermes.md "Trust model").
 # To pin one model instead: `/model openai/<name>` in a chat, or set it here
 # and restart the gateway. Hermes uses its generic OpenAI provider; the
 # "openai/" prefix is REQUIRED for its routing and is sent verbatim to litellm,
