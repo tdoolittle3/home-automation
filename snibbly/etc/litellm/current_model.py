@@ -6,15 +6,20 @@ Hermes sends) is rewritten before routing to the model llama-swap reports on
 its /running endpoint, so an agent pointed at `current` follows a model loaded
 by hand instead of evicting it to reload its own.
 
-Three cases go to DEFAULT_MODEL instead (which makes llama-swap load it):
-  - nothing is loaded, or only models that are not in ALLOWED;
-  - the loaded model is not in ALLOWED. ALLOWED is the clean, tool-capable
-    models: `current` is what the Hermes Operator profile runs on, and
-    abliterated / heretic models never get its tools (docs/hermes.md "Trust
-    model"). A model added to llama-swap is NOT followed until it is listed;
+ALLOWED includes the heretic / abliterated models since 2026-12-22 (owner's
+decision): load one by hand and the Hermes Operator profile runs on it, WITH
+its tools (docs/hermes.md "Trust model"). None is ever loaded by this hook on
+its own: only a model of that kind already being loaded leads to one.
+
+Three cases go to another model instead (which makes llama-swap load it):
+  - nothing is loaded: DEFAULT_MODEL;
+  - the loaded model is not in ALLOWED (its window is too small for Hermes, or
+    it is not a chat model): DEFAULT_MODEL. A model added to llama-swap is NOT
+    followed until it is listed;
   - the request is too big for the loaded model's context window. Hermes is
     configured for one context size (64k) and would overflow a 32k model
-    before it compresses.
+    before it compresses. DEFAULT_MODEL, or UNCENSORED_DEFAULT when the loaded
+    model is an uncensored one, so a long chat keeps the kind of model it had.
 Any failure to ask llama-swap also means DEFAULT_MODEL: the door never breaks
 because of this hook.
 """
@@ -31,13 +36,18 @@ except ImportError:  # the unit tests run without litellm installed
 
 ALIASES = ("current", "openai/current")
 DEFAULT_MODEL = "qwen4-35b"
-# Clean models with at least a 32k window (snibbly/etc/llama-swap/config.yaml).
-# Not here on purpose: *-heretic and 8b-abliterated (no tools), fast-8b and
-# big-14b (8k per slot, smaller than Hermes's fixed prompt), vlm-8b (captioner).
-ALLOWED = frozenset({
-    "qwen4-35b", "coder-30b", "big-30b-thinking", "qwen36-35b",
-    "caveling-ora", "caveling-mini", "inkling-mini", "fast-8b-32k",
+UNCENSORED_DEFAULT = "qwen4-35b-heretic"  # the 64k one
+UNCENSORED = frozenset({
+    "qwen4-35b-heretic", "qwen36-35b-heretic", "8b-abliterated-32k",
 })
+# Models with at least a 32k window (snibbly/etc/llama-swap/config.yaml).
+# Not here on purpose: fast-8b, big-14b and 8b-abliterated (8k per slot, smaller
+# than Hermes's fixed prompt; the two 8Bs have -32k twins), vlm-8b (captioner),
+# image-* (not chat models).
+ALLOWED = UNCENSORED | {
+    "qwen4-35b", "coder-30b", "big-30b-thinking", "qwen36-35b", "vl-30b",
+    "caveling-ora", "caveling-mini", "inkling-mini", "fast-8b-32k",
+}
 RUNNING_URL = os.environ.get("LLAMA_SWAP_URL", "http://127.0.0.1:9292") + "/running"
 # A request may use this share of the window; the rest is the reply.
 FILL = 0.8
@@ -72,7 +82,8 @@ def pick(running, need_tokens=0):
             continue
         ctx = context_per_slot(m.get("cmd"))
         if ctx and need_tokens > ctx * FILL:
-            return DEFAULT_MODEL, f"{name} loaded but ~{need_tokens} tokens exceed its {ctx} window"
+            bigger = UNCENSORED_DEFAULT if name in UNCENSORED else DEFAULT_MODEL
+            return bigger, f"{name} loaded but ~{need_tokens} tokens exceed its {ctx} window"
         return name, "loaded"
     others = ", ".join(str(m.get("model")) for m in live)
     return DEFAULT_MODEL, f"not followed: {others}" if others else "nothing loaded"
