@@ -324,6 +324,35 @@ monitors:
     retries: 5
     retry_interval: 60
 
+  # Stream health (docs/monitoring.md): the frigate-exporter's /health/<cam>
+  # answers 200 only while Frigate is writing that camera's footage (and, for
+  # cameras with detection on, receiving frames). Ping up + stream down =
+  # camera alive but not delivering video; both down = power or network.
+
+  - name: Camera driveway stream
+    group: Cameras
+    type: http
+    url: http://192.168.0.13:9101/health/driveway
+    interval: 120
+    retries: 2
+    retry_interval: 60
+
+  - name: Camera backyard stream
+    group: Cameras
+    type: http
+    url: http://192.168.0.13:9101/health/backyard
+    interval: 120
+    retries: 2
+    retry_interval: 60
+
+  - name: Camera simplicam stream
+    group: Cameras
+    type: http
+    url: http://192.168.0.13:9101/health/simplicam
+    interval: 120
+    retries: 2
+    retry_interval: 60
+
   # ---- Snibbly (the LLM box, 192.168.0.19) ----------------------------------
   # Service checks; the host itself is the "snibbly" ping under Host and
   # network. Kuma stays on ladybird, which is the right place: a monitor on

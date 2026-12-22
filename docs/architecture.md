@@ -181,6 +181,7 @@ stacks/          -> deploys to /opt/stacks on the server
   media/         Jellyfin + the iptv-org EPG grabber (epg/channels.xml is its channel list)
   mesh/          Meshtastic CLI wrapper (profile-gated; the node itself is hardware - docs/meshtastic.md)
   n8n/           workflow automation + workflow definitions
+  monitor/       Prometheus + Grafana + exporters (history; docs/monitoring.md)
   net/           Uptime Kuma, the storage/UPS/Frigate guards, the IPTV playlist builder
                  (kuma-monitors.yml defines the monitor set)
   sdr/           RTL-SDR: ADS-B decoding, tar1090 map, adsb.fi/adsb.lol feeding, rtl_433

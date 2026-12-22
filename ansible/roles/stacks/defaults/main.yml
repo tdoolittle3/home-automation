@@ -24,7 +24,7 @@ stacks_whole_dirs: [media, immich, net, n8n, stt, mesh, dash, sdr, dns, vaultwar
 #          sessions — restarts stay a human decision (docs/devbox.md)
 #   world  — image built in-place from the synced dir, same reason as
 #          radiolog (docs/world.md)
-stacks_auto_up: [frigate, home, media, immich, net, n8n, stt, vaultwarden, ntfy, plant]
+stacks_auto_up: [frigate, home, media, immich, net, n8n, stt, vaultwarden, ntfy, plant, monitor]
 
 # Executed by systemd units as root; systemd refuses a non-root-owned
 # disk-guard.sh, and the other root-run guards follow the same rule.
