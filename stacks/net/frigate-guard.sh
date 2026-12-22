@@ -24,6 +24,7 @@ CONF=/opt/stacks/net/frigate-guard.conf
 : "${REC_ROOT:=/srv/storage/frigate/recordings}"
 : "${MAX_AGE_MIN:=5}"
 : "${REQUIRE_DETECTION:=1}"
+: "${DETECTION_EXEMPT:=}"
 : "${AUTO_RESTART:=1}"
 : "${RESTART_AFTER:=3}"
 : "${RESTART_COOLDOWN_MIN:=30}"
@@ -51,7 +52,7 @@ else
 
     awk -v f="$fps" 'BEGIN{exit !(f>0)}' || fail "$cam stream down (camera_fps=$fps)"
 
-    if [ "$REQUIRE_DETECTION" = "1" ] && [ "$det" != "True" ]; then
+    if [ "$REQUIRE_DETECTION" = "1" ] && [ "$det" != "True" ]        && [[ " $DETECTION_EXEMPT " != *" $cam "* ]]; then
       fail "$cam detection disabled"
     fi
 
