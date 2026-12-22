@@ -1,0 +1,58 @@
+# Exporters on snibbly, scraped by Prometheus on ladybird (stacks/monitor,
+# docs/monitoring.md). Nothing is stored here. Each listens on the LAN IP and
+# ufw allows only ladybird (ansible snibbly_stacks).
+
+services:
+  node-exporter:
+    container_name: node-exporter
+    image: prom/node-exporter:v1.13.1@sha256:7296504d4ada44b7d7ab4431e27e9f9900d8488f8d55842f4b12ae2704e16dfe
+    restart: unless-stopped
+    network_mode: host
+    pid: host
+    command:
+      - --path.rootfs=/host
+      - --web.listen-address=192.168.0.19:9100
+      - --collector.systemd
+      - --collector.filesystem.mount-points-exclude=^/(dev|proc|run|sys|var/lib/docker/.+|host/var/lib/docker/.+)($|/)
+    volumes:
+      - /:/host:ro,rslave
+      - /run/dbus/system_bus_socket:/var/run/dbus/system_bus_socket:ro
+
+  cadvisor:
+    container_name: cadvisor
+    image: ghcr.io/google/cadvisor:0.61.1@sha256:4929b70e82079d001d0028b85d6a4dd25ad4666b719455c9542b983489963916
+    restart: unless-stopped
+    privileged: true
+    devices:
+      - /dev/kmsg
+    command:
+      - --docker_only=true
+      - --housekeeping_interval=30s
+      - --store_container_labels=false
+      - --disable_metrics=advtcp,cpu_topology,cpuset,hugetlb,memory_numa,percpu,process,referenced_memory,resctrl,sched,tcp,udp
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+      - /dev/disk/:/dev/disk:ro
+    ports:
+      - "192.168.0.19:9102:8080"
+
+  # Both NVIDIA cards: temp, power, util, VRAM â€” the freeze history
+  # (docs/snibbly.md) makes GPU0 temperature the one to watch.
+  gpu-exporter:
+    container_name: gpu-exporter
+    image: utkuozdemir/nvidia_gpu_exporter:2.2.0@sha256:f15ad30a2f0176bfe4a16f1218c9a4a1e42fbf962ed701b0ad7b1250148ef5f9
+    restart: unless-stopped
+    # Host nvidia-smi + NVML passed in directly — no nvidia-container-toolkit
+    # needed (snibbly runs its GPU work natively, not in docker).
+    devices:
+      - /dev/nvidiactl
+      - /dev/nvidia0
+      - /dev/nvidia1
+    volumes:
+      - /usr/bin/nvidia-smi:/usr/bin/nvidia-smi:ro
+      - /usr/lib/x86_64-linux-gnu/libnvidia-ml.so.1:/usr/lib/x86_64-linux-gnu/libnvidia-ml.so.1:ro
+    ports:
+      - "192.168.0.19:9835:9835"

@@ -1,0 +1,103 @@
+# Monitoring: Prometheus + Grafana on ladybird (docs/monitoring.md).
+#
+# Uptime Kuma answers "is it up right now, and alert me". This stack keeps
+# the history Kuma cannot: host uptime/CPU/RAM/disk/temps for ladybird AND
+# snibbly, container restarts, Frigate per-camera fps, and a per-camera
+# recording-coverage timeline (when did each camera actually write footage).
+#
+# Only Grafana publishes a LAN port (:3002 — :3000 is taken by media).
+# Prometheus (:9090) is bound to loopback for ad-hoc curl; Grafana reaches it
+# on the compose network. Exporters publish nothing; snibbly's exporters are
+# scraped over the LAN (ufw-limited to ladybird, see snibbly/stacks/monitor).
+
+services:
+  prometheus:
+    container_name: prometheus
+    image: prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
+    restart: unless-stopped
+    user: "1000:1000"
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=90d
+      - --storage.tsdb.retention.size=8GB
+    volumes:
+      - ./prometheus:/etc/prometheus:ro
+      - ./prometheus-data:/prometheus
+    ports:
+      - "127.0.0.1:9090:9090"
+
+  grafana:
+    container_name: grafana
+    image: grafana/grafana:13.2.9@sha256:94711c873c74528fde082ed745937deb3fbea9f281d4b5793368b259cd7c0e18
+    restart: unless-stopped
+    user: "1000:1000"
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: "${GRAFANA_ADMIN_PASSWORD}"   # .env, made by ansible on first install
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "true"     # LAN/tailnet read-only viewing, no login
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      GF_DATE_FORMATS_DEFAULT_TIMEZONE: America/Denver
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana-dashboards:ro
+      - ./grafana-data:/var/lib/grafana
+    ports:
+      - "3002:3000"
+
+  # Host metrics. Host network + pid so uptime, filesystems and hwmon temps
+  # are the machine's, not the container's.
+  node-exporter:
+    container_name: node-exporter
+    image: prom/node-exporter:v1.13.1@sha256:7296504d4ada44b7d7ab4431e27e9f9900d8488f8d55842f4b12ae2704e16dfe
+    restart: unless-stopped
+    network_mode: host
+    pid: host
+    command:
+      - --path.rootfs=/host
+      - --web.listen-address=192.168.0.13:9100
+      - --collector.systemd
+      - --collector.filesystem.mount-points-exclude=^/(dev|proc|run|sys|var/lib/docker/.+|host/var/lib/docker/.+)($|/)
+    volumes:
+      - /:/host:ro,rslave
+      - /run/dbus/system_bus_socket:/var/run/dbus/system_bus_socket:ro
+
+  # Per-container CPU/RAM and start times (restart counting).
+  cadvisor:
+    container_name: cadvisor
+    image: ghcr.io/google/cadvisor:0.61.1@sha256:4929b70e82079d001d0028b85d6a4dd25ad4666b719455c9542b983489963916
+    restart: unless-stopped
+    privileged: true
+    devices:
+      - /dev/kmsg
+    command:
+      - --docker_only=true
+      - --housekeeping_interval=30s
+      - --store_container_labels=false
+      - --disable_metrics=advtcp,cpu_topology,cpuset,hugetlb,memory_numa,percpu,process,referenced_memory,resctrl,sched,tcp,udp
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+      - /dev/disk/:/dev/disk:ro
+
+  # Frigate stats + recording coverage + per-camera /health for Kuma.
+  # Stdlib-only script, no build step. :9101 is published on the LAN so the
+  # Kuma "stream" monitors (bridge container) can reach /health/<camera>.
+  frigate-exporter:
+    container_name: frigate-exporter
+    image: python:3.13.18-alpine@sha256:2dafa4c95926379dcc636436837cce19e084c7c42cf65f141e011529febca06e
+    restart: unless-stopped
+    user: "65534:65534"
+    command: ["python", "-u", "/app/frigate_exporter.py"]
+    environment:
+      FRIGATE_URL: http://192.168.0.13:5000
+      LISTEN_PORT: "9101"
+    volumes:
+      - ./frigate-exporter:/app:ro
+    ports:
+      - "9101:9101"

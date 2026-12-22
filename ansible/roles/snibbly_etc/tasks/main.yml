@@ -85,6 +85,31 @@
     - systemd daemon-reload
     - restart blackbox
 
+# Disk guard (alert-only) -> "Snibbly storage" Kuma push monitor. The push
+# URL is machine-local: /etc/snibbly-disk-guard/kuma-push-url.txt, mode 600,
+# put there by hand from kuma-provision.py's output (docs/uptime-kuma.md).
+- name: disk guard script
+  ansible.builtin.copy:
+    src: "{{ repo_root }}/snibbly/disk-guard/snibbly-disk-guard.sh"
+    dest: /usr/local/bin/snibbly-disk-guard
+    mode: "0755"
+
+- name: disk guard config directory
+  ansible.builtin.file:
+    path: /etc/snibbly-disk-guard
+    state: directory
+    mode: "0700"
+
+- name: disk guard units
+  ansible.builtin.copy:
+    src: "{{ repo_root }}/snibbly/etc/systemd/system/{{ item }}"
+    dest: "/etc/systemd/system/{{ item }}"
+    mode: "0644"
+  loop:
+    - snibbly-disk-guard.service
+    - snibbly-disk-guard.timer
+  notify: systemd daemon-reload
+
 - name: networkd wait-online override
   ansible.builtin.file:
     path: /etc/systemd/system/systemd-networkd-wait-online.service.d
@@ -109,3 +134,10 @@
     state: started
   ignore_errors: "{{ ansible_check_mode }}"
   loop: [llama-swap, litellm, blackbox]
+
+- name: disk guard timer enabled and running
+  ansible.builtin.systemd:
+    name: snibbly-disk-guard.timer
+    enabled: true
+    state: started
+  ignore_errors: "{{ ansible_check_mode }}"

@@ -13,7 +13,7 @@
 
 # The stack list lives in roles/stacks/defaults (stacks_whole_dirs) — one
 # source of truth, so a stack added there gets its admin-owned dir here too.
-# frigate and home are synced by dedicated tasks in that role, hence the
+# frigate, home and monitor are synced by dedicated tasks in that role, hence the
 # explicit extras. Role defaults are play-scoped, so this resolves even
 # though storage runs before stacks in ladybird.yml.
 - name: /opt/stacks layout
@@ -22,4 +22,4 @@
     state: directory
     owner: "{{ admin_user }}"
     group: "{{ admin_user }}"
-  loop: "{{ stacks_whole_dirs + ['frigate', 'home'] }}"
+  loop: "{{ stacks_whole_dirs + ['frigate', 'home', 'monitor'] }}"

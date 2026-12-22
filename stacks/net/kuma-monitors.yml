@@ -324,6 +324,35 @@ monitors:
     retries: 5
     retry_interval: 60
 
+  # Stream health (docs/monitoring.md): the frigate-exporter's /health/<cam>
+  # answers 200 only while Frigate is writing that camera's footage (and, for
+  # cameras with detection on, receiving frames). Ping up + stream down =
+  # camera alive but not delivering video; both down = power or network.
+
+  - name: Camera driveway stream
+    group: Cameras
+    type: http
+    url: http://192.168.0.13:9101/health/driveway
+    interval: 120
+    retries: 2
+    retry_interval: 60
+
+  - name: Camera backyard stream
+    group: Cameras
+    type: http
+    url: http://192.168.0.13:9101/health/backyard
+    interval: 120
+    retries: 2
+    retry_interval: 60
+
+  - name: Camera simplicam stream
+    group: Cameras
+    type: http
+    url: http://192.168.0.13:9101/health/simplicam
+    interval: 120
+    retries: 2
+    retry_interval: 60
+
   # ---- Snibbly (the LLM box, 192.168.0.19) ----------------------------------
   # Service checks; the host itself is the "snibbly" ping under Host and
   # network. Kuma stays on ladybird, which is the right place: a monitor on
@@ -355,6 +384,18 @@ monitors:
     # Langfuse's health endpoint (web container + its Postgres). Models keep
     # serving when this is red — the proxy drops traces rather than block —
     # so this is "conversations are not being captured", not an outage.
+
+  - name: Snibbly storage
+    group: Snibbly
+    type: push
+    heartbeat_interval: 900        # guard beats every 10 min; 15 min of silence is down
+    retries: 0
+    push_url_file: /etc/snibbly-disk-guard/kuma-push-url.txt   # ON SNIBBLY, mode 600
+    # snibbly-disk-guard (snibbly/disk-guard/) beats up while healthy and
+    # pushes status=down ACTIVELY at 80% / 90% / under 60 GB free, with the
+    # reason as the message. Added after runaway vision frames filled the
+    # disk on 2026-12-20 and nothing alerted for two days. Silence also means
+    # down here: snibbly off the network, or the timer stopped.
 
   # ---- Host and network ----------------------------------------------------
 

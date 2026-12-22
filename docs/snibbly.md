@@ -201,6 +201,18 @@ Each step needs an explicit go, because a freeze means a physical power cycle.
    (iwlwifi can't do netconsole), so kernel messages in the last seconds would reach another box
    even when the local disk write is lost.
 
+## Disk guard
+
+[snibbly-disk-guard](../snibbly/disk-guard/snibbly-disk-guard.sh) runs every 10 minutes from a
+systemd timer and pushes to the **Snibbly storage** Uptime Kuma monitor on ladybird: up while
+healthy, an active down with the reason at 80% used, 90% used, or under 60 GB free (the vision
+worker's own ingest hold is at 50 GB, so the alert comes first). Silence also reads as down.
+Alert-only; it deletes nothing. Thresholds can be overridden in
+`/etc/snibbly-disk-guard/disk-guard.conf` (shell `KEY=value`, optional). The push URL lives in
+`/etc/snibbly-disk-guard/kuma-push-url.txt` (root, mode 600, not in this repo); get it from
+`kuma-provision.py --apply` output ([uptime-kuma.md](uptime-kuma.md)). Added 2026-12-22 after
+runaway vision frames filled the disk on 12-20 and nothing alerted for two days.
+
 ## Secrets — not in this repo
 
 One key *value* guards the models, stored in three lines across two files: `LLAMA_API_KEY` in
