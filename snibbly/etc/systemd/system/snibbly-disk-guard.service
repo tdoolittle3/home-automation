@@ -1,0 +1,8 @@
+[Unit]
+Description=Disk guard for snibbly's root volume (pushes to Uptime Kuma)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/snibbly-disk-guard

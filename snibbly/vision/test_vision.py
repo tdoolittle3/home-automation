@@ -227,6 +227,76 @@ def test_sample_clip_keyframes_named_by_pts(tmp_path, monkeypatch):
     assert cmd.index("-frames:v") < len(cmd) - 1  # output options precede the path
 
 
+def _aged(path, days):
+    t = __import__("time").time() - days * 86400
+    for name in os.listdir(path):
+        os.utime(os.path.join(path, name), (t, t))
+    os.utime(path, (t, t))
+
+
+def test_sweep_orphans_removes_unreferenced_old_folders_only(tmp_path):
+    db = MemDB()
+    cfg = _event_cfg(tmp_path)
+    root = tmp_path / "frames" / "events" / "driveway"
+
+    def folder(name, n, days):
+        d = root / name
+        d.mkdir(parents=True)
+        for i in range(n):
+            (d / f"{i:06d}.jpg").write_bytes(b"x" * 10)
+        _aged(d, days)
+        return d
+
+    live = folder("live", 2, 40)            # rows still point at it: keep
+    db.execute("INSERT INTO frames(event_id, camera, ts, path) VALUES(?,?,?,?)",
+               ("live", "driveway", 0.0, str(live / "000000.jpg")))
+    failed = folder("failed", 3, 2)         # failed sample, no rows: remove
+    empty = folder("empty", 0, 2)           # all frames pruned: remove
+    writing = folder("writing", 3, 0)       # no rows yet, a job is writing: keep
+    tmp = tmp_path / "tmp" / "tmpabc"
+    tmp.mkdir(parents=True)
+    (tmp / "pts000.jpg").write_bytes(b"x")
+    _aged(tmp, 3)
+    fresh_tmp = tmp_path / "tmp" / "tmpnow"
+    fresh_tmp.mkdir()
+
+    vision_worker.sweep_orphans(cfg, db)
+    assert live.exists() and writing.exists() and fresh_tmp.exists()
+    assert not failed.exists() and not empty.exists() and not tmp.exists()
+    counters = {r["key"]: r["value"] for r in db.query("SELECT * FROM counters")}
+    assert counters["orphan_dirs_removed"] == 3
+
+
+def test_job_runner_holds_jobs_while_disk_low(monkeypatch):
+    db = MemDB()
+    vision_worker.enqueue(db, "event", {"id": "ev"})
+    ran, checks = [], []
+
+    def hold():
+        checks.append(1)
+        if len(checks) >= 3:
+            vision_worker.shutdown.set()
+        return True
+
+    monkeypatch.setattr(vision_worker, "shutdown", threading.Event())
+    monkeypatch.setattr(vision_worker.shutdown, "wait", lambda s: None)
+    vision_worker.job_runner(db, {"event": ran.append}, hold=hold)
+    assert ran == []
+    job = db.query("SELECT state, attempts FROM jobs")[0]
+    assert (job["state"], job["attempts"]) == ("queued", 0)  # no attempts spent
+
+
+def test_disk_low_uses_floor(tmp_path, monkeypatch):
+    cfg = _event_cfg(tmp_path)
+    monkeypatch.setattr(vision_worker, "free_gb", lambda p: 10.0)
+    cfg["storage"]["min_free_gb"] = 50
+    assert vision_worker.disk_low(cfg)
+    cfg["storage"]["min_free_gb"] = 5
+    assert not vision_worker.disk_low(cfg)
+    cfg["storage"]["min_free_gb"] = 0      # 0 turns the hold off
+    assert not vision_worker.disk_low(cfg)
+
+
 def test_handle_event_failed_sample_leaves_no_files(tmp_path, monkeypatch):
     # 2026-12-20: ffmpeg timed out mid-write on parked-car clips and the
     # half-written folders (no frames rows, so retention never saw them)
