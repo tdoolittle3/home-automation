@@ -52,6 +52,7 @@ in over Tailscale.
 | **Media** (Jellyfin) | `http://192.168.0.13:8096` | |
 | **Ad filtering** (AdGuard) | `http://192.168.0.13:8053` | also answers DNS on port 53 for the LAN |
 | **Monitoring** (Uptime Kuma) | `http://192.168.0.13:3001` | [setup notes](docs/uptime-kuma.md) |
+| **Monitoring history** (Grafana) | `http://192.168.0.13:3002` | [monitoring.md](docs/monitoring.md) |
 | **Passwords** (Vaultwarden) | `https://ladybird.tail0e6756.ts.net:8443` | tailnet only, via `tailscale serve` — never log in over the plain-http `:8222` ([vaultwarden.md](docs/vaultwarden.md)) |
 | **Automations** (n8n) | `http://192.168.0.13:5678` | |
 | **Dev agents** (Collie) | `https://ladybird.tail0e6756.ts.net:8787` | tailnet only, via `tailscale serve` — the phone UI for the devbox coding agents ([devbox.md](docs/devbox.md)) |

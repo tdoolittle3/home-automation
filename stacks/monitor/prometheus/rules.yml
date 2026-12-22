@@ -1,0 +1,8 @@
+# Recording rules only — alerting stays in Uptime Kuma → ntfy (one alert path).
+groups:
+  - name: homelab
+    rules:
+      - record: host:uptime_seconds
+        expr: node_time_seconds - node_boot_time_seconds
+      - record: container:restarts_1h
+        expr: changes(container_start_time_seconds{name!=""}[1h])

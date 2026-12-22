@@ -1,0 +1,4 @@
+prometheus-data/
+grafana-data/
+prometheus/kuma-api-key.txt
+.env

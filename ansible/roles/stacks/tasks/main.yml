@@ -36,6 +36,52 @@
     dest: "{{ stacks_root }}/frigate/config/config.yml"
     force: false
 
+# monitor (docs/monitoring.md): Prometheus/Grafana/exporter read bind-mounted
+# config, which `compose up -d` can't see change — so a changed file restarts
+# the three readers. Data dirs (prometheus-data, grafana-data) and the
+# gitignored .env / kuma-api-key.txt are never touched by this copy.
+- name: monitor stack files
+  ansible.builtin.copy:
+    src: "{{ repo_root }}/stacks/monitor/"
+    dest: "{{ stacks_root }}/monitor/"
+    owner: "{{ admin_user }}"
+    group: "{{ admin_user }}"
+  notify: restart monitor readers
+
+- name: monitor data dirs (prometheus + grafana run as uid 1000)
+  ansible.builtin.file:
+    path: "{{ stacks_root }}/monitor/{{ item }}"
+    state: directory
+    owner: "1000"
+    group: "1000"
+  loop: [prometheus-data, grafana-data]
+  ignore_errors: "{{ ansible_check_mode }}"
+
+# Grafana admin password: generated once on the box, never in git. Anonymous
+# viewers can read every dashboard without it; it's only for editing.
+- name: monitor .env (first install only — random Grafana admin password)
+  ansible.builtin.copy:
+    dest: "{{ stacks_root }}/monitor/.env"
+    content: "GRAFANA_ADMIN_PASSWORD={{ lookup('ansible.builtin.password', '/dev/null', length=24, chars=['ascii_letters', 'digits']) }}
+"
+    owner: "{{ admin_user }}"
+    group: "{{ admin_user }}"
+    mode: "0600"
+    force: false
+  ignore_errors: "{{ ansible_check_mode }}"
+
+# Kuma's /metrics needs an API key (made in the Kuma UI). Prometheus reads it
+# from this file; an empty file just means the kuma target shows down.
+- name: monitor kuma api key placeholder (filled by hand, docs/monitoring.md)
+  ansible.builtin.copy:
+    dest: "{{ stacks_root }}/monitor/prometheus/kuma-api-key.txt"
+    content: ""
+    owner: "1000"
+    group: "1000"
+    mode: "0600"
+    force: false
+  ignore_errors: "{{ ansible_check_mode }}"
+
 # home: split so a config change restarts only the container that reads it —
 # compose up -d can't see changes inside bind-mounted config dirs.
 - name: home compose
