@@ -1505,6 +1505,57 @@ techniques, required radius) left the axis; round 3 (irregular wobble) the
 best looks (13-33 bulges per strand); round 4 (`t` in the phases) 10/10
 valid and all animated, some compact. 30-200 s of model time each.
 
+## Object mode: draw_object
+
+Reopened 2026-12-19 by the owner: Hermes should make recognisable low-poly
+THINGS (a cottage, a pet, a vehicle, people, plants, furniture), not only
+feelings. The earlier attempts (2026-11-30) failed because the model placed
+boxes at 3D coordinates; the fix is a drawing method the model is good at:
+
+- **Draw in 2D, carve in 3D.** Each part is drawn as flat outlines seen
+  from the side (`[x, y]`), the front (`[z, y]`) and/or the top (`[x, z]`),
+  or a straight range (`length` / `height` / `width`), or a lathe profile.
+  `worldgen/objects.py` pushes each outline straight through space and
+  intersects them (manifold3d), so a part is the solid all its views agree
+  on. `mirror` copies a part across z = 0, `repeat` makes rows.
+- **Mechanical feedback, no vision critic.** Errors name the part and the
+  fix (outline crosses itself, views miss each other on a shared axis,
+  nothing bounds an axis); floating parts (no other part within 3 cm) are
+  warnings that hold placing until round 4, as in the formula tools.
+- **Same isolation.** The parts travel as a JSON string literal inside a
+  fixed script that worldgen-runner runs (`json.loads`, nothing the model
+  sends becomes Python). The runner and the Hermes sandbox image pin
+  `manifold3d==4.0.0`.
+- **Output.** One raw `mesh` part per drawn part (copies merged), flat
+  colour, `at: [0, 0, 0]` (without it the client sets every generated part
+  on the ground on its own), grounded and centred; the object's +x becomes
+  the world's front (+Z). Real size in metres; `scale` 0.1..20.
+- **No presets.** The skill's one example is a bench; the test subjects
+  and the old banned list stay out of the skill (test_worldgen.py).
+
+Routing: SKILL.md 8.0.0, SOUL.md and the server instructions send a named
+thing to `draw_object` and a feeling to the formula tools. Eval case
+`world_object` (a tractor, in neither probe set).
+
+### Probe (2026-12-19, qwen4-35b direct, not via Hermes)
+
+`stacks/hermes/scripts/objects_probe.py` (the skill's Object mode section
+as the card; `--mode prims` = the old way, boxes / spheres / cylinders /
+cones at 3D centres, as the baseline) and `objects_score.py` (CLIP
+ViT-B-16 zero-shot on snibbly's CPU over 3/4, front and side renders,
+"a low poly 3D model of a ..." against 37 labels):
+
+| set "basic" (house, cat, fence, tree, person, car) | 2D outlines | primitives |
+|---|---|---|
+| built | 17/18 | 12/12 (try 3 not run) |
+| CLIP top-1 | 17/17 | 10/12 (cat -> dog, car -> truck) |
+| mean CLIP p | 0.92 | 0.83 |
+| median time / triangles | 173 s / ~212 | 94 s / ~454 |
+
+qwen4-35b with a clear card already makes passable primitive objects; the
+outlines win on silhouettes (gables, sloped windscreens, profiles) and
+consistency. The basic set saturates CLIP, hence the `--set hard` run.
+
 ## Where things go
 
 Two failures from a 2026-12-03 Telegram session, both fixed in worldsmith

@@ -89,7 +89,10 @@ def test_preset_modules_are_gone_from_the_toolkit():
 def test_skill_tells_the_model_to_design_itself():
     text = open(os.path.join(SKILL, "SKILL.md"), encoding="utf-8").read()
     assert "Design every piece yourself; never copy another asset." in text
-    assert "You do not build objects." in text
+    # a named thing goes to Object mode (draw_object, outlines the model draws);
+    # a feeling stays maths (docs/world.md "Object mode")
+    assert "draw it as an object" in text and "mcp__worldsmith__draw_object" in text
+    assert "draw your own, never this one" in text
 
 
 # ---------------------------------------------------------------- spec
@@ -480,10 +483,11 @@ def test_toolkit_output_passes_the_world_validator(tmp_path):
 def test_skill_is_short_and_names_the_runtime_tools():
     """The skill is read into a 64k context on every world request and each
     turn re-processes it: the whole card lives in SKILL.md (no reference
-    files to fetch) and stays small (docs/world.md "Vibe mode")."""
+    files to fetch) and stays small (docs/world.md "Vibe mode"). Object mode
+    (2026-12-22) added ~2.7 KB: cap 10 500 -> 13 500."""
     text = open(os.path.join(SKILL, "SKILL.md"), encoding="utf-8").read()
-    assert len(text.encode()) < 10500, len(text.encode())
-    for must in ("mcp__worldsmith__draw_curves", "mcp__worldsmith__build_sdf", "mcp__worldsmith__describe_world",
+    assert len(text.encode()) < 13500, len(text.encode())
+    for must in ("mcp__worldsmith__draw_object", '"side"', '"front"', '"mirror": true', "mcp__worldsmith__draw_curves", "mcp__worldsmith__build_sdf", "mcp__worldsmith__describe_world",
                  "tool_call", "tool_search", "PLAN", "# MEANING:", "def curve(i, s):", "def radius(i, s):",
                  "def sdf(p):", "density", "place=true", "shape meter", "mcp__worldsmith__inspire",
                  "2.0 * pi * 3.0 * s"):

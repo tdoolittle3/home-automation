@@ -360,7 +360,8 @@ def test_turn_latencies_leave_tool_time_out():
 def test_world_vibe_case_expects_draw_curves_and_a_flow_part():
     q = {x["id"]: x for x in json.load(open(he.QUESTIONS, encoding="utf-8"))["questions"]}
     world = [x["id"] for x in q.values() if x.get("truth", {}).get("fn") == "world_asset"]
-    assert world == ["world_vibe", "world_fractal"], world  # the formula tools are the only way Hermes builds
+    # feelings go to the formula tools, named things to draw_object (object mode, 2026-12-22)
+    assert world == ["world_vibe", "world_fractal", "world_object"], world
     f = q["world_fractal"]
     assert f["checks"]["tools_all"] == ["skill_view", "mcp__worldsmith__grow_fractal"] and f["timeout"] == 1500
     c = q["world_vibe"]
@@ -465,6 +466,20 @@ def test_placed_warnings_reads_the_build_that_placed():
     assert run["placed_warnings"] == ["the paths barely wave", "x never turns back"]
     assert he.parse_stream([_tool_result(placed_dirty), _tool_result(placed_clean)])["placed_warnings"] == []
     assert he.parse_stream([_tool_result(built)])["placed_warnings"] is None
+
+
+def test_world_object_case_expects_draw_object_and_no_curves():
+    q = {x["id"]: x for x in json.load(open(he.QUESTIONS, encoding="utf-8"))["questions"]}
+    c = q["world_object"]
+    assert c["checks"]["tools_all"] == ["skill_view", "mcp__worldsmith__draw_object"]
+    run = {"answer": "Made eval_object by the pond.", "placed_warnings": [],
+           "tools": ["skill_view", "mcp__worldsmith__describe_world", "mcp__worldsmith__draw_object"]}
+    t = {"placed": True, "shapes": ["mesh"], "parts": 6, "copied": [], "facts": {}, "source": None}
+    d = datetime.date(2026, 12, 22)
+    assert he.verdict(he.grade(c, run, t, d))
+    assert not he.verdict(he.grade(c, {**run, "tools": run["tools"] + ["mcp__worldsmith__draw_curves"]}, t, d))
+    assert not he.verdict(he.grade(c, run, {**t, "parts": 2}, d))
+    assert not he.verdict(he.grade(c, {**run, "placed_warnings": ["part(s) ['wheel'] touch nothing else"]}, t, d))
 
 
 def test_world_evals_require_a_clean_build():

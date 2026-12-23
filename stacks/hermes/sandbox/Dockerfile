@@ -26,8 +26,9 @@
 # manager is off in renovate.json, so nobody proposes this for you.
 FROM nousresearch/hermes-sandbox:v0.23.5-desktop@sha256:bac3bbfb231bdadcf8bcb2f43a2950ed4d884849d130816b87d8df16c40c7b58
 
-# Pinned: numpy + scikit-image (marching cubes); scipy is scikit-image's own
+# Pinned: numpy + scikit-image (marching cubes) + manifold3d (object mode's
+# carving, worldgen/objects.py); scipy is scikit-image's own
 # dependency, pinned here so a rebuild gets the same stack. ~200 MB of wheels.
 # The smoke test fails the build if the import the library needs is broken.
-RUN pip install --no-cache-dir numpy==2.5.5 scipy==1.18.1 scikit-image==0.26.0 && \
-    python3 -c "import numpy; from skimage.measure import marching_cubes; print('numpy', numpy.__version__)"
+RUN pip install --no-cache-dir numpy==2.5.5 scipy==1.18.1 scikit-image==0.26.0 manifold3d==4.0.0 && \
+    python3 -c "import numpy, manifold3d; from skimage.measure import marching_cubes; print('numpy', numpy.__version__)"

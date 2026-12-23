@@ -139,7 +139,8 @@ PLACE_MIN_SCORE = int(env("WORLDSMITH_PLACE_MIN_SCORE", "5"))
 # What a generator may import from worldgen: the toolkit's own modules. The
 # reference recipes and the preset modules they replaced are refused before
 # anything runs (and aren't in the runner image either).
-TOOLKIT_MODULES = frozenset({"spec", "geometry", "blob", "lsystem", "noise", "grid", "color", "accel", "sdf", "vibe", "fractal"})
+TOOLKIT_MODULES = frozenset({"spec", "geometry", "blob", "lsystem", "noise", "grid", "color", "accel", "sdf", "vibe", "fractal",
+                             "objects"})
 # The MCP port refuses requests from these hosts' addresses: the runner shares
 # a network with worldsmith, and the agent's generator code must not call the
 # build tools itself (it could place things with no preview, no budget sense).
@@ -196,14 +197,16 @@ FROM SCRATCH: design every asset yourself. Never copy another asset's spec
 
 server = MCPServer("worldsmith", instructions=(
     "Builds in the household's 3D world "
-    f"({WORLD_PUBLIC_URL}). Everything you make there is YOUR OWN maths, never an object: "
+    f"({WORLD_PUBLIC_URL}). FIRST load the card: skill_view(\"world-builder\"). A named THING (cottage, "
+    "pet, vehicle, people, plant, furniture): mcp__worldsmith__draw_object, flat side/front/top outlines "
+    "YOU draw per part (JSON, metres, faces +x), carved into a low-poly object. A feeling: YOUR OWN maths, "
     "mcp__worldsmith__draw_curves (flowing, animated tubes from `def curve(i, s)` + `def radius(i, s)`) or "
     "mcp__worldsmith__build_sdf (one intricate solid from `def sdf(p)`) or mcp__worldsmith__grow_fractal "
-    "(self-similar copies from `def motif(s)` + `def child(k, p)`). FIRST load the card: "
-    "skill_view(\"world-builder\"). The formula language is Python syntax but NOT Python: no `if` blocks "
+    "(self-similar copies from `def motif(s)` + `def child(k, p)`). "
+    "The formula language is Python syntax but NOT Python: no `if` blocks "
     "(use `a if c else b`), no lists, ONE `return` as the last line, write 1.0 not 1, t = time (never a "
     "variable). Start the code with `# MEANING:` the request's qualities -> your parameters; draw the "
-    "feeling, never the thing the words name; your intent words also become numbers for your code "
+    "feeling with tubes, never the thing; your intent words also become numbers for your code "
     "(mood_energy ... and meaning(k)); mcp__worldsmith__inspire gives random known geometric ideas to "
     "combine. Fix every error and warning: it is placed only when the "
     "warnings are gone (or on round 4). Call the tools through tool_call with the exact name "
@@ -2451,6 +2454,129 @@ def draw_curves(name: str, code: str, strands: int, intent: str, density: float 
                 force: bool = False, size: float | None = None) -> str:
     return formula_text(_draw_curves(name, code, strands, intent, density, near, offset, place, force,
                                      size=size))
+
+
+# ---------------------------------------------------------------- draw_object
+# Object mode (docs/world.md "Object mode: draw_object"): a named thing is
+# drawn by the model as flat side / front / top outlines per part (or a
+# lathe profile); worldgen.objects (manifold3d, in worldgen-runner) carves
+# the solid all of a part's views agree on. The parts travel as a JSON
+# string literal that the fixed script json.loads: nothing the model sends
+# becomes Python. Feedback is mechanical (bad outlines, views that miss each
+# other, floating parts) and warnings hold placing, as in the formula tools.
+
+OBJECT_ERROR_TAG = "OBJECT ERROR: "
+OBJECT_WARNING_TAG = "OBJECT WARNING: "
+OBJECT_MAX_BYTES = 24000
+OBJECT_SCALE_RANGE = (0.1, 20.0)
+
+DRAW_OBJECT_DOC = (
+    "Build a named THING (a cottage, a lamp, a pet, a vehicle, people, a plant, furniture) as a faceted "
+    "low-poly object from flat outlines YOU draw (load skill_view(\"world-builder\") first). parts = list of "
+    "{name, color, and views: \"side\" [[x,y]...], \"front\" [[z,y]...], \"top\" [[x,z]...] or ranges "
+    "\"length\"/\"height\"/\"width\" [from,to]}; each part = the solid all its views agree on. Metres, "
+    "ground y=0, the object faces +x, z = its left side."
+    "\n\nAlso per part: \"lathe\" [[radius, y]...] + \"at\" [x, z] + \"sides\" 5..8 (round parts), \"mirror\": "
+    "true (copy across z=0: draw one of a pair, z>0), \"repeat\": {\"count\", \"step\": [dx,dy,dz]}. palette = "
+    "{name: \"#rrggbb\"} (3-6 flat colours), plan = one line of the parts, intent = the user's words, scale "
+    "0.1..20 enlarges it (real size = 1). Parts must touch: floating ones are WARNINGS that hold placing "
+    f"until fixed (round {MAX_VIBE_ROUNDS} places it as it is). near / offset / place / force as in "
+    "draw_curves. Returns an image line (MEDIA:...).")
+
+OBJECT_RECAP = (
+    'Object mode recap (skill_view("world-builder") has the full card): every part needs views or ranges '
+    "bounding x, y and z (side [x,y] + front [z,y] is usual; length/height/width ranges instead of a view; all "
+    "three ranges = a block) OR a lathe profile with at [x,z]. Views of one part cover the same span on the "
+    "axis they share. Outlines: 3..64 points in order around the edge, no crossing. Pairs: draw one off-centre "
+    "with \"mirror\": true. Colours: palette names or \"#rrggbb\".")
+
+OBJECT_SCRIPT = """from worldgen import objects as O, spec as S
+import json, sys
+OBJ = json.loads({obj!r})
+r = O.check(OBJ)
+if not r["ok"]:
+    print({tag!r} + " | ".join(r["problems"][:6]))
+    sys.exit(3)
+for w in r["warnings"]:
+    print({wtag!r} + w)
+st = r["stats"]
+print({mtag!r} + "object: %d parts, %d pieces, size x %.2f / y %.2f / z %.2f m (before scale), %d triangles" % (
+    st["parts"], st["pieces"], st["size_xyz"][0], st["size_xyz"][1], st["size_xyz"][2], st["triangles"]))
+built, _, _, _ = O.build(OBJ)
+S.write(S.asset({name!r}, O.to_spec_parts(built, scale={scale!r}), near={near!r}, offset={offset!r}, role="prop"))
+"""
+
+
+def _json_arg(v, kind):
+    """A list/dict argument that may arrive as JSON text."""
+    if isinstance(v, str):
+        try:
+            v = json.loads(v)
+        except ValueError as e:
+            return None, f"{kind} is not valid JSON: {e}"
+    return v, None
+
+
+def object_script(name, parts, palette=None, plan="", scale=1.0, near="plaza", offset=None):
+    """(script, None) or (None, error): the generator draw_object runs."""
+    parts, err = _json_arg(parts, "parts")
+    if err:
+        return None, err
+    if not isinstance(parts, list) or not parts or not all(isinstance(p, dict) for p in parts):
+        return None, ('parts must be a list of part objects, e.g. [{"name": "body", "color": "main", '
+                      '"side": [...], "front": [...]}]')
+    palette, err = _json_arg(palette if palette not in (None, "") else {}, "palette")
+    if err:
+        return None, err
+    if not isinstance(palette, dict):
+        return None, 'palette must be {"name": "#rrggbb", ...}'
+    try:
+        scale = 1.0 if scale in (None, "") else float(scale)
+    except (TypeError, ValueError):
+        scale = math.nan
+    if not (math.isfinite(scale) and OBJECT_SCALE_RANGE[0] <= scale <= OBJECT_SCALE_RANGE[1]):
+        return None, f"scale must be {OBJECT_SCALE_RANGE[0]:g}..{OBJECT_SCALE_RANGE[1]:g} (1 = real size)"
+    obj = json.dumps({"plan": str(plan or "")[:300], "palette": palette, "parts": parts}, separators=(",", ":"))
+    if len(obj.encode()) > OBJECT_MAX_BYTES:
+        return None, f"the parts are over {OBJECT_MAX_BYTES // 1000} KB: fewer points, use mirror / repeat"
+    if not isinstance(near, str) or not _LANDMARK_RE.match(near):
+        return None, 'near must be a landmark name from describe_world, e.g. "plaza"'
+    off = None
+    if offset is not None:
+        off = _num_list(offset, (3,))
+        if off is None:
+            return None, "offset must be [x, 0, z] metres from the landmark"
+    return OBJECT_SCRIPT.format(obj=obj, name=name, scale=scale, near=near, offset=off, tag=OBJECT_ERROR_TAG,
+                                wtag=OBJECT_WARNING_TAG, mtag=VIBE_METER_TAG), None
+
+
+def _draw_object(name, parts, intent="", palette=None, plan="", scale=1.0, near="", offset=None, place=False,
+                 force=False, views=None):
+    n = _file_name(name)
+    if not n:
+        return _err('name must be the asset name, e.g. "red_cottage" (lowercase a-z 0-9 _ -, max 40)', stage="check")
+    again = f'call draw_object again with the WHOLE parts list and the same name "{n}"'
+    script, err = object_script(n, parts, palette, plan, scale, near or "plaza", offset)
+    if err:
+        return {"ok": False, "stage": "check", "error": err, "next": f"fix that and {again}", "recap": OBJECT_RECAP}
+    d = _build(n, script, intent, plan, place, force, views, tool="draw_object", critique=False,
+               place_gate=_hold_until_clean("draw_object", again, [], OBJECT_WARNING_TAG),
+               **_spot_args(near, offset))
+    d = _formula_result(d, n, "draw_object", OBJECT_ERROR_TAG, OBJECT_WARNING_TAG, [], again)
+    if d.get("recap"):
+        d["recap"] = OBJECT_RECAP
+    if d.get("ok") and not d.get("placed") and not d.get("held") and not d.get("warnings"):
+        d["next"] = ("look at the image: if a part is missing or misplaced, or the proportions read wrong, fix it "
+                     f"and {again}; else show the image line, and to put it in the world call draw_object again "
+                     "with the same parts and place=true")
+    return d
+
+
+@server.tool(description=DRAW_OBJECT_DOC)
+def draw_object(name: str, parts: list | str, intent: str, palette: dict | str | None = None, plan: str = "",
+                scale: float = 1.0, near: str = "", offset: list | str | None = None, place: bool = False,
+                force: bool = False) -> str:
+    return formula_text(_draw_object(name, parts, intent, palette, plan, scale, near, offset, place, force))
 
 
 # ---------------------------------------------------------------- grow_fractal
