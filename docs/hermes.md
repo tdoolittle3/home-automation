@@ -109,6 +109,11 @@ name is resolved per request on snibbly by a litellm hook,
 | anything not on the list (fast-8b, big-14b, 8b-abliterated: 8k per slot is smaller than Hermes's own prompt) | `qwen4-35b` — llama-swap loads it, **evicting the other model** |
 | nothing, or llama-swap can't be asked | `qwen4-35b` |
 
+Checked 2026-12-23 with one read-only Home Assistant question: both heretic 35Bs
+answered through the tools and stayed loaded (143 s and 176 s).
+`8b-abliterated-32k` stayed loaded too but gave no answer in 420 s: it opened
+tools as if they were skills. Fine to load, not usable as the agent.
+
 Fallbacks are logged (`journalctl -u litellm | grep current_model`). A model
 added to llama-swap is not followed until it is added to `ALLOWED` (and to
 `UNCENSORED` if it is one). To pin a chat to one model
