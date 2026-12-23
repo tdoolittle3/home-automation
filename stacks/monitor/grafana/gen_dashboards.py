@@ -94,8 +94,11 @@ def overview():
               [("max by (host, chip) (node_hwmon_temp_celsius)", "{{host}} {{chip}}")],
               8, 12, 8, 8, defaults={"unit": "celsius", "thresholds": TEMP_STEPS}),
         panel("snibbly GPUs", "timeseries",
-              [("nvidia_smi_temperature_gpu", "{{name}} °C"),
-               ("nvidia_smi_power_draw_watts", "{{name}} W")],
+              # the exporter labels samples by uuid only; join gpu_info for index + name
+              [("nvidia_smi_temperature_gpu * on(uuid) group_left(index, name) nvidia_smi_gpu_info",
+                "GPU{{index}} {{name}} °C"),
+               ("nvidia_smi_power_draw_watts * on(uuid) group_left(index, name) nvidia_smi_gpu_info",
+                "GPU{{index}} {{name}} W")],
               16, 12, 8, 8, description="GPU0 ran 82–87 °C around past freezes (docs/snibbly.md)."),
         row("Containers", 20),
         panel("Container (re)starts per hour", "timeseries",

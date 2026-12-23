@@ -390,8 +390,8 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "nvidia_smi_temperature_gpu",
-     "legendFormat": "{{name}} °C",
+     "expr": "nvidia_smi_temperature_gpu * on(uuid) group_left(index, name) nvidia_smi_gpu_info",
+     "legendFormat": "GPU{{index}} {{name}} °C",
      "datasource": {
       "type": "prometheus",
       "uid": "prometheus"
@@ -399,8 +399,8 @@
     },
     {
      "refId": "B",
-     "expr": "nvidia_smi_power_draw_watts",
-     "legendFormat": "{{name}} W",
+     "expr": "nvidia_smi_power_draw_watts * on(uuid) group_left(index, name) nvidia_smi_gpu_info",
+     "legendFormat": "GPU{{index}} {{name}} W",
      "datasource": {
       "type": "prometheus",
       "uid": "prometheus"
