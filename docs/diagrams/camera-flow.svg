@@ -9,12 +9,12 @@
   <text x="48" y="47" class="eyebrow">LADYBIRD / SYSTEM ATLAS / 04</text><text x="48" y="100" class="title">From pixels to a useful home interface.</text>
   <text x="48" y="132" class="sub">Arrows show video, event, or telemetry delivery—not which side opens the connection.</text>
   <rect x="32" y="173" width="285" height="261" rx="16" class="card"/>
-  <text x="52" y="207" class="eyebrow">01 / CAPTURE</text><text x="52" y="246" class="label">Two IP cameras</text>
-  <text x="52" y="280" class="body">Main / 2688 × 1520</text><text x="52" y="311" class="body">Detect / 5 fps each</text><text x="52" y="347" class="small">Driveway: 1280 × 720</text><text x="52" y="372" class="small">Backyard: 704 × 480</text><text x="52" y="410" class="small">RTSP over the camera segment</text>
+  <text x="52" y="207" class="eyebrow">01 / CAPTURE</text><text x="52" y="246" class="label">Three cameras</text>
+  <text x="52" y="280" class="body">Outdoor / 2688 × 1520</text><text x="52" y="311" class="body">Detect / 5 fps each</text><text x="52" y="347" class="small">Detect: driveway 720p · backyard D1</text><text x="52" y="372" class="small">Indoor SimpliCam: 1080p, record only</text><text x="52" y="410" class="small">RTSP · SimpliCam over home Wi-Fi</text>
   <path d="M317 285h69" class="flow"/><text x="331" y="272" class="small">Video</text>
   <rect x="386" y="173" width="395" height="261" rx="16" fill="#173439" stroke="#66dfcf"/>
   <text x="407" y="207" class="eyebrow">02 / PROCESS</text><text x="407" y="246" class="label">Frigate</text>
-  <text x="407" y="280" class="body">Main streams → recordings</text><text x="407" y="311" class="body">Detect streams → VAAPI → OpenVINO</text><text x="407" y="347" class="small">Intel GPU / decode + object detection</text><text x="407" y="372" class="small">go2rtc restreams the driveway feeds</text><text x="407" y="410" class="small">Tracks: person · car · dog · cat</text>
+  <text x="407" y="280" class="body">Main streams → recordings</text><text x="407" y="311" class="body">Detect streams → VAAPI → OpenVINO</text><text x="407" y="347" class="small">Intel GPU / decode + object detection</text><text x="407" y="372" class="small">go2rtc restreams every camera</text><text x="407" y="410" class="small">Tracks: person · car · dog · cat</text>
   <path d="M781 285h69" class="flow"/><text x="788" y="272" class="small">Events</text>
   <rect x="850" y="173" width="318" height="132" rx="16" class="card"/><text x="871" y="207" class="eyebrow">03 / DISTRIBUTE</text><text x="871" y="246" class="label">Mosquitto / MQTT</text><text x="871" y="280" class="body">Events + discovered sensors</text>
   <path d="M1009 305v42" class="flow"/>
@@ -30,5 +30,5 @@
   <rect x="32" y="754" width="1136" height="85" rx="14" fill="#302a22" stroke="#f7c66d" stroke-dasharray="6 6"/>
   <text x="52" y="786" class="label" style="fill:#f7c66d">Planned / Raspberry Pi 2 watchdog</text>
   <text x="52" y="815" class="body">Holds the standby Pi-hole since DNS moved to Ladybird; watchdog role not configured. Independent alert delivery while Ladybird is off is still to design.</text>
-  <text x="48" y="872" class="small">Sources: repository service configuration + owner-confirmed watchdog plan · updated 2026-09-22</text><text x="1152" y="872" text-anchor="end" class="eyebrow">L / 04</text>
+  <text x="48" y="872" class="small">Sources: repository service configuration + owner-confirmed watchdog plan · updated 2026-12-23</text><text x="1152" y="872" text-anchor="end" class="eyebrow">L / 04</text>
 </svg>

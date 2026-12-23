@@ -18,9 +18,9 @@ plan for what runs.
 
 | | |
 |---|---|
-| 📹 **Watches the house** | Two PoE cameras record continuously and flag people and cars, using ladybird's built-in GPU. The cameras sit on their own cable network with no route to the internet. |
+| 📹 **Watches the house** | Two outdoor PoE cameras record continuously and flag people and cars, using ladybird's built-in GPU, on their own cable network with no route to the internet. A third, indoor camera on the house Wi-Fi is recorded only ([cameras.md](docs/cameras.md)). |
 | 👀 **Looks twice** | A second-stage vision pipeline on snibbly's spare GPU re-analyzes camera events — detection, embeddings, recurring-entity clustering, tags ([vision.md](docs/vision.md)). |
-| 🧠 **Serves the LLMs** | snibbly loads Qwen3 models on demand behind one OpenAI-compatible door, with every conversation traced to Langfuse ([snibbly.md](docs/snibbly.md), [langfuse.md](docs/langfuse.md)). |
+| 🧠 **Serves the LLMs** | snibbly loads local models on demand behind one OpenAI-compatible door, with every conversation traced to Langfuse ([snibbly.md](docs/snibbly.md), [langfuse.md](docs/langfuse.md)). |
 | 🏠 **Runs the automation** | Home Assistant, with the cameras, Zigbee sensors, lights and both servers' health wired into it. |
 | 🚨 **Shouts when it matters** | ntfy push alerts: doors left open, garage overnight, water leaks, person overnight, UPS on battery, disk filling, Zigbee sensors going quiet. |
 | 📺 **Puts alerts on the TVs** | Fire TVs run the Ladybird screensaver app and show banners for people in the driveway, leaks and overnight doors, through a LAN ntfy; a watchdog keeps them provisioned ([tv-fleet.md](docs/tv-fleet.md)). |
@@ -74,6 +74,7 @@ in over Tailscale.
 | **LLM API** (LiteLLM) | `http://192.168.0.19:8080/v1` | OpenAI-compatible, API key required — the only chat door |
 | **LLM traces** (Langfuse) | `http://192.168.0.19:3000` | every conversation, login required ([langfuse.md](docs/langfuse.md)) |
 | Model router (llama-swap) | `http://192.168.0.19:9292` | `/ui`, `/running` — same API key, LAN only |
+| **Camera events** (vision-web) | `http://192.168.0.19:8099` | second-stage camera feed, no login — LAN/tailnet only ([vision.md](docs/vision.md)) |
 | Vision worker health | `http://192.168.0.19:8098` | queue depth, sweep lag, counters |
 
 ## Read this before changing anything
@@ -95,10 +96,10 @@ in over Tailscale.
 
 ## The shape of it
 
-Two physical networks, and ladybird is the only thing on both. The cameras live on their own
+Two physical networks, and ladybird is the only thing on both. The two outdoor cameras live on their own
 segment with **no gateway**, so they cannot reach the internet whatever their firmware would prefer;
 ladybird serves them time and pulls their video. Everything else — snibbly, the Meshtastic node,
-the family's devices — sits on the home LAN, reachable from outside only through Tailscale.
+the indoor SimpliCam, the family's devices — sits on the home LAN, reachable from outside only through Tailscale.
 
 ![Home LAN and Tailscale access alongside the dedicated PoE camera network.](docs/diagrams/network.svg)
 
@@ -131,12 +132,17 @@ Full notes, the hardware inventory and what is still unconfirmed: [system atlas]
 | touch DNS | [dns.md](docs/dns.md) |
 | touch the radio | [sdr.md](docs/sdr.md) |
 | change what is monitored | [uptime-kuma.md](docs/uptime-kuma.md) |
+| look at history and graphs | [monitoring.md](docs/monitoring.md) — Prometheus + Grafana |
 | store, back up or rotate a secret | [vaultwarden.md](docs/vaultwarden.md) — the password vault |
 | touch the LLM box | [snibbly.md](docs/snibbly.md) — models, groups, the agent runner |
+| pick a model, or see how they compare | [snibbly/bench](snibbly/bench/README.md) — quality, speed and refusal results |
+| work on the Hermes agent | [hermes.md](docs/hermes.md) — trust model, tools, nightly eval |
 | see what the LLMs are being asked | [langfuse.md](docs/langfuse.md) — trace capture on snibbly |
 | the camera vision pipeline on snibbly | [vision.md](docs/vision.md) |
 | voice input for the assistant | [stt.md](docs/stt.md) |
+| spoken output | [tts.md](docs/tts.md) |
 | the LoRa mesh node | [meshtastic.md](docs/meshtastic.md) |
+| query the radio logs | [radiolog.md](docs/radiolog.md) |
 | run coding agents on the server | [devbox.md](docs/devbox.md) — herdr, pi, collie, the phone workflow |
 | build things in the 3D world | [world.md](docs/world.md) — asset spec, controls, worldsmith (Hermes builds from Telegram) |
 | deploy / update the semantic plant | [plant.md](docs/plant.md) — image pin, Renovate bump, data files |
@@ -150,7 +156,7 @@ Full notes, the hardware inventory and what is still unconfirmed: [system atlas]
 | Hardware | Minisforum M1 Plus — i5-12600H (12C/16T), Iris Xe, 16 GB, 512 GB NVMe, dual 2.5GbE | desktop — i7-9700KF, 30 GB, RTX 2070 Super 8 GB + GTX 1050 Ti 4 GB |
 | OS | Debian 13 (Trixie), bare metal | Ubuntu, bare metal |
 | Address | `192.168.0.13` | `192.168.0.19` |
-| Config in repo | `stacks/` (Compose, → `/opt/stacks`) and `host/` (→ `/etc`) | `snibbly/` (systemd units, `/etc` files, the vision worker, one Compose stack) |
+| Config in repo | `stacks/` (Compose, → `/opt/stacks`) and `host/` (→ `/etc`) | `snibbly/` (systemd units, `/etc` files, the vision worker, two Compose stacks) |
 
 Every container image is pinned (tag + digest) in its compose file; the host layer and hand-built
 components are recorded in [VERSIONS.txt](VERSIONS.txt), and upgrades arrive as Renovate PRs

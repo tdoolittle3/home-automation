@@ -22,7 +22,7 @@ Stack files: `stacks/hermes/`. This doc is the deploy walkthrough.
   litellm (snibbly .19:8080) ─► llama-swap ─► qwen4-35b   [inference + Langfuse trace]
 ```
 
-The **brain** is snibbly (the coder model at 64k context). The **loop and the
+The **brain** is snibbly (`qwen4-35b` at 64k context unless another model is loaded). The **loop and the
 hands** are Hermes on ladybird — lightweight, no GPU. Model calls flow through
 litellm, so every step is captured in Langfuse.
 
@@ -129,9 +129,9 @@ still the nightly eval's judge. `data/.env` sets
 HA and Telegram secrets. Hermes's schema is `model.default` + OpenAI env vars —
 **not** a `providers:` block.
 
-**litellm alias (required once):** Hermes sends the model as `openai/coder-30b`,
-prefix and all. litellm's wildcard would double-prefix that, so add an explicit
-alias mapping `openai/coder-30b` → the bare `coder-30b`, plus `drop_params: true`
+**litellm alias (required per model):** Hermes sends names with the prefix, e.g.
+`openai/coder-30b`. litellm's wildcard would double-prefix that, so each model needs an
+explicit alias mapping `openai/coder-30b` → the bare `coder-30b`, plus `drop_params: true`
 (the coder rejects Hermes's `reasoning.effort` param otherwise). Both live in
 `snibbly/etc/litellm/config.yaml`; deploy and restart litellm. The same file
 now has an entry for every model on the list (so `/model openai/<name>` works) and

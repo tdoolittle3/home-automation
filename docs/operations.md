@@ -14,7 +14,7 @@ docker logs --tail 50 frigate                # recent Frigate activity
 sudo intel_gpu_top                           # Video engine active during transcode/decode
 ```
 
-Both cameras and the detector in one call:
+All three cameras and the detector in one call:
 
 ```bash
 curl -s http://127.0.0.1:5000/api/stats | python3 -c "
@@ -25,7 +25,7 @@ for n,c in sorted(s['cameras'].items()):
 print('inference ms:', s['detectors']['ov']['inference_speed'])"
 ```
 
-Expect ~5.0 fps per camera and ~10 ms inference. A camera at 0.0 fps means the stream is down —
+Expect ~5.0 fps per camera and ~10 ms inference (`simplicam` has detection off, so its `detect` is 0). A camera at 0.0 fps means the stream is down —
 check credentials, then the camera itself.
 
 ---

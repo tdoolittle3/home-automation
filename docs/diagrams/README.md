@@ -24,7 +24,9 @@ The hosting view separates Docker workloads from services installed directly on 
 is called out separately from CPU machine learning. `/srv/storage` currently shares the root
 filesystem; a dedicated data drive is a future migration, not installed hardware. Refreshed
 2026-09-22 to add the `dns` (AdGuard Home), `sdr` (ADS-B) and `media`/EPG containers; refreshed
-2026-10-27 for the `stt` (Whisper) and `mesh` (profile-gated CLI) stacks — eleven stacks total.
+2026-10-27 for the `stt` (Whisper) and `mesh` (profile-gated CLI) stacks. It draws the core services;
+the stacks added since are named in its footnote, and the full list is in
+[architecture.md](../architecture.md#where-the-files-live).
 
 ## 02 · Network topology
 
@@ -32,8 +34,8 @@ filesystem; a dedicated data drive is a future migration, not installed hardware
 
 This is a **logical network view**; the detailed patching schedule is in view 05. The N600 connects
 directly to the host LAN NIC. The other host NIC connects to port/patch 5 of the camera switch,
-which also connects the two cameras and Raspberry Pi 2. Refreshed 2026-10-27: the home-LAN column
-now shows **snibbly** (`192.168.0.19`, wired, the LLM box) and the **Heltec V4 Meshtastic node**
+which also connects the two outdoor cameras and Raspberry Pi 2. Refreshed 2026-10-27: the home-LAN column
+now shows **snibbly** (`192.168.0.19`, Wi-Fi, the LLM box) and the **Heltec V4 Meshtastic node**
 (`192.168.0.16`, Wi-Fi) alongside the ordinary clients.
 
 **LAN DNS now answers on ladybird** — AdGuard Home, cut over 2026-09-20. The Pi at `192.168.0.14`
@@ -129,7 +131,8 @@ alert delivery with Ladybird powered off. Pi setup is future work, not part of t
 
 ## Evidence and freshness
 
-Snapshot: **2026-09-09**, with status updates through **2026-10-27**. Views 00–02 were refreshed
+Snapshot: **2026-09-09**, with status updates through **2026-12-23** (a text-only correction from the
+repo config: third camera, snibbly on Wi-Fi, Pi-hole standby, stacks not drawn). Views 00–02 were refreshed
 2026-10-27 (fleet view added; snibbly, the Meshtastic node, and the `stt`/`mesh` stacks drawn in);
 views 03–05 (rack, camera flow, wiring) still reflect the 2026-09-22 state — nothing physical has
 changed except the Zigbee coordinator and second RTL-SDR dongle on ladybird's USB, which those
@@ -153,7 +156,7 @@ owner-supplied physical details when updating these diagrams.
 | Dashboard integrations | [`Dashboard Compose`](../../stacks/dash/docker-compose.yml) and [`operations guide`](../operations.md#dashboard) |
 | snibbly (view 00) | [`snibbly/` config tree](../../snibbly/) and [snibbly.md](../snibbly.md); LLM door, groups and GPU split per the live config capture of 2026-10-26 |
 | Meshtastic node (views 00, 02) | [meshtastic.md](../meshtastic.md) — node id, IP and firmware captured at provisioning 2026-09-27 |
-| Vision pipeline (view 00) | [vision.md](../vision.md) — phases 0–2 merged and deployed; the Phase 3 web view runs on the box but its code is still on an unmerged draft PR, so it is not drawn |
+| Vision pipeline (view 00) | [vision.md](../vision.md) — worker, captions, web view and agent search are deployed; only the worker is drawn |
 
 ### Runtime / documentation differences found
 
