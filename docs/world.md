@@ -1537,6 +1537,30 @@ Routing: SKILL.md 8.0.0, SOUL.md and the server instructions send a named
 thing to `draw_object` and a feeling to the formula tools. Eval case
 `world_object` (a tractor, in neither probe set).
 
+### Object mode: reads-as check
+
+`draw_object(..., subject="tractor")` renders its preview from the 3/4,
+front and side views (top rarely tells what a thing is) and asks snibbly's
+vision-mcp what it looks like: `POST /reads_as` with the contact sheet, its
+tile layout and a label list. vision-mcp crops each tile below its label,
+embeds the tiles with the CLIP image tower the camera pipeline already uses
+(ViT-B-16, CPU), compares their mean with "a low poly 3D model of a <label>"
+and returns the softmax ranking (logit scale 100). worldsmith sends the
+subject first plus ~55 everyday things (`READS_AS_LABELS`), minus any label
+sharing a word with the subject ("farm tractor" drops "tractor").
+
+- The result always shows `reads as: tractor 0.71, truck 0.12, ...`.
+- If another label wins, a WARNING (`it reads as "dinosaur" (0.82), not
+  "dragon" (0.12) ...`) holds placing like a floating part; round 4 places
+  anyway. No subject, or vision-mcp unreachable: a note, never a failure.
+- `WORLDSMITH_READS_AS_URL` (default: the meaning-numbers host with
+  `/reads_as`; empty = off), `WORLDSMITH_READS_AS_TIMEOUT_S` (45).
+
+Calibration 2026-12-22 on the 45 probe sheets (both sets, both modes): 43
+read as their subject, the 2 dragons read as "dinosaur" (0.82 / 0.68)
+(wingless lizard shapes: a real miss). No false alarms; the weakest true
+reads were house vs cottage (0.42 / 0.37) and windmill (0.46).
+
 ### Probe (2026-12-19, qwen4-35b direct, not via Hermes)
 
 `stacks/hermes/scripts/objects_probe.py` (the skill's Object mode section

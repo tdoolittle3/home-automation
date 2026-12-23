@@ -44,6 +44,8 @@ class FakeWorld:
         self.runner_down = False
         self.embeds = []  # text lists sent to the meaning (CLIP text) service
         self.embed_down = False
+        self.reads = []  # /reads_as bodies (image dropped)
+        self.reads_top = None  # label that "wins" the reads-as check; None = the subject
         self.sizes = {}  # asset name -> [w, h, d]; 1 m cubes otherwise
         self.landmarks = {"plaza": {"at": [0, 0], "radius": 3.5, "kind": "plaza"},
                           "pond": {"at": [12, -8], "radius": 5, "kind": "pond"}}
@@ -96,6 +98,15 @@ class FakeWorld:
     def handler(self, req: httpx.Request):
         if req.url.host == "runner":
             return self.runner(json.loads(req.content))
+        if req.url.host == "embed" and req.url.path == "/reads_as":
+            if self.embed_down:
+                raise httpx.ConnectError("snibbly down")
+            body = json.loads(req.content)
+            self.reads.append({k: v for k, v in body.items() if k != "image"})
+            labels = body["labels"]
+            top = self.reads_top or labels[0]
+            rest = [x for x in labels if x != top]
+            return httpx.Response(200, json={"model": "fake", "ranked": [[top, 0.7]] + [[x, 0.3 / len(rest)] for x in rest]})
         if req.url.host == "embed":
             if self.embed_down:
                 raise httpx.ConnectError("snibbly down")
@@ -194,6 +205,7 @@ def world(monkeypatch, tmp_path):
     monkeypatch.setattr(ws, "RENDER_URL", "http://render:8771")
     monkeypatch.setattr(ws, "RUNNER_URL", "http://runner:8773")
     monkeypatch.setattr(ws, "MEANING_URL", "http://embed/embed")
+    monkeypatch.setattr(ws, "READS_AS_URL", "http://embed/reads_as")
     ws._meaning_refs.clear()
     ws._meaning_cache.clear()
     monkeypatch.setattr(ws, "VLM_API_KEY", "vlm-key")
@@ -1692,3 +1704,50 @@ def test_draw_object_description_leads_with_the_rules():
     head = desc[:ws.SEARCH_PREVIEW_CHARS]
     for must in ('skill_view("world-builder")', '"side"', '"front"', '"top"', "faces +x", "ground y=0"):
         assert must in head, must
+
+
+# ---------------------------------------------------------------- reads-as check
+
+def test_reads_as_labels_put_the_subject_first_and_drop_overlaps():
+    labels = ws.reads_as_labels("Farm  Tractor!")
+    assert labels[0] == "farm tractor" and "tractor" not in labels and "car" in labels
+    assert len(labels) == len(set(labels))
+    assert ws.reads_as_labels("dragon").count("dragon") == 1
+
+
+def test_sheet_trim_matches_the_label_strip():
+    assert 40 <= ws._sheet_trim(384) <= 46   # the probe's measured 44 px at 384
+    assert ws._sheet_trim(64) <= 64 // 3
+
+
+def test_draw_object_reads_as_its_subject_and_places(world):
+    text = ws.draw_object("tractor_one", OBJ_PARTS, "a red tractor", subject="tractor", palette=OBJ_PALETTE,
+                          place=True)
+    assert "PLACED in the world" in text and "\nreads as: tractor 0.70" in text and "warnings" not in text, text
+    body = world.reads[-1]
+    assert body["labels"][0] == "tractor" and body["tiles"] == 3 and body["gap"] == 4 and body["trim"] > 0
+    assert world.render[-1]["views"] == ws.OBJECT_VIEWS
+
+
+def test_draw_object_that_reads_as_something_else_is_held(world):
+    world.reads_top = "dinosaur"
+    for rnd in (1, 2, 3):
+        text = ws.draw_object("dragon_one", OBJ_PARTS, "a dragon", subject="dragon", palette=OBJ_PALETTE,
+                              place=True)
+        assert "NOT placed yet" in text and f"round {rnd} of 4" in text, text
+        assert 'it reads as "dinosaur" (0.70), not "dragon"' in text and "reads as: dinosaur 0.70" in text, text
+    text = ws.draw_object("dragon_one", OBJ_PARTS, "a dragon", subject="dragon", palette=OBJ_PALETTE, place=True)
+    assert "PLACED in the world" in text and "what the warnings still ask for" in text, text
+
+
+def test_draw_object_without_subject_or_service_still_builds(world):
+    text = ws.draw_object("plain_obj", OBJ_PARTS, "x", palette=OBJ_PALETTE, place=True)
+    assert "PLACED in the world" in text and 'pass subject="<what it is>"' in text and not world.reads, text
+    world.embed_down = True
+    text = ws.draw_object("down_obj", OBJ_PARTS, "x", subject="shed", palette=OBJ_PALETTE, place=True)
+    assert "PLACED in the world" in text and "reads-as check skipped: the vision service is unreachable" in text, text
+
+
+def test_other_tools_never_run_the_reads_as_check(world):
+    ws.draw_curves("vibe_demo", MEANING + VIBE_CODE, 3, intent="calm")
+    assert not world.reads

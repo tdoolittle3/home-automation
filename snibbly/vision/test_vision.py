@@ -1304,3 +1304,45 @@ def test_image_busy_reads_llama_swap_running(monkeypatch):
         raise captioner.urllib.error.URLError("refused")
     monkeypatch.setattr(captioner.urllib.request, "urlopen", down)
     assert not captioner.image_busy(cfg)
+
+
+# ---------------------------------------------------------------- /reads_as (mcp_server)
+
+def _mcp():
+    pytest.importorskip("mcp")
+    import mcp_server
+    return mcp_server
+
+
+def test_reads_as_request_validation():
+    ms = _mcp()
+    ok = {"image": "aGk=", "tiles": 3, "tile": 384, "gap": 4, "trim": 44, "labels": ["tractor", "car"]}
+    assert ms.reads_as_request_error(ok) is None
+    for bad, needle in (({**ok, "image": ""}, "image"), ({**ok, "labels": ["car"]}, "labels"),
+                        ({**ok, "labels": ["car", "car"]}, "labels"), ({**ok, "tiles": 0}, "tiles"),
+                        ({**ok, "tile": 20}, "tile"), ({**ok, "trim": 200}, "trim"),
+                        ({**ok, "tiles": True}, "tiles"), (None, "send JSON")):
+        assert needle in (ms.reads_as_request_error(bad) or ""), bad
+
+
+def test_crop_tiles_cuts_one_row_of_views_below_their_labels():
+    ms = _mcp()
+    from PIL import Image
+    img = Image.new("RGB", (3 * 100 + 2 * 4, 100), "grey")
+    img.paste((255, 0, 0), (104, 0, 204, 100))  # the second tile is red
+    tiles = ms.crop_tiles(img, 3, 100, gap=4, trim=10)
+    assert [t.size for t in tiles] == [(100, 80)] * 3
+    assert tiles[1].getpixel((50, 40)) == (255, 0, 0) and tiles[0].getpixel((50, 40)) == (128, 128, 128)
+    with pytest.raises(ValueError):
+        ms.crop_tiles(img, 4, 100, gap=4)
+
+
+def test_reads_as_scores_rank_by_mean_tile_similarity():
+    ms = _mcp()
+    import numpy as np
+    text = np.eye(3)                     # three labels, orthogonal
+    tiles = np.array([[1.0, 0.2, 0], [0.8, 0.0, 0.1]])
+    tiles = tiles / np.linalg.norm(tiles, axis=1, keepdims=True)
+    ranked = ms.reads_as_scores(tiles, text, ["tractor", "car", "dog"])
+    assert [label for label, _ in ranked] == ["tractor", "car", "dog"]
+    assert abs(sum(p for _, p in ranked) - 1) < 1e-3 and ranked[0][1] > 0.99

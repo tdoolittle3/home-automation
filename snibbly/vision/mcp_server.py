@@ -93,10 +93,10 @@ def _text_embed_many(prompts):
             import open_clip
             import torch
             t0 = time.time()
-            model, _, _ = open_clip.create_model_and_transforms(
+            model, _, pre = open_clip.create_model_and_transforms(
                 CLIP_MODEL, pretrained=CLIP_PRETRAINED, device="cpu")
             model.eval()
-            _clip["model"], _clip["torch"] = model, torch
+            _clip["model"], _clip["torch"], _clip["pre"] = model, torch, pre
             _clip["tok"] = open_clip.get_tokenizer(CLIP_MODEL)
             log.info("CLIP text tower loaded in %.1fs", time.time() - t0)
         torch = _clip["torch"]
@@ -140,6 +140,103 @@ async def embed(request):
     log.info("embed: %d text(s) in %.2fs", len(body["texts"]), time.time() - t0)
     return JSONResponse({"model": f"{CLIP_MODEL}/{CLIP_PRETRAINED}",
                          "vectors": [[round(float(x), 6) for x in v] for v in vecs]})
+
+
+# POST /reads_as: what does a rendered object look like? worldsmith's
+# draw_object (docs/world.md "Object mode: reads-as check") sends the preview
+# contact sheet (one row of square view tiles) and its own label list; each
+# tile is cropped below its view label, embedded with the same CLIP image
+# tower the camera pipeline uses, the tiles' mean vector is compared with "a
+# low poly 3D model of a <label>" for every label, and the softmax at CLIP's
+# own logit scale (100) comes back, best first. CPU only, bounded like /embed.
+READS_AS_TEMPLATE = "a low poly 3D model of a {}"
+READS_AS_MAX_LABELS, READS_AS_MAX_LABEL_CHARS = 80, 60
+READS_AS_MAX_B64 = 6 * 1024 * 1024
+READS_AS_MAX_TILES, READS_AS_TILE_RANGE = 6, (64, 1024)
+
+
+def reads_as_request_error(body):
+    """None if body is a valid /reads_as request."""
+    if not isinstance(body, dict):
+        return 'send JSON {"image": <base64 png>, "tiles": n, "tile": px, "labels": [...]}'
+    img = body.get("image")
+    if not isinstance(img, str) or not img or len(img) > READS_AS_MAX_B64:
+        return f"image must be a base64 PNG of at most {READS_AS_MAX_B64 // (1024 * 1024)} MB"
+    labels = body.get("labels")
+    if (not isinstance(labels, list) or not 2 <= len(labels) <= READS_AS_MAX_LABELS
+            or not all(isinstance(x, str) and x.strip() and len(x) <= READS_AS_MAX_LABEL_CHARS for x in labels)
+            or len(set(labels)) != len(labels)):
+        return (f"labels must be 2 to {READS_AS_MAX_LABELS} different non-empty strings of at most "
+                f"{READS_AS_MAX_LABEL_CHARS} characters")
+    for k, lo, hi in (("tiles", 1, READS_AS_MAX_TILES), ("tile", *READS_AS_TILE_RANGE), ("gap", 0, 32),
+                      ("trim", 0, 200)):
+        v = body.get(k, 0 if k in ("gap", "trim") else None)
+        if not isinstance(v, int) or isinstance(v, bool) or not lo <= v <= hi:
+            return f"{k} must be a whole number {lo}..{hi}"
+    if 2 * body.get("trim", 0) >= body["tile"]:
+        return "trim must be less than half a tile"
+    return None
+
+
+def crop_tiles(img, tiles, tile, gap=0, trim=0):
+    """PIL tiles of one row of square views, each without `trim` px top and
+    bottom (the view label and the scale tag)."""
+    if img.width < tiles * tile + (tiles - 1) * gap or img.height < tile:
+        raise ValueError(f"the image is {img.width}x{img.height}, smaller than {tiles} tiles of {tile} px")
+    out = []
+    for i in range(tiles):
+        x0 = i * (tile + gap)
+        out.append(img.crop((x0, trim, x0 + tile, tile - trim)))
+    return out
+
+
+def reads_as_scores(image_vecs, text_vecs, labels, scale=100.0):
+    """[(label, p)] best first: softmax over labels of the mean tile vector's
+    cosine similarity (rows already L2-normalised)."""
+    iv = np.asarray(image_vecs, dtype=np.float64).mean(axis=0)
+    iv = iv / np.linalg.norm(iv)
+    logits = scale * (np.asarray(text_vecs, dtype=np.float64) @ iv)
+    e = np.exp(logits - logits.max())
+    p = e / e.sum()
+    order = np.argsort(-p)
+    return [(labels[i], round(float(p[i]), 4)) for i in order]
+
+
+def _reads_as(body):
+    import base64
+    import io
+    from PIL import Image
+    img = Image.open(io.BytesIO(base64.b64decode(body["image"], validate=True))).convert("RGB")
+    tiles = crop_tiles(img, body["tiles"], body["tile"], body.get("gap", 0), body.get("trim", 0))
+    tv = _text_embed_many([READS_AS_TEMPLATE.format(x.strip()) for x in body["labels"]])
+    with _clip_lock:
+        torch, model, pre = _clip["torch"], _clip["model"], _clip["pre"]
+        with torch.no_grad():
+            iv = model.encode_image(torch.stack([pre(t) for t in tiles]))
+        iv = (iv / iv.norm(dim=-1, keepdim=True)).numpy()
+    return reads_as_scores(iv, tv, body["labels"])
+
+
+@server.custom_route("/reads_as", methods=["POST"])
+async def reads_as(request):
+    import anyio
+    from starlette.responses import JSONResponse
+    try:
+        body = await request.json()
+    except ValueError:
+        body = None
+    err = reads_as_request_error(body)
+    if err:
+        return JSONResponse({"error": err}, status_code=400)
+    t0 = time.time()
+    try:
+        ranked = await anyio.to_thread.run_sync(_reads_as, body)
+    except (ValueError, OSError) as e:  # bad base64 / not an image / too small
+        return JSONResponse({"error": f"could not read the image: {e}"}, status_code=400)
+    log.info("reads_as: %d tile(s) x %d labels in %.2fs, top %s", body["tiles"], len(body["labels"]),
+             time.time() - t0, ranked[0])
+    return JSONResponse({"model": f"{CLIP_MODEL}/{CLIP_PRETRAINED}", "template": READS_AS_TEMPLATE,
+                         "ranked": [[label, p] for label, p in ranked]})
 
 
 def _parse_when(value, name):
