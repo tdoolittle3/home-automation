@@ -45,7 +45,7 @@ edits apply on the next model load — no restart needed.
 | `big-30b-thinking` | Qwen3-30B-A3B-Thinking Q4_K_M, MoE layers on CPU | GPU 0 + RAM | — |
 | `big-14b` | Qwen3-14B Q4_K_M, split 7/1 across both cards | both | — |
 | `8b-abliterated` | Qwen3-8B abliterated (uncensored), 8k ctx, 2 slots | GPU 0 | 5.5 GB |
-| `8b-abliterated-32k` | the same weights, one 32k slot, so Hermes fits | GPU 0 | not measured |
+| `8b-abliterated-32k` | the same weights, one 32k slot, so Hermes fits | GPU 0 | 7.2 GB |
 
 The 4B models (`small-4b`, `small-4b-abliterated`) that used to occupy GPU 1 were **removed
 2026-10-20** to hand the card to the vision pipeline. They were never fast anyway — measured
