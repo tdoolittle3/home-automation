@@ -1,7 +1,7 @@
 ---
 name: world-builder
 description: Make things in the household's low-poly 3D world (the walkable game world at 192.168.0.13:8770) — "put a little cottage by the pond", "make something calm", "add an energetic tangle", "remove that" — with the worldsmith tools (mcp__worldsmith__*). A named thing is drawn by YOU as flat side, front and top outlines that the tool carves into a low-poly object (mcp__worldsmith__draw_object); a feeling is YOUR OWN maths, a flowing sculpture of tubes from curve(i, s) and radius(i, s) (mcp__worldsmith__draw_curves) or one intricate solid from a distance field sdf(p) (mcp__worldsmith__build_sdf). Not for Home Assistant devices or the cameras.
-version: 8.0.0
+version: 8.1.0
 author: homelab
 license: MIT
 platforms: [linux]
@@ -21,7 +21,7 @@ Two kinds of request:
 
 ## Object mode: things with a name
 
-`mcp__worldsmith__draw_object(name, parts, palette, intent, plan)` builds
+`mcp__worldsmith__draw_object(name, parts, palette, intent, plan, subject)` builds
 a faceted low-poly object from flat outlines YOU draw, the way a
 draughtsman does: you never write 3D points. Each part is drawn from the
 side, the front and/or the top; the tool pushes every outline straight
@@ -58,9 +58,13 @@ parts: [
   "front": [[0.72, 0], [0.8, 0], [0.8, 0.42], [0.72, 0.42]], "mirror": true}]
 ```
 
-ERRORS name the part and what to fix; WARNINGS (floating parts) hold
-placing: fix all at once, call again with the WHOLE parts list and the
-same name. `near`, `offset`, `place`, moving: as in the loop below.
+`subject` = what it is in 1-3 words ("tractor"): the result says what the
+preview READS AS (`reads as: tractor 0.71, truck 0.12`). ERRORS name the
+part and what to fix; WARNINGS (a floating part, or it reads as something
+else) hold placing: fix all at once, call again with the WHOLE parts list
+and the same name. When it reads as something else, enlarge and sharpen
+what sets yours apart (its telling parts, their size and place).
+`near`, `offset`, `place`, moving: as in the loop below.
 
 ## Vibe curves
 

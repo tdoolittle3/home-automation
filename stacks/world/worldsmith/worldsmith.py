@@ -135,6 +135,11 @@ RUN_TIMEOUT_S = int(env("WORLDSMITH_RUN_TIMEOUT_S", "60"))
 # embeds the build's intent words. Empty = off (all numbers 0).
 MEANING_URL = env("WORLDSMITH_MEANING_URL", "http://192.168.0.19:8097/embed").strip()
 MEANING_TIMEOUT_S = float(env("WORLDSMITH_MEANING_TIMEOUT_S", "30"))
+# draw_object's reads-as check (docs/world.md "Object mode: reads-as check"):
+# snibbly's vision-mcp scores the preview's views against labels with CLIP.
+# Empty = off. Defaults to the same host as the meaning numbers.
+READS_AS_URL = env("WORLDSMITH_READS_AS_URL", MEANING_URL.rsplit("/", 1)[0] + "/reads_as" if MEANING_URL else "").strip()
+READS_AS_TIMEOUT_S = float(env("WORLDSMITH_READS_AS_TIMEOUT_S", "45"))
 PLACE_MIN_SCORE = int(env("WORLDSMITH_PLACE_MIN_SCORE", "5"))
 # What a generator may import from worldgen: the toolkit's own modules. The
 # reference recipes and the preset modules they replaced are refused before
@@ -974,7 +979,7 @@ def _next_step(media, score, rounds, critiqued=True, code=None):
 
 def render_preview(spec: dict[str, Any] | str | None = None, name: str = "",
                    intent: str = "", brief: str = "", views: list[str] | str | None = None,
-                   critique: bool = True) -> dict:
+                   critique: bool = True, subject: str = "") -> dict:
     """Render a contact sheet (front, 3/4 and top views in one picture) of a
     spec before placing it, or of a placed asset by name, and get a vision
     model's scored critique. Put the returned `image` line (MEDIA:...) on its
@@ -1057,6 +1062,15 @@ def render_preview(spec: dict[str, Any] | str | None = None, name: str = "",
         out["score"] = score
     if cerr and critique:
         out["critique_note"] = cerr
+    if subject:
+        ranked, rerr = reads_as(png, info, subject)
+        if ranked:
+            out["reads_as"] = ranked
+            w = reads_as_warning(ranked, subject)
+            if w:
+                out["reads_as_warning"] = w
+        else:
+            out["reads_as_note"] = f"reads-as check skipped: {rerr}"
     if brief and not stored.get("brief") == brief:
         out["brief_saved"] = True
     out["preview_round"] = rounds
@@ -1812,7 +1826,7 @@ def _fix_next(n, line=None, tool="build_from_code"):
 
 
 def _build(name, code, intent="", brief="", place=False, force=False, views=None, tool="build_from_code",
-           critique=True, place_gate=None, auto_near=None, keep_spot=False):
+           critique=True, place_gate=None, auto_near=None, keep_spot=False, subject=""):
     """build_from_code's (and build_sdf's / draw_curves') work; returns a dict
     (the tool turns it into text). `tool` names the call to repeat in fix
     hints. place_gate(run, rounds) -> a reason not to place yet, or None
@@ -1862,9 +1876,11 @@ def _build(name, code, intent="", brief="", place=False, force=False, views=None
         if v.get("copied"):
             out["copied"] = True
         return out
-    pre = render_preview(spec=spec, intent=intent, brief=brief, views=views, critique=critique)
+    pre = render_preview(spec=spec, intent=intent, brief=brief, views=views, critique=critique, subject=subject)
     if not pre.get("ok"):
         return {**pre, "stage": "preview"}
+    if pre.get("reads_as_warning"):
+        run.setdefault("extra_warnings", []).append(pre["reads_as_warning"])
     src = _keep_source(n)
     if src:
         gallery_record(n, source=src)
@@ -1872,7 +1888,8 @@ def _build(name, code, intent="", brief="", place=False, force=False, views=None
     score, rounds = pre.get("score"), pre.get("preview_round") or 1
     out = {"ok": True, "stage": "built", "name": n, "parts": pre.get("parts"), "size_m": pre.get("size_m"),
            "placed": False}
-    for k in ("image", "url", "critique", "score", "critique_note", "note"):
+    for k in ("image", "url", "critique", "score", "critique_note", "note", "reads_as", "reads_as_warning",
+              "reads_as_note"):
         if pre.get(k) is not None:
             out[k] = pre[k]
     out["preview_round"] = rounds
@@ -2370,7 +2387,7 @@ def _hold_until_clean(tool, again, extra_warnings, tag):
     """place_gate for the formula tools: hold placement while warnings remain
     and rounds are left; the last round places as it is."""
     def gate(run, rounds):
-        warns = _tagged(run.get("stdout"), tag) + list(extra_warnings)
+        warns = _tagged(run.get("stdout"), tag) + list(extra_warnings) + list(run.get("extra_warnings") or [])
         if warns and rounds < MAX_VIBE_ROUNDS:
             return (f"NOT placed yet: fix ALL the warnings below in one go (keep everything else) and {again} with "
                     f"place=true. This was round {rounds} of {MAX_VIBE_ROUNDS}; round {MAX_VIBE_ROUNDS} "
@@ -2393,6 +2410,8 @@ def _formula_result(d, n, tool, error_tag, warn_tag, extra_warnings, again):
     if not d.get("ok") and d.get("stage") in ("run", "check"):
         d["recap"] = LANGUAGE_RECAP
     warns = _tagged(out_text, warn_tag) + list(extra_warnings)
+    if d.get("reads_as_warning"):
+        warns.append(d.pop("reads_as_warning"))
     if warns:
         d["warnings"] = warns
     meter = next(iter(_tagged(out_text, VIBE_METER_TAG)), None)
@@ -2441,6 +2460,10 @@ def formula_text(d):
         text += "\n" + d["meaning"]
     if d.get("meter"):
         text += "\n" + d["meter"]
+    if d.get("reads_as"):
+        text += "\n" + reads_as_line(d["reads_as"])
+    elif d.get("reads_as_note"):
+        text += "\n" + d["reads_as_note"]
     if d.get("warnings"):
         text += "\nwarnings (fix them):\n" + "\n".join(f"- {w}" for w in d["warnings"])
     if d.get("recap"):
@@ -2456,6 +2479,90 @@ def draw_curves(name: str, code: str, strands: int, intent: str, density: float 
                                      size=size))
 
 
+# ---------------------------------------------------------------- reads-as check
+# docs/world.md "Object mode: reads-as check": the object's own preview views
+# go to vision-mcp's /reads_as (CLIP, snibbly CPU) with the subject the model
+# named plus everyday things it could be mistaken for. If something else wins,
+# that is a warning, which holds placing like a floating part: the model sees
+# "reads as dinosaur 0.83, not dragon 0.14" and changes what tells them apart.
+# The labels are words to compare against, not shapes: nothing here is drawn.
+
+READS_AS_LABELS = (
+    "house", "cottage", "barn", "shed", "tower", "castle", "church", "windmill", "lighthouse", "bridge", "tent",
+    "fence", "wall", "gate", "bench", "chair", "table", "bed", "lamp", "street lamp", "mailbox", "well",
+    "tree", "pine tree", "bush", "flower", "mushroom", "rock", "statue", "robot", "person",
+    "car", "truck", "bus", "tractor", "train", "boat", "ship", "airplane", "helicopter", "rocket", "bicycle",
+    "motorcycle", "cat", "dog", "horse", "cow", "pig", "sheep", "rabbit", "bird", "duck", "fish", "dinosaur",
+    "dragon", "box", "barrel")
+READS_AS_TOP = 4
+
+
+def _norm_label(text):
+    return " ".join(re.sub(r"[^a-z0-9 ]+", " ", str(text or "").lower()).split())[:60]
+
+
+def reads_as_labels(subject):
+    """The subject first, then the stock labels minus any that overlap it in
+    words ("farm tractor" drops "tractor": they would split one meaning)."""
+    sub = _norm_label(subject)
+    words = set(sub.split())
+    out = [sub]
+    for lab in READS_AS_LABELS:
+        if lab == sub or words & set(lab.split()):
+            continue
+        out.append(lab)
+    return out
+
+
+def _sheet_trim(tile):
+    """Pixels the view label takes at the top of a tile (preview.js tag:
+    font = tile/22, min 11, at y = 6, height = font * 1.9); the same off the
+    bottom covers the scale tag on the first tile."""
+    font = max(11, round(tile / 22))
+    return min(tile // 3, 6 + round(font * 1.9) + 2)
+
+
+def reads_as(png, info, subject):
+    """([[label, p], ...] best first, None) or (None, why not)."""
+    if not READS_AS_URL:
+        return None, "it is off here"
+    sub = _norm_label(subject)
+    if not sub:
+        return None, "no subject"
+    views = (info or {}).get("views") or ["three_quarter"]
+    tile = int((info or {}).get("tile") or PREVIEW_SIZE)
+    body = {"image": base64.b64encode(png).decode(), "tiles": len(views), "tile": tile, "gap": 4 if len(views) > 1 else 0,
+            "trim": _sheet_trim(tile), "labels": reads_as_labels(sub)}
+    try:
+        with _client(READS_AS_URL, READS_AS_TIMEOUT_S) as c:
+            r = c.post(READS_AS_URL, json=body)
+        if r.status_code != 200:
+            return None, f"the vision service answered {r.status_code}"
+        ranked = (r.json() or {}).get("ranked")
+    except (httpx.HTTPError, ValueError) as e:
+        log.warning("reads_as at %s failed: %s", READS_AS_URL, e)
+        return None, "the vision service is unreachable"
+    if not (isinstance(ranked, list) and ranked and all(isinstance(x, list) and len(x) == 2 for x in ranked)):
+        return None, "the vision service answered without a ranking"
+    return [[str(lab), round(float(p), 2)] for lab, p in ranked], None
+
+
+def reads_as_warning(ranked, subject):
+    """A warning when something other than the subject reads best, else None."""
+    sub = _norm_label(subject)
+    top, top_p = ranked[0]
+    if top == sub:
+        return None
+    mine = next((p for lab, p in ranked if lab == sub), 0.0)
+    return (f'it reads as "{top}" ({top_p:.2f}), not "{sub}" ({mine:.2f}) in the preview: make what tells a {sub} '
+            f"apart from a {top} bigger and clearer (proportions, the telling parts, their size and place), "
+            "keep the rest")
+
+
+def reads_as_line(ranked):
+    return "reads as: " + ", ".join(f"{lab} {p:.2f}" for lab, p in ranked[:READS_AS_TOP])
+
+
 # ---------------------------------------------------------------- draw_object
 # Object mode (docs/world.md "Object mode: draw_object"): a named thing is
 # drawn by the model as flat side / front / top outlines per part (or a
@@ -2469,6 +2576,7 @@ OBJECT_ERROR_TAG = "OBJECT ERROR: "
 OBJECT_WARNING_TAG = "OBJECT WARNING: "
 OBJECT_MAX_BYTES = 24000
 OBJECT_SCALE_RANGE = (0.1, 20.0)
+OBJECT_VIEWS = ["three_quarter", "front", "side"]  # what a thing is reads from these; top rarely helps
 
 DRAW_OBJECT_DOC = (
     "Build a named THING (a cottage, a lamp, a pet, a vehicle, people, a plant, furniture) as a faceted "
@@ -2479,9 +2587,10 @@ DRAW_OBJECT_DOC = (
     "\n\nAlso per part: \"lathe\" [[radius, y]...] + \"at\" [x, z] + \"sides\" 5..8 (round parts), \"mirror\": "
     "true (copy across z=0: draw one of a pair, z>0), \"repeat\": {\"count\", \"step\": [dx,dy,dz]}. palette = "
     "{name: \"#rrggbb\"} (3-6 flat colours), plan = one line of the parts, intent = the user's words, scale "
-    "0.1..20 enlarges it (real size = 1). Parts must touch: floating ones are WARNINGS that hold placing "
-    f"until fixed (round {MAX_VIBE_ROUNDS} places it as it is). near / offset / place / force as in "
-    "draw_curves. Returns an image line (MEDIA:...).")
+    "0.1..20 enlarges it (real size = 1). subject = what it is in 1-3 words (\"tractor\"): the preview is "
+    "checked for what it READS AS. Floating parts, or a preview that reads as something else, are WARNINGS "
+    f"that hold placing until fixed (round {MAX_VIBE_ROUNDS} places it as it is). near / offset / place / "
+    "force as in draw_curves. Returns an image line (MEDIA:...).")
 
 OBJECT_RECAP = (
     'Object mode recap (skill_view("world-builder") has the full card): every part needs views or ranges '
@@ -2551,7 +2660,7 @@ def object_script(name, parts, palette=None, plan="", scale=1.0, near="plaza", o
 
 
 def _draw_object(name, parts, intent="", palette=None, plan="", scale=1.0, near="", offset=None, place=False,
-                 force=False, views=None):
+                 force=False, views=None, subject=""):
     n = _file_name(name)
     if not n:
         return _err('name must be the asset name, e.g. "red_cottage" (lowercase a-z 0-9 _ -, max 40)', stage="check")
@@ -2559,12 +2668,15 @@ def _draw_object(name, parts, intent="", palette=None, plan="", scale=1.0, near=
     script, err = object_script(n, parts, palette, plan, scale, near or "plaza", offset)
     if err:
         return {"ok": False, "stage": "check", "error": err, "next": f"fix that and {again}", "recap": OBJECT_RECAP}
-    d = _build(n, script, intent, plan, place, force, views, tool="draw_object", critique=False,
+    subject = _norm_label(subject)
+    d = _build(n, script, intent, plan, place, force, views or OBJECT_VIEWS, tool="draw_object", critique=False,
                place_gate=_hold_until_clean("draw_object", again, [], OBJECT_WARNING_TAG),
-               **_spot_args(near, offset))
+               subject=subject, **_spot_args(near, offset))
     d = _formula_result(d, n, "draw_object", OBJECT_ERROR_TAG, OBJECT_WARNING_TAG, [], again)
     if d.get("recap"):
         d["recap"] = OBJECT_RECAP
+    if d.get("ok") and not subject:
+        d["reads_as_note"] = 'no reads-as check: pass subject="<what it is>" next time'
     if d.get("ok") and not d.get("placed") and not d.get("held") and not d.get("warnings"):
         d["next"] = ("look at the image: if a part is missing or misplaced, or the proportions read wrong, fix it "
                      f"and {again}; else show the image line, and to put it in the world call draw_object again "
@@ -2573,10 +2685,11 @@ def _draw_object(name, parts, intent="", palette=None, plan="", scale=1.0, near=
 
 
 @server.tool(description=DRAW_OBJECT_DOC)
-def draw_object(name: str, parts: list | str, intent: str, palette: dict | str | None = None, plan: str = "",
-                scale: float = 1.0, near: str = "", offset: list | str | None = None, place: bool = False,
-                force: bool = False) -> str:
-    return formula_text(_draw_object(name, parts, intent, palette, plan, scale, near, offset, place, force))
+def draw_object(name: str, parts: list | str, intent: str, subject: str = "", palette: dict | str | None = None,
+                plan: str = "", scale: float = 1.0, near: str = "", offset: list | str | None = None,
+                place: bool = False, force: bool = False) -> str:
+    return formula_text(_draw_object(name, parts, intent, palette, plan, scale, near, offset, place, force,
+                                     subject=subject))
 
 
 # ---------------------------------------------------------------- grow_fractal
