@@ -83,6 +83,11 @@ fps. For older footage, Frigate's own History view shows one camera and one day 
   stock `python:alpine` image. It reads Frigate's `/api/stats` and `/api/<cam>/recordings` on
   every scrape.
 
+- `storage-metrics.timer` (both machines, on the host, every 30 minutes) runs
+  [storage_metrics.py](../host/storage-metrics/storage_metrics.py) and leaves the results in
+  `/var/lib/node-textfile`, which node-exporter publishes: `homelab_storage_bytes{host,dataset}`
+  (size per folder group) and `frigate_recordings_bytes{camera,tier}` (recordings by why they are
+  still kept: `full`, `motion` or `event`). The home dashboard's Storage section reads both.
 - `loki` (`:3100`, LAN, no auth) stores logs in `loki-data/`. `alloy` (root: it reads the
   docker socket, the journal and `/var/log/frigate`) is configured in `alloy/config.alloy`.
 

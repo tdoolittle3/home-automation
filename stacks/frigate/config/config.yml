@@ -61,16 +61,17 @@ record:
     retain:
       days: 7
       mode: motion
-  # One day of everything, then five days of anything that moved. Three cameras
-  # write ~120 GB/day of full footage (measured 2026-11-27: driveway 64, backyard
-  # 37, simplicam 19), and that tier is nearly all of the disk Frigate uses; the
-  # motion-only days cost a few GB each. 24 h of full footage is the stated need,
-  # so nothing is archived anywhere else. The vision sweep on snibbly reads these
-  # recordings for every camera: do not take continuous below 1.
+  # One day of everything, then one more day of anything that moved (indoor
+  # camera: no motion tier, see its override). Three cameras write ~100-120 GB/day
+  # of full footage, and 24 h of it is the stated need, so nothing is archived
+  # anywhere else. The motion tier is NOT reliably small: in wind, snow or shifting
+  # light nearly every segment counts as motion. Five days of it reached ~150 GB
+  # and tripped the storage guard on 2026-12-24, so keep it short. The vision sweep
+  # on snibbly reads these recordings: do not take continuous below 1.
   continuous:
     days: 1
   motion:
-    days: 5
+    days: 2
 snapshots:
   enabled: true
   retain:
@@ -157,6 +158,10 @@ cameras:
           roles: [detect, record]
       output_args:
         record: preset-record-generic-audio-copy
+    # 24 h of full footage and nothing after it: indoor motion history is not needed.
+    record:
+      motion:
+        days: 0
     detect:
       enabled: false
       width: 1920

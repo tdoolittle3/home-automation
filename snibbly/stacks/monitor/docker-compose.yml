@@ -12,6 +12,8 @@ services:
     command:
       - --path.rootfs=/host
       - --web.listen-address=192.168.0.19:9100
+      # storage-metrics.timer on the host writes the per-folder sizes here.
+      - --collector.textfile.directory=/host/var/lib/node-textfile
       # No --collector.systemd here (ladybird has it): snibbly's AppArmor
       # denies the container the dbus socket, so it only logged an error
       # every scrape. Nothing reads unit states from snibbly.

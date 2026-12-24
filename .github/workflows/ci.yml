@@ -91,6 +91,7 @@ jobs:
         # snibbly/blackbox: the freeze flight recorder against a fake /sys+/proc
         # snibbly/etc/litellm: the "current" model resolver hook (pure logic,
         # no litellm) and its agreement with the litellm + llama-swap configs
+        # host/storage-metrics: recording tiers against an in-memory database
         # stacks/net: tv-fleet.py against a fake adb (stdlib + pytest only)
         # stacks/imagesmith/imagesmith: generate_image against a fake renderer
         # stacks/world/worldsmith: the agent's world-building MCP tools against
@@ -104,4 +105,4 @@ jobs:
         # Docker) + its compose isolation settings (pyyaml)
         # stacks/world/examples/gen: the reference recipes moved out of the
         # agent's reach; showcase specs regenerate byte for byte
-        run: python -m pytest snibbly/vision/ snibbly/blackbox/ snibbly/etc/litellm/ stacks/hermes/scripts/ stacks/net/ stacks/world/worldsmith/ stacks/imagesmith/imagesmith/ stacks/world/runner/ stacks/world/examples/gen/ -v
+        run: python -m pytest snibbly/vision/ snibbly/blackbox/ snibbly/etc/litellm/ host/storage-metrics/ stacks/hermes/scripts/ stacks/net/ stacks/world/worldsmith/ stacks/imagesmith/imagesmith/ stacks/world/runner/ stacks/world/examples/gen/ -v

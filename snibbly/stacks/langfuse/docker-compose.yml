@@ -15,6 +15,16 @@
 # by the browser via presigned URLs, which is more exposure than text traces
 # are worth.
 
+# Docker keeps container logs forever by default. When snibbly's disk filled on
+# 2026-12-20, Redis could not save, and the worker logged that error in a tight
+# loop; with ClickHouse's own log that left 64 GB of container logs. Alloy ships
+# these logs to Loki, so the local copy only needs to be short.
+x-logging: &capped-logs
+  driver: json-file
+  options:
+    max-size: 50m
+    max-file: "3"
+
 services:
   # The worker comes first only because YAML anchors must be defined before
   # they are used — langfuse-web below merges this service's env block.
@@ -22,6 +32,7 @@ services:
     container_name: langfuse-worker
     image: langfuse/langfuse-worker:3.225.11@sha256:8a28c946bb5401eef488153fa294db5a79bd99dd5c90db8e4d39559374c9ebd3
     restart: unless-stopped
+    logging: *capped-logs
     depends_on: &langfuse-depends
       postgres:
         condition: service_healthy
@@ -57,6 +68,7 @@ services:
     container_name: langfuse-web
     image: langfuse/langfuse:3.225.11@sha256:a343f64e035eb01aeea358703a0428945d909d01e19452509a5a830862dda878
     restart: unless-stopped
+    logging: *capped-logs
     depends_on: *langfuse-depends
     ports:
       - "3000:3000"
@@ -83,6 +95,7 @@ services:
     container_name: langfuse-postgres
     image: postgres:16.15@sha256:ca0bd484cb98bf4b24eb1010e73fb3fcbd6714d240fbc1a10eea5b7dbecb641d
     restart: unless-stopped
+    logging: *capped-logs
     environment:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     healthcheck:
@@ -97,6 +110,7 @@ services:
     container_name: langfuse-clickhouse
     image: clickhouse/clickhouse-server:24.12.6.70@sha256:a65ca89ddbe8e04a05036dd7d7110a203256293b407b9359130ed5e4333f45ff
     restart: unless-stopped
+    logging: *capped-logs
     user: "101:101"
     environment:
       CLICKHOUSE_DB: default
@@ -117,6 +131,7 @@ services:
     container_name: langfuse-redis
     image: redis:7.4.11@sha256:4fa24486b8bcca8eec45ee0eb166edc674795e53a2b53d1a9ef263eecebaac85
     restart: unless-stopped
+    logging: *capped-logs
     command: --requirepass ${REDIS_AUTH} --maxmemory-policy noeviction
     healthcheck:
       # ${REDIS_AUTH} is compose-interpolated into the check; it is already
@@ -133,6 +148,7 @@ services:
     # upstream langfuse's own compose ships now; free tier = latest tag only.
     image: cgr.dev/chainguard/minio:latest@sha256:32c504bea4574d8f29d719b37bc0dad920ecf3e22b81dc5cea0bb105af2ce10f
     restart: unless-stopped
+    logging: *capped-logs
     entrypoint: sh
     # The bucket must exist before the first event lands; mkdir on the data
     # dir is how the official compose creates it without a client container.

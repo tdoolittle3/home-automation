@@ -132,7 +132,7 @@ Tiered, so the expensive tier is short and the cheap tier is long:
 | Tier | Window | Mode |
 |---|---|---|
 | Continuous | 1 day | everything |
-| Motion | 5 days | motion only |
+| Motion | 2 days outdoors, none indoors | motion only |
 | Detections | 7 days | motion only |
 | Alerts | 10 days | motion only |
 | Snapshots | 60 days (person 180, car 90) | JPEG, negligible size |
