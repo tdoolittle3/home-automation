@@ -114,6 +114,12 @@ same value by convention). Change all three lines, restart `llama-swap` and `lit
   LAN even though llama-swap is healthy on loopback — that's what the Kuma "LLM proxy"
   monitor watches. Conversely, if the Langfuse stack is down the proxy keeps serving and
   just drops traces (callbacks are fire-and-forget) — models never hostage to observability.
+- **Traces older than 30 days are deleted every night** by `langfuse-trim.timer`
+  ([langfuse_trim.py](../snibbly/langfuse-trim/langfuse_trim.py)), because built-in retention needs
+  Langfuse's paid licence. Change `KEEP_DAYS` in
+  [langfuse-trim.service](../snibbly/etc/systemd/system/langfuse-trim.service). Benchmark results
+  worth keeping belong in `snibbly/bench/`, not here. To see what the next run would delete:
+  `sudo langfuse-trim --dry-run`.
 - **ClickHouse's own diagnostics are switched off** in
   [quiet-logs.xml](../snibbly/stacks/langfuse/clickhouse/quiet-logs.xml). By default it logs at
   `trace` level and keeps tables about itself forever: 4 GB beside about 100 MB of traces by

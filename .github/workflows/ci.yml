@@ -106,4 +106,4 @@ jobs:
         # stacks/world/examples/gen: the reference recipes moved out of the
         # agent's reach; showcase specs regenerate byte for byte
         # ansible/roles/os_updates: the patch window against a fake box
-        run: python -m pytest ansible/roles/os_updates/files/ snibbly/vision/ snibbly/blackbox/ snibbly/etc/litellm/ host/storage-metrics/ stacks/hermes/scripts/ stacks/net/ stacks/world/worldsmith/ stacks/imagesmith/imagesmith/ stacks/world/runner/ stacks/world/examples/gen/ -v
+        run: python -m pytest ansible/roles/os_updates/files/ snibbly/vision/ snibbly/blackbox/ snibbly/etc/litellm/ snibbly/langfuse-trim/ host/storage-metrics/ stacks/hermes/scripts/ stacks/net/ stacks/world/worldsmith/ stacks/imagesmith/imagesmith/ stacks/world/runner/ stacks/world/examples/gen/ -v
