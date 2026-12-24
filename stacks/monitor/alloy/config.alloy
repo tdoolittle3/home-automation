@@ -1,0 +1,111 @@
+// Alloy on ladybird: ships logs to Loki (docs/monitoring.md).
+//   source="docker"   every container's stdout/stderr   labels: container, stack
+//   source="journal"  systemd journal (guards, NUT, kernel) labels: unit, level
+//   source="frigate"  Frigate's internal s6 logs (its docker log is empty)
+//                     labels: service, logger, level, camera
+
+logging {
+  level = "warn"
+}
+
+loki.write "default" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}
+
+// ---- containers ------------------------------------------------------------
+discovery.docker "containers" {
+  host = "unix:///var/run/docker.sock"
+}
+
+discovery.relabel "containers" {
+  targets = []
+  rule {
+    source_labels = ["__meta_docker_container_name"]
+    regex         = "/(.*)"
+    target_label  = "container"
+  }
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_project"]
+    target_label  = "stack"
+  }
+}
+
+loki.source.docker "containers" {
+  host          = "unix:///var/run/docker.sock"
+  targets       = discovery.docker.containers.targets
+  relabel_rules = discovery.relabel.containers.rules
+  labels        = {host = "ladybird", source = "docker"}
+  forward_to    = [loki.write.default.receiver]
+}
+
+// ---- systemd journal (incl. kernel) ----------------------------------------
+loki.relabel "journal" {
+  forward_to = []
+  rule {
+    source_labels = ["__journal__systemd_unit"]
+    target_label  = "unit"
+  }
+  rule {
+    source_labels = ["__journal__transport"]
+    regex         = "kernel"
+    target_label  = "unit"
+    replacement   = "kernel"
+  }
+  rule {
+    source_labels = ["__journal_priority_keyword"]
+    target_label  = "level"
+  }
+}
+
+loki.source.journal "host" {
+  max_age       = "12h"
+  relabel_rules = loki.relabel.journal.rules
+  labels        = {host = "ladybird", source = "journal"}
+  forward_to    = [loki.write.default.receiver]
+}
+
+// ---- Frigate internal logs -------------------------------------------------
+// stacks/frigate mounts /var/log/frigate over the container's /dev/shm/logs.
+// Line: "<date> <time>  [<date> <time>] <logger> <LEVEL> : <message>"
+local.file_match "frigate" {
+  path_targets = [
+    {"__path__" = "/var/log/frigate/frigate/current", "service" = "frigate"},
+    {"__path__" = "/var/log/frigate/go2rtc/current", "service" = "go2rtc"},
+  ]
+}
+
+loki.source.file "frigate" {
+  targets    = local.file_match.frigate.targets
+  forward_to = [loki.process.frigate.receiver]
+}
+
+loki.process "frigate" {
+  stage.static_labels {
+    values = {host = "ladybird", source = "frigate"}
+  }
+  stage.regex {
+    expression = `^\S+ \S+\s+\[[^\]]+\] (?P<logger>\S+)\s+(?P<level>[A-Z]+)\s*: (?P<msg>.*)$`
+  }
+  // camera from the logger (ffmpeg.<cam>.<role>, watchdog.<cam>) ...
+  stage.regex {
+    source     = "logger"
+    expression = `^(?:ffmpeg|watchdog)\.(?P<camera>[a-z0-9_]+)`
+  }
+  stage.labels {
+    values = {logger = "", level = "", camera = ""}
+  }
+  // ... or from the "<cam>: ..." message prefix frigate.video uses
+  stage.match {
+    selector = "{logger=\"frigate.video\"}"
+    stage.regex {
+      source     = "msg"
+      expression = `^(?P<camera>[a-z0-9_]+): `
+    }
+    stage.labels {
+      values = {camera = ""}
+    }
+  }
+  forward_to = [loki.write.default.receiver]
+}

@@ -1,5 +1,5 @@
 # Exporters on snibbly, scraped by Prometheus on ladybird (stacks/monitor,
-# docs/monitoring.md). Nothing is stored here. Each listens on the LAN IP and
+# docs/monitoring.md), plus Alloy shipping logs to Loki there. Nothing is stored here. Each listens on the LAN IP and
 # ufw allows only ladybird (ansible snibbly_stacks).
 
 services:
@@ -56,3 +56,22 @@ services:
       - /usr/lib/x86_64-linux-gnu/libnvidia-ml.so.1:/usr/lib/x86_64-linux-gnu/libnvidia-ml.so.1:ro
     ports:
       - "192.168.0.19:9835:9835"
+
+  # Ships container logs + the journal (llama-swap, vision, kernel) to Loki
+  # on ladybird. Root: needs the docker socket and the journal.
+  alloy:
+    container_name: alloy
+    image: grafana/alloy:v1.23.0@sha256:b209f37fad4426ba7ce4bc9911a5b4db3d369502543558845c7d3699fd48fb74
+    restart: unless-stopped
+    command:
+      - run
+      - --server.http.listen-addr=127.0.0.1:12345
+      - --storage.path=/var/lib/alloy/data
+      - /etc/alloy/config.alloy
+    volumes:
+      - ./alloy:/etc/alloy:ro
+      - ./alloy-data:/var/lib/alloy/data          # read positions survive restarts
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /var/log/journal:/var/log/journal:ro
+      - /run/log/journal:/run/log/journal:ro
+      - /etc/machine-id:/etc/machine-id:ro

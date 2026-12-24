@@ -36,6 +36,12 @@
     src: "{{ repo_root }}/snibbly/stacks/monitor/docker-compose.yml"
     dest: /opt/stacks/monitor/docker-compose.yml
 
+- name: alloy config (log shipping to Loki on ladybird)
+  ansible.builtin.copy:
+    src: "{{ repo_root }}/snibbly/stacks/monitor/alloy/"
+    dest: /opt/stacks/monitor/alloy/
+  notify: restart alloy
+
 - name: ufw lets ladybird scrape the exporters
   ansible.builtin.command: >-
     ufw allow from 192.168.0.13 to any port {{ item.port }} proto tcp comment "prometheus {{ item.name }}"

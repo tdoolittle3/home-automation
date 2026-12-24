@@ -1,0 +1,6 @@
+---
+# alloy reads a bind-mounted config that `compose up -d` can't see change.
+- name: restart alloy
+  ansible.builtin.command: docker restart alloy
+  changed_when: true
+  failed_when: false    # first install: compose up creates it instead
