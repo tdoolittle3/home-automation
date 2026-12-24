@@ -310,7 +310,7 @@ Besides MCP, the same process answers **`POST /embed`** `{"texts": [...]}` (1–
 characters) with `{"model", "vectors"}`: L2-normalized 512-dim CLIP text vectors, the same CPU
 text tower as `search()`. Its one client is the world's worldsmith on ladybird, which turns a
 build's intent words into "meaning numbers" for the agent's formulas
-([docs/world.md "Meaning numbers"](world.md#meaning-numbers)). Same LAN policy as the MCP
+([meaning numbers](world/curves.md#meaning-numbers)). Same LAN policy as the MCP
 endpoint (ufw lets only ladybird reach `:8097`); no GPU, a few hundred ms per call once the
 tower is loaded. Update = copy `mcp_server.py` to `/opt/vision/` and
 `sudo systemctl restart vision-mcp`.

@@ -46,7 +46,7 @@ If a doc and a config disagree, the config wins. Fix the doc in the same PR.
 
 ## Which doc to read
 
-Read the one you need, not all of them. `world.md` is very long, so search its headings first.
+Read the one you need, not all of them.
 
 | Task | Read |
 |---|---|
@@ -59,7 +59,7 @@ Read the one you need, not all of them. `world.md` is very long, so search its h
 | Second-stage camera analysis | [vision.md](docs/vision.md) |
 | Models, GPUs, freezes | [snibbly.md](docs/snibbly.md), then [bench](snibbly/bench/README.md) for results |
 | The Hermes agent, its tools and eval | [hermes.md](docs/hermes.md) |
-| The 3D world | [world.md](docs/world.md) |
+| The 3D world | [world.md](docs/world.md), a hub for the pages in `docs/world/` |
 | Alerts, metrics, logs | [uptime-kuma.md](docs/uptime-kuma.md), [monitoring.md](docs/monitoring.md) |
 | TVs and banners | [tv-fleet.md](docs/tv-fleet.md) |
 | Secrets | [vaultwarden.md](docs/vaultwarden.md) |

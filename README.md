@@ -167,7 +167,7 @@ Hardware inventory and what is still unconfirmed: [system atlas](docs/diagrams/R
 | the LoRa mesh node | [meshtastic.md](docs/meshtastic.md) |
 | query the radio logs | [radiolog.md](docs/radiolog.md) |
 | run coding agents on the server | [devbox.md](docs/devbox.md) — herdr, pi, collie, the phone workflow |
-| build things in the 3D world | [world.md](docs/world.md) — asset spec, controls, worldsmith (Hermes builds from Telegram) |
+| build things in the 3D world | [world.md](docs/world.md) — controls and overview, with links to the [asset spec](docs/world/spec.md), [write API](docs/world/api.md) and [worldsmith](docs/world/worldsmith.md) |
 | deploy / update the semantic plant | [plant.md](docs/plant.md) — image pin, Renovate bump, data files |
 | add a TV, or change what the TVs show | [tv-fleet.md](docs/tv-fleet.md) — inventory, provisioning, watchdog, ntfy topics + priorities |
 
