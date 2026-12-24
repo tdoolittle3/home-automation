@@ -6,9 +6,10 @@ Frigate misses (its 300×300 SSDLite detector skips plenty — raccoons, notably
 can't do: re-identifying recurring cars/people/animals and custom tagging, browsable in its own
 web view.
 
-**Status: Phases 0–2 complete (2026-10-21).** GPU 1 is carved out, the ingest worker runs on
-snibbly, and every frame now gets detection, embeddings, entity clustering, and tag scoring.
-No UI yet — the data accrues in SQLite until Phase 3.
+**Status: Phases 0–3 are live.** Every ingested frame gets detection, embeddings, entity
+clustering and tag scoring; events get [captions](#captions-vision-captioner), a
+[web view](#the-web-view-vision-web-8099) and [agent search](#agent-search-vision-mcp). Only the
+two outdoor cameras are covered; the indoor `simplicam` is left out on purpose.
 
 ## The plan
 
@@ -17,7 +18,7 @@ No UI yet — the data accrues in SQLite until Phase 3.
 | 0 | Hand GPU 1 to vision (drop the 4B LLMs), validate an sm_61 runtime | **done 2026-10-20** |
 | 1 | Ingest worker: MQTT fast path + recordings sweep, frame sampling, job queue | **done 2026-10-20** |
 | 2 | Detection (YOLO11s), embeddings (CLIP), entity clustering, zero-shot + manual tags | **done 2026-10-21** |
-| 3 | Web view: event browser, entity pages, tag management (FastAPI + htmx, on snibbly) | — |
+| 3 | Web view: event browser, entity pages, tag management (FastAPI + htmx, on snibbly) | **done** |
 | 4 | Kuma monitor, backfill, ops polish | — |
 
 Two ingest paths feed one database, each event marked by source:
@@ -36,7 +37,7 @@ Two ingest paths feed one database, each event marked by source:
   untouched for `[storage] orphan_grace_hours` (24); and the event/sweep job runner holds its
   queue while free space is under `[storage] min_free_gb` (50), resuming by itself. The
   host-level alert is `snibbly-disk-guard` ([snibbly.md](snibbly.md#disk-guard)).
-* **Sweep path** — periodically pull the continuous recordings (retained 2 days at full quality)
+* **Sweep path** — periodically pull the continuous recordings (retained 1 day at full quality)
   and sample **keyframes only** — no full decode — running detection on everything, Frigate's
   opinion not required. Keyframe spacing is each camera's GOP, and it isn't 1 s everywhere:
   measured 2026-11-23, the driveway's keyframes come every ~1.25 s and the SimpliCam's every 2.0 s.
@@ -122,7 +123,7 @@ ViT-B/16 load in ~2 s and hold ~700 MiB VRAM):
   and a 512-d CLIP embedding.
 * **Entities** ("have I seen this car before") — each embedding cosine-matches per-label entity
   centroids: ≥0.85 joins and nudges the centroid (running mean); below founds a new unnamed
-  entity. Naming/merging is Phase 3 UI. It works: the first live run clustered two distinct
+  entity. Naming/merging is done in the web view. It works: the first live run clustered two distinct
   recurring people (347 and 111 sightings) unprompted. Persons use CLIP like everything else —
   OSNet was the plan but torchreid won't install on py3.12/torch-2.14, so person matching is
   clothing-level for now.
@@ -141,7 +142,7 @@ ViT-B/16 load in ~2 s and hold ~700 MiB VRAM):
   were tried and fired on anyone holding a phone: a person crop can't carry that, it's VLM
   work. Tags apply to new detections as they're analyzed; `retag.py --since 30` re-scores
   history from the stored embeddings (CPU, seconds), replacing only `auto` rows. Manual tags
-  use the same table with `prompt NULL` (Phase 3 UI).
+  use the same table with `prompt NULL` (added in the web view).
 * **Sweep events** — sweep keyframes with a confident detection survive and cluster (90 s gap)
   into `sweep`-source events; this is the Frigate-independent path, so things Frigate never
   noticed become first-class events.

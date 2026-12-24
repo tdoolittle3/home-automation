@@ -9,7 +9,7 @@ Every item here cost real debugging time. Read the relevant ones before changing
   kernel panicked on an MCE broadcast timeout (`Not all CPUs entered broadcast exception handler`).
   With the stock `kernel.panic=0` it hung until power-cycled. The crash record survives in EFI
   pstore and is copied to `/var/lib/systemd/pstore/<epoch>/` at the next boot — read it before
-  guessing. Mitigations are in [rebuild.md](rebuild.md#13-crash-resilience).
+  guessing. Mitigations are in [rebuild.md](rebuild.md#13-crash-resilience--ansible-already-applied-in-step-5).
 - **Recordings are owned by root** (the container writes as root), so removing them from the host
   needs sudo.
 - **`disk-guard.sh` must be owned by root**, or systemd refuses to run the timer's service.
@@ -61,7 +61,7 @@ Every item here cost real debugging time. Read the relevant ones before changing
   Use `command_line` with `curl`.
 - **`curl` needs `-g`** for Dahua URLs, or it interprets `[0][0]` as glob ranges.
 - **The DST end rule** on both cameras reads `Day=2` where Sunday would be `0`. Verify camera clocks
-  in early November.
+  after the November changeover.
 
 ## DNS
 

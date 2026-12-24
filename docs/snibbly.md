@@ -1,7 +1,7 @@
 # `snibbly` — the LLM box
 
 A second machine, separate from ladybird: a desktop with two NVIDIA cards at `192.168.0.19` that
-serves local LLMs to the LAN, plus (in progress) the camera [vision pipeline](vision.md). The
+serves local LLMs to the LAN, plus the camera [vision pipeline](vision.md). The
 `snibbly/` tree in this repo mirrors its config files the same way `host/` and `stacks/` mirror
 ladybird's.
 
@@ -39,13 +39,30 @@ edits apply on the next model load — no restart needed.
 
 ## The models
 
-| Name on the API | What it is | Card | ~VRAM |
+[config.yaml](../snibbly/etc/llama-swap/config.yaml) is the source of truth, with the measurements
+and reasons behind each entry. Scores and speeds are in [snibbly/bench](../snibbly/bench/README.md).
+"+ RAM" means the mixture-of-experts layers run on the CPU.
+
+| Name on the API | What it is | Context | Runs on |
 |---|---|---|---|
-| `fast-8b` | Qwen3-8B Q4_K_M, 16k ctx, 2 slots | GPU 0 | 5.8 GB |
-| `big-30b-thinking` | Qwen3-30B-A3B-Thinking Q4_K_M, MoE layers on CPU | GPU 0 + RAM | — |
-| `big-14b` | Qwen3-14B Q4_K_M, split 7/1 across both cards | both | — |
-| `8b-abliterated` | Qwen3-8B abliterated (uncensored), 8k ctx, 2 slots | GPU 0 | 5.5 GB |
-| `8b-abliterated-32k` | the same weights, one 32k slot, so Hermes fits | GPU 0 | 7.2 GB |
+| **`qwen4-35b`** | Qwen4-35B-A3B — **the Hermes default** | 64k | GPU 0 + RAM |
+| `coder-30b` | Qwen3-Coder-30B — devbox agents, nightly eval judge | 64k | GPU 0 + RAM |
+| `big-30b-thinking` | Qwen3-30B-A3B-Thinking — scheduled Hermes jobs | 64k | GPU 0 + RAM |
+| `fast-8b` | Qwen3-8B, two slots | 8k per slot | GPU 0 (5.8 GB) |
+| `big-14b` | Qwen3-14B, split 7/1 | 8k | both cards |
+| `vlm-8b` | Qwen3-VL-8B — camera captions, world critiques | 8k | GPU 0, whatever is free |
+| `image-zimage` | Z-Image Turbo — generates images | — | GPU 0 |
+| `image-klein` | FLUX.2 klein 4B — generates and edits images | — | GPU 0 |
+| `qwen4-35b-heretic` | uncensored Qwen4-35B | 64k | GPU 0 + RAM |
+| `qwen36-35b-heretic` | uncensored Qwen3.6-35B, takes images | 32k | GPU 0 + RAM |
+| `8b-abliterated` | uncensored Qwen3-8B, two slots | 4k per slot | GPU 0 (5.5 GB) |
+| `8b-abliterated-32k` | the same weights, one slot | 32k | GPU 0 (7.2 GB) |
+| `qwen36-35b` | Qwen3.6-35B, takes images — trial | 32k | GPU 0 + RAM |
+| `vl-30b` | Qwen3-VL-30B, takes images — trial | 32k | GPU 0 + RAM |
+| `inkling-mini` | Inkling 2 Mini, takes images — trial | 32k | GPU 0 + RAM |
+| `caveling-mini` | Caveling 2 Mini, takes images — trial | 32k | GPU 0 + RAM |
+| `caveling-ora` | Caveling 2 Mini at 2.6 bits, text only — trial | 32k | GPU 0 + RAM |
+| `fast-8b-32k` | the `fast-8b` weights, one slot — trial | 32k | GPU 0 |
 
 The 4B models (`small-4b`, `small-4b-abliterated`) that used to occupy GPU 1 were **removed
 2026-10-20** to hand the card to the vision pipeline. They were never fast anyway — measured
@@ -55,7 +72,7 @@ needed back. `big-14b` still borrows ~1.1 GB of GPU 1 through its 7/1 split; tha
 the vision models' ~2 GB but with little headroom — see the comment in
 [config.yaml](../snibbly/etc/llama-swap/config.yaml).
 
-The abliterated model answers noticeably worse than its stock twin — ablation (surgically
+The abliterated 8B answers noticeably worse than its stock twin — ablation (surgically
 removing the refusal direction from the weights, with no retraining to heal the damage) costs
 coherence. Expected, not a config problem.
 
@@ -71,22 +88,25 @@ the coherence loss the 8B shows — at a modest speed cost. Hermes follows it wh
 
 ## Groups: what evicts what
 
-Requesting a model loads **its whole group** and evicts every other group (`exclusive: true` on all
-three). Group-switching costs ~10–20 s of model loading.
+Only one model from the exclusive groups is loaded at a time: requesting one evicts the others.
+Switching costs ~10–20 s of model loading. `vlm` is the exception. It never evicts anything, but any
+request to an exclusive-group model unloads it.
 
-| Group | Members |
-|---|---|
-| `dual` | `fast-8b` |
-| `ablit` | `8b-abliterated` |
-| `big` | `big-30b-thinking` ↔ `big-14b` (they swap with each other) |
+| Group | Exclusive | Members |
+|---|---|---|
+| `dual` | yes | `fast-8b` |
+| `ablit` | yes | `8b-abliterated` |
+| `big` | yes | every other chat model in the table; they swap with each other |
+| `image` | yes | `image-zimage` ↔ `image-klein` |
+| `vlm` | no | `vlm-8b` |
 
 Two 8B-class models can never share GPU 0; that is why the stock and abliterated models are separate
 exclusive groups rather than one resident set.
 
-**Trap: never have a model call a model in another group.** A request to the `dual` model while
-`ablit` is serving (or vice versa) triggers an eviction *of the caller* — if the caller is blocked
-waiting on that response, that's a deadlock until timeout. Anything agent-like must delegate only
-within its own group (since 2026-10-20 that means the same model's second slot).
+**Trap: never have a model call another exclusive-group model.** The request evicts *the caller* — if
+the caller is blocked waiting on that response, that's a deadlock until timeout. The same goes for
+two members of `big` or `image`, which swap. Anything agent-like must delegate only to the same
+model's second slot, or to `vlm-8b`.
 
 ## Day to day
 
@@ -247,6 +267,7 @@ together, restart both services. The Langfuse stack keeps its own secrets — se
    ([ansible.md](ansible.md)). Fill in a fresh `LLAMA_API_KEY` by hand (see Secrets above).
 4. Re-download the GGUFs in the table above into `/opt/models/` (names must match
    `config.yaml`).
-5. `systemctl enable --now llama-swap` (loopback `:9292` — nothing answers on the LAN yet).
+5. `systemctl enable --now llama-swap`. It listens on `0.0.0.0:9292`, so add the ufw rule from the
+   top of this page.
 6. The door and the traces: Langfuse stack + LiteLLM proxy per the deploy steps in
    [langfuse.md](langfuse.md#deploy--rebuild), then curl a completion as above.

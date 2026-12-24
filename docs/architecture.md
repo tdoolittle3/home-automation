@@ -26,7 +26,7 @@ rather than a reconfiguration.
 
 ## Two networks, one host
 
-Two *physical* networks, and the server is the only thing on both.
+Two *physical* networks, and ladybird is the only thing on both.
 
 ![Home LAN and Tailscale access alongside the dedicated PoE camera network.](diagrams/network.svg)
 
@@ -82,16 +82,16 @@ is a waste and recording a 704×480 one is a regret:
 |---|---|---|
 | Driveway (IPC-T54PRO-ZE) | 1280×720 @ 5 fps — its third stream, `subtype=2` | 2688×1520 main |
 | Backyard (IPC-T24IR-AS) | 704×480 @ 5 fps | 2688×1520 main |
-| SimpliCam (indoor, Wi-Fi) | 1920×1080 @ 5 fps — its only stream | same stream, 1080p20 H.264 + AAC |
+| SimpliCam (indoor, Wi-Fi) | none — detection is off, it is recorded only | its only stream, 1080p20 H.264 + AAC |
 
-The driveway streams also go through go2rtc, so the live view in the UI can show either the full
-4MP main stream or the 720p sub stream.
+Every camera stream is pulled once through go2rtc; the live view, the dashboard and Frigate's own
+detect/record roles all read from there.
 
 Provisioning, white-light control and the Dahua API quirks are in [cameras.md](cameras.md).
 
 Frigate is the real-time stage, not the only stage: a second-stage pipeline on **snibbly** subscribes
 to `frigate/events` on Mosquitto, pulls event clips from the Frigate API, and runs deeper detection,
-embeddings and recurring-entity clustering on its spare GPU. See [vision.md](vision.md).
+embeddings and recurring-entity clustering on its spare GPU. It covers the two outdoor cameras only. See [vision.md](vision.md).
 
 ### Retention
 
@@ -99,12 +99,15 @@ Tiered, so the expensive tier is short and the cheap tier is long:
 
 | Tier | Window | Mode |
 |---|---|---|
-| Continuous | 2 days | everything |
+| Continuous | 1 day | everything |
+| Motion | 5 days | motion only |
 | Detections | 7 days | motion only |
-| Alerts | 14 days | motion only |
+| Alerts | 10 days | motion only |
 | Snapshots | 60 days (person 180, car 90) | JPEG, negligible size |
 
-There is no GB quota — retention is days-only. See [known-gaps.md](known-gaps.md).
+The live numbers are in [config.yml](../stacks/frigate/config/config.yml); why they are what they are
+is in [operations.md](operations.md#frigate-retention). There is no GB quota — retention is
+days-only. See [known-gaps.md](known-gaps.md).
 
 ---
 
@@ -145,10 +148,20 @@ only allow mic capture on HTTPS, which is why the dashboard also has a `tailscal
 **snibbly** (`192.168.0.19`) serves local LLMs to the LAN: LiteLLM on `:8080` is the only chat door
 (OpenAI API + key), tracing every conversation to Langfuse (`:3000`) and forwarding to llama-swap,
 which starts and stops llama.cpp model backends on demand on the RTX 2070 Super. The GTX 1050 Ti is
-carved out for the camera vision pipeline. Ladybird and snibbly meet in four places: the dashboard's
-assistant chat calls the LLM door, the vision worker consumes Frigate's MQTT events and clips,
-Uptime Kuma on ladybird monitors snibbly's services, and nothing else crosses. Details:
-[snibbly.md](snibbly.md), [langfuse.md](langfuse.md), [vision.md](vision.md).
+carved out for the camera vision pipeline. What crosses between the two:
+
+| From | To | What |
+|---|---|---|
+| ladybird: dashboard, Hermes, devbox, worldsmith | snibbly LiteLLM `:8080` | LLM requests |
+| ladybird: imagesmith | snibbly llama-swap `:9292` | image generation |
+| ladybird: dashboard | snibbly llama-swap `:9292` | which models are loaded, and its UI |
+| ladybird: Hermes, worldsmith | snibbly vision-mcp `:8097` | camera-archive search, text embeddings |
+| snibbly: vision worker | ladybird Mosquitto `:1883`, Frigate `:5000` | events, clips, recordings |
+| ladybird: Uptime Kuma, Prometheus | snibbly services and exporters | health checks, metrics |
+| snibbly: disk guard | ladybird Uptime Kuma `:3001` | push heartbeat |
+| ladybird: nightly backups | snibbly over ssh | Immich and Vaultwarden copies |
+
+Details: [snibbly.md](snibbly.md), [langfuse.md](langfuse.md), [vision.md](vision.md).
 
 ---
 
@@ -174,9 +187,12 @@ That is the Pi's unfinished job.
 ```
 stacks/          -> deploys to /opt/stacks on the server
   dash/          the custom dashboard (image built from the home-dashboard repo)
+  devbox/        coding-agent workbench container (docs/devbox.md)
   dns/           AdGuard Home: LAN DNS + ad filtering (AdGuardHome.yaml is the seed config)
   frigate/       docker-compose.yml + config/config.yml
+  hermes/        the Hermes agent: prompt, skills, eval scripts (docs/hermes.md)
   home/          Home Assistant + Mosquitto
+  imagesmith/    image-generation tool for Hermes, renders on snibbly (docs/hermes.md)
   immich/        Immich photo library
   media/         Jellyfin + the iptv-org EPG grabber (epg/channels.xml is its channel list)
   mesh/          Meshtastic CLI wrapper (profile-gated; the node itself is hardware - docs/meshtastic.md)
@@ -184,17 +200,25 @@ stacks/          -> deploys to /opt/stacks on the server
   monitor/       Prometheus + Grafana + exporters (history; docs/monitoring.md)
   net/           Uptime Kuma, the storage/UPS/Frigate guards, the IPTV playlist builder
                  (kuma-monitors.yml defines the monitor set)
+  ntfy/          LAN alert bus for the TVs (docs/tv-fleet.md)
+  plant/         the semantic plant, deployed from its own repo (docs/plant.md)
+  radiolog/      JSONL logs of mesh, ISM and aircraft traffic (docs/radiolog.md)
   sdr/           RTL-SDR: ADS-B decoding, tar1090 map, adsb.fi/adsb.lol feeding, rtl_433
   stt/           whisper.cpp speech-to-text server for the assistant's mic (docs/stt.md)
   tts/           Kokoro text-to-speech, voice am_michael (docs/tts.md)
+  vaultwarden/   the password vault (docs/vaultwarden.md)
+  world/         the 3D world, its renderer and Hermes's build tools (docs/world.md)
 host/etc/        -> deploys to /etc on the server
 host/snippets/   fragments to append to existing system files
 host/scripts/    one-shot host setup scripts (run with sudo on the server)
 snibbly/         -> the LLM box's mirror of the same idea (docs/snibbly.md)
   etc/           systemd units + /etc config: llama-swap, litellm, vision, sysctl
-  stacks/        its one Compose stack: Langfuse (docs/langfuse.md)
+  stacks/        its Compose stacks: Langfuse (docs/langfuse.md), metric exporters (docs/monitoring.md)
   vision/        the vision worker + analyzer (docs/vision.md)
   agent-runner/  the two-tier agent runner (docs/snibbly.md)
+  bench/         model benchmarks and results
+  blackbox/      freeze flight recorder (docs/snibbly.md)
+  disk-guard/    disk alert (docs/snibbly.md)
 docs/            these guides
   diagrams/      system atlas: editable SVG diagrams, rack inventory and evidence notes
 ```

@@ -59,7 +59,7 @@ at under one hour of free space, which is too late to rely on. The storage guard
 deliberately never deletes. A real cap means a separate filesystem for `/srv/storage`, which belongs
 with the Phase 2 drive ([operations.md](operations.md#phase-2--drive-migration)).
 
-Steady state is roughly 183 GB, about 55% of the disk.
+Frigate's expected footprint is about 160 GB ([operations.md](operations.md#frigate-retention)).
 
 ## Single points of failure
 
@@ -73,8 +73,8 @@ Steady state is roughly 183 GB, about 55% of the disk.
 
 ## Camera clocks
 
-The DST end rule on both cameras reads `Day=2` where Sunday would be `0`. Verify the camera clocks
-in early November.
+The DST end rule on both outdoor cameras reads `Day=2` where Sunday would be `0`. The November 2026
+changeover has passed with no check recorded here, so verify the camera clocks.
 
 ---
 

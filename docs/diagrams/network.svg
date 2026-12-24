@@ -15,7 +15,7 @@
   <path d="M207 449v14" class="lan"/>
   <rect x="57" y="463" width="300" height="66" rx="12" class="card"/><text x="77" y="491" class="label">Home clients</text><text x="77" y="515" class="small">Phones · TVs · laptops · DNS → 192.168.0.13</text>
   <path d="M207 529v8" class="lan"/>
-  <rect x="57" y="537" width="300" height="66" rx="12" class="card"/><text x="77" y="565" class="label">snibbly — the LLM box</text><text x="77" y="589" class="small">192.168.0.19 · LLM API :8080 · wired</text>
+  <rect x="57" y="537" width="300" height="66" rx="12" class="card"/><text x="77" y="565" class="label">snibbly — the LLM box</text><text x="77" y="589" class="small">192.168.0.19 · LLM API :8080 · Wi-Fi</text>
   <path d="M207 603v8" class="lan"/>
   <rect x="57" y="611" width="300" height="66" rx="12" class="card"/><text x="77" y="639" class="label">Heltec V4 Meshtastic node</text><text x="77" y="663" class="small">192.168.0.16 · Wi-Fi · LoRa ↔ MQTT gateway</text>
 
@@ -34,17 +34,17 @@
   <path d="M993 333v17h-154v253h18M839 389h18M839 497h18" class="poe"/>
   <rect x="857" y="359" width="285" height="87" rx="12" class="card"/><text x="877" y="388" class="label">Driveway / port 1</text><text x="877" y="413" class="mono">10.10.10.201</text><text x="877" y="436" class="body">IPC-T54PRO-ZE</text>
   <rect x="857" y="467" width="285" height="87" rx="12" class="card"/><text x="877" y="496" class="label">Backyard / port 2</text><text x="877" y="521" class="mono">10.10.10.202</text><text x="877" y="544" class="body">IPC-T24IR-AS</text>
-  <rect x="857" y="575" width="285" height="87" rx="12" class="card"/><text x="877" y="604" class="label">Raspberry Pi 2 / port 3</text><text x="877" y="630" class="small">Pi-hole standby · 192.168.0.14</text><text x="877" y="651" class="small">U8 · PDU-powered · DNS rollback; watchdog not set up</text>
+  <rect x="857" y="575" width="285" height="87" rx="12" class="card"/><text x="877" y="604" class="label">Raspberry Pi 2 / port 3</text><text x="877" y="630" class="small">Pi-hole standby · 192.168.0.14</text><text x="877" y="651" class="small">DNS rollback · watchdog not set up</text>
   <text x="844" y="683" class="small">Patch numbers match switch ports: 1, 2, 3, 5</text>
 
   <rect x="438" y="177" width="324" height="67" rx="12" class="card"/><text x="461" y="204" class="label">Remote clients</text><text x="461" y="228" class="small">Tailscale / encrypted overlay</text>
   <path d="M600 244v36" class="overlay"/>
-  <text x="439" y="626" class="small">Advertised Tailscale subnet:</text><text x="439" y="651" class="mono">192.168.0.0/24</text>
+  <text x="439" y="626" class="small">Advertised Tailscale subnet:</text><text x="439" y="651" class="mono">192.168.0.0/24</text><text x="439" y="682" class="small">Also on home Wi-Fi: indoor SimpliCam 192.168.0.26</text>
 
   <rect x="32" y="720" width="1136" height="91" rx="14" fill="#302a22" stroke="#77603c"/>
   <text x="52" y="752" class="label" style="fill:#f7c66d">Camera isolation design</text>
   <text x="52" y="779" class="body">No gateway on the host camera NIC; cameras use a nonexistent gateway (10.10.10.1).</text>
   <text x="52" y="800" class="small">No router on the camera segment. This diagram describes the configured design, not a firewall audit.</text>
   <path d="M48 845h35" class="lan"/><text x="94" y="850" class="small">Home network</text><path d="M265 845h35" class="poe"/><text x="311" y="850" class="small">Camera network</text><path d="M490 845h35" class="overlay"/><text x="536" y="850" class="small">Tailscale overlay</text>
-  <text x="48" y="878" class="small">Sources: repository network + camera configuration; SSH; owner rack inventory · updated 2026-10-27 (snibbly + Meshtastic node added)</text><text x="1152" y="878" text-anchor="end" class="eyebrow">L / 02</text>
+  <text x="48" y="878" class="small">Sources: repository network + camera configuration; SSH; owner rack inventory · updated 2026-12-23</text><text x="1152" y="878" text-anchor="end" class="eyebrow">L / 02</text>
 </svg>
