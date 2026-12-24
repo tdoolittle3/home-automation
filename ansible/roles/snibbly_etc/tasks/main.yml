@@ -110,6 +110,34 @@
     - snibbly-disk-guard.timer
   notify: systemd daemon-reload
 
+# Per-folder disk usage for Prometheus (docs/monitoring.md): one script for both
+# machines, read by node-exporter's textfile collector.
+- name: storage metrics output directory
+  ansible.builtin.file:
+    path: /var/lib/node-textfile
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: storage metrics script
+  ansible.builtin.copy:
+    src: "{{ repo_root }}/host/storage-metrics/storage_metrics.py"
+    dest: /usr/local/bin/storage-metrics
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: storage metrics units
+  ansible.builtin.copy:
+    src: "{{ repo_root }}/host/etc/systemd/system/{{ item }}"
+    dest: "/etc/systemd/system/{{ item }}"
+    mode: "0644"
+  loop:
+    - storage-metrics.service
+    - storage-metrics.timer
+  notify: systemd daemon-reload
+
 - name: networkd wait-online override
   ansible.builtin.file:
     path: /etc/systemd/system/systemd-networkd-wait-online.service.d
@@ -135,9 +163,12 @@
   ignore_errors: "{{ ansible_check_mode }}"
   loop: [llama-swap, litellm, blackbox]
 
-- name: disk guard timer enabled and running
+- name: disk guard and storage metrics timers enabled and running
   ansible.builtin.systemd:
-    name: snibbly-disk-guard.timer
+    name: "{{ item }}"
     enabled: true
     state: started
+  loop:
+    - snibbly-disk-guard.timer
+    - storage-metrics.timer
   ignore_errors: "{{ ansible_check_mode }}"

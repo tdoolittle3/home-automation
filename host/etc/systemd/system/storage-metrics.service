@@ -1,0 +1,8 @@
+[Unit]
+Description=Measure what is using the disk (node-exporter textfile metrics)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /usr/local/bin/storage-metrics
+Nice=19
+IOSchedulingClass=idle

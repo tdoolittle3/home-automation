@@ -66,6 +66,8 @@ services:
     command:
       - --path.rootfs=/host
       - --web.listen-address=192.168.0.13:9100
+      # storage-metrics.timer on the host writes the per-folder sizes here.
+      - --collector.textfile.directory=/host/var/lib/node-textfile
       - --collector.systemd
       - --collector.filesystem.mount-points-exclude=^/(dev|proc|run|sys|var/lib/docker/.+|host/var/lib/docker/.+)($|/)
     volumes:

@@ -22,6 +22,24 @@
     group: "{{ admin_user }}"
     mode: "0755"
 
+# Per-folder disk usage for Prometheus (docs/monitoring.md): one script for both
+# machines, read by node-exporter's textfile collector.
+- name: storage metrics output directory
+  ansible.builtin.file:
+    path: /var/lib/node-textfile
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: storage metrics script
+  ansible.builtin.copy:
+    src: "{{ repo_root }}/host/storage-metrics/storage_metrics.py"
+    dest: /usr/local/bin/storage-metrics
+    owner: root
+    group: root
+    mode: "0755"
+
 - name: guard and playlist units
   ansible.builtin.copy:
     src: "{{ repo_root }}/host/etc/systemd/system/{{ item }}"
@@ -29,6 +47,8 @@
   loop:
     - disk-guard.service
     - disk-guard.timer
+    - storage-metrics.service
+    - storage-metrics.timer
     - ups-guard.service
     - ups-guard.timer
     - frigate-guard.service
@@ -59,6 +79,7 @@
   ignore_errors: "{{ ansible_check_mode }}"
   loop:
     - disk-guard.timer
+    - storage-metrics.timer
     - ups-guard.timer
     - frigate-guard.timer
     - kuma-watchdog.timer

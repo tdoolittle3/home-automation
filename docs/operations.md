@@ -57,6 +57,26 @@ journalctl -u disk-guard.service --since "1 day ago"
 du -sh /srv/storage/frigate                  # actual recording footprint
 ```
 
+### What is kept, and for how long
+
+| Data | Machine | Kept for | Set in |
+|---|---|---|---|
+| Camera footage | ladybird | see [Frigate retention](#frigate-retention) | `stacks/frigate/config/config.yml` |
+| Camera snapshots | ladybird | 60 days (person 180, car 90) | same file |
+| Photos (Immich) | ladybird | forever; database dumps: last 14 | Immich |
+| Vaultwarden backups | ladybird | 30 days | `KEEP_DAYS` in `vaultwarden-backup.conf` |
+| Metrics (Prometheus) | ladybird | 90 days, at most 8 GB | `stacks/monitor/docker-compose.yml` |
+| Logs (Loki) | ladybird | 30 days | `stacks/monitor/loki/` |
+| Vision event frames / sweep frames | snibbly | 30 / 7 days | `snibbly/etc/vision/config.toml` |
+| Vision crops and database | snibbly | **forever** (they feed the entity galleries) | no limit |
+| Copies of photos and vault backups | snibbly | **forever** (never pruned, on purpose) | `immich-backup.sh`, `vaultwarden-backup.sh` |
+| LLM model files | snibbly | until deleted by hand | no limit |
+| Langfuse traces | snibbly | **forever** | no limit |
+| Langfuse container logs | snibbly | 150 MB per container | `snibbly/stacks/langfuse/docker-compose.yml` |
+
+Current sizes are in Prometheus as `homelab_storage_bytes` and `frigate_recordings_bytes`
+([monitoring.md](monitoring.md#pieces)).
+
 To measure the real growth rate — worth doing a few days after any camera is mounted, since a
 static bench scene compresses to almost nothing compared to a real one:
 
@@ -494,12 +514,15 @@ measured 2026-11-27), and that tier is nearly all of the disk Frigate uses.
 | Tier | How long |
 |---|---|
 | Full footage | 1 day (`record.continuous.days`) |
-| Motion-only | 5 days (`record.motion.days`) |
+| Motion-only | 2 days for driveway and backyard, none for simplicam (`record.motion.days`) |
 | Alerts / detections | 10 / 7 days |
 
-Expected footprint is about 160 GB. Twenty-four hours of full footage is the stated need, so
+Expected footprint is about 150 GB. Twenty-four hours of full footage is the stated need, so
 recordings are not copied anywhere else.
 
+* **The motion tier is not reliably small.** Wind, snow and shifting light make nearly every
+  segment count as motion. At 5 days it reached about 150 GB and tripped the storage guard on
+  2026-12-24, which is why it is 2 days now.
 * **Do not take `continuous.days` below 1**: the vision sweep on snibbly reads these recordings.
 * **An hourly archive of full footage to snibbly was tried and removed (2026-11-27).** snibbly is on
   Wi-Fi; the link carried about 30 Mbps in total, shared with the vision sweep, and the copy ran at
