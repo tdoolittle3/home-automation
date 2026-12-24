@@ -1,0 +1,65 @@
+---
+# Scheduled OS updates for both hosts (docs/upgrades.md). Nothing here installs
+# an update or reboots: it places the script, its timers and the apt policy.
+# The Kuma push URL (/etc/os-updates/kuma-push-url.txt) is put there by hand.
+
+- name: os-updates config directory
+  ansible.builtin.file:
+    path: /etc/os-updates
+    state: directory
+    mode: "0700"
+
+- name: os-updates config
+  ansible.builtin.template:
+    src: os-updates.conf.j2
+    dest: /etc/os-updates/os-updates.conf
+    mode: "0644"
+
+- name: os-updates script
+  ansible.builtin.copy:
+    src: os_updates.py
+    dest: /usr/local/sbin/os-updates
+    mode: "0755"
+
+- name: nightly update policy (no reboots, skipped packages)
+  ansible.builtin.template:
+    src: 52unattended-upgrades-local.j2
+    dest: /etc/apt/apt.conf.d/52unattended-upgrades-local
+    mode: "0644"
+
+- name: os-updates units
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "/etc/systemd/system/{{ item }}"
+    mode: "0644"
+  loop:
+    - os-updates-check.service
+    - os-updates-check.timer
+    - os-updates-window.service
+  notify: systemd daemon-reload
+
+- name: os-updates window timer
+  ansible.builtin.template:
+    src: os-updates-window.timer.j2
+    dest: /etc/systemd/system/os-updates-window.timer
+    mode: "0644"
+  notify: systemd daemon-reload
+
+- name: apply any pending daemon-reload before enabling timers
+  ansible.builtin.meta: flush_handlers
+
+# ignore_errors in check mode only: before the first real run the units above
+# do not exist yet.
+- name: hourly check enabled
+  ansible.builtin.systemd:
+    name: os-updates-check.timer
+    enabled: true
+    state: started
+  ignore_errors: "{{ ansible_check_mode }}"
+
+- name: monthly window timer on or off
+  ansible.builtin.systemd:
+    name: os-updates-window.timer
+    enabled: "{{ os_updates_auto_window }}"
+    state: "{{ os_updates_auto_window | ternary('started', 'stopped') }}"
+  ignore_errors: "{{ ansible_check_mode }}"

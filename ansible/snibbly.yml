@@ -10,3 +10,12 @@
     - { role: snibbly_etc, tags: [etc] }
     - { role: snibbly_agent_runner, tags: [agent_runner] }
     - { role: snibbly_stacks, tags: [stacks] }
+    - role: os_updates
+      tags: [os_updates]
+      os_updates_auto_window: false
+      os_updates_window_calendar: "Sat *-*-02..08 08:30 America/Denver"
+      os_updates_peer: "192.168.0.13"
+      os_updates_expect_gpus: 2
+      os_updates_held_packages: [nvidia-driver-580]
+      # The driver moves only by hand; see "The NVIDIA driver" in docs/upgrades.md.
+      os_updates_nightly_skip: ["nvidia-", "libnvidia-", "xserver-xorg-video-nvidia-"]

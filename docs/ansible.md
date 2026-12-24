@@ -42,7 +42,8 @@ tasks overwrite tracked files, so an uncommitted live edit (the historical failu
 loses silently. The check run is also the answer to "does what's running match git?".
 
 Tags mirror the role names: `base`, `docker`, `storage`, `host_files`, `stacks`, `nut`,
-`guards`, `samba`, `tailscale` on ladybird; `etc`, `agent_runner`, `stacks` on snibbly.
+`guards`, `samba`, `tailscale` on ladybird; `etc`, `agent_runner`, `stacks` on snibbly;
+`os_updates` on both.
 
 ## CI/CD
 
@@ -84,6 +85,7 @@ key fails the tailnet join loudly; nothing deploys.
 | Managed by ansible | Still manual (and why) |
 |---|---|
 | ladybird: apt sources + base packages, docker + daemon.json, directory layout, camera-island interface + chrony allow, sysctl/grub/rasdaemon crash forensics, NUT (password generated on-host, once), guard + playlist systemd timers, samba share, tailscale install, stack sync + `compose up` for the safe set | **Secrets** — every `.env`, push URL and token in rebuild.md's table; machine-local by design, ansible never reads or writes them |
+| both: nightly update policy, the hourly update check, the monthly patch window ([upgrades.md](upgrades.md)) | **Starting a patch window** on a host whose `os_updates_auto_window` is false |
 | snibbly: /etc configs (litellm, llama-swap, vision, sysctl), service units, litellm/llama-swap enabled, agent runner, langfuse stack | **DNS stack cutover** — can take the whole house offline; [dns.md](dns.md) is the runbook |
 | | **SDR host prep** — one-time hardware setup, stays [host/scripts/sdr-host-prep.sh](../host/scripts/sdr-host-prep.sh) + a real lat/long `.env` ([sdr.md](sdr.md)) |
 | | **dash image build** — built from the home-dashboard clone ([operations.md](operations.md#dashboard)); compose file syncs, build doesn't |

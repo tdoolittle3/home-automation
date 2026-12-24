@@ -397,7 +397,26 @@ monitors:
     # disk on 2026-12-20 and nothing alerted for two days. Silence also means
     # down here: snibbly off the network, or the timer stopped.
 
+  - name: Snibbly OS updates
+    group: Snibbly
+    type: push
+    heartbeat_interval: 7500       # check beats hourly; about two missed beats is down
+    retries: 0
+    push_url_file: /etc/os-updates/kuma-push-url.txt   # ON SNIBBLY, root, mode 600
+    # os-updates check (ansible/roles/os_updates, docs/upgrades.md) pushes
+    # status=down with the reason: patch window overdue, failed or skipped,
+    # something not back after its reboot, nightly updates not completing, a
+    # GPU missing, or a new kernel without an NVIDIA module.
+
   # ---- Host and network ----------------------------------------------------
+
+  - name: Ladybird OS updates
+    group: Host and network
+    type: push
+    heartbeat_interval: 7500
+    retries: 0
+    push_url_file: /etc/os-updates/kuma-push-url.txt   # ON LADYBIRD, root, mode 600
+    # Same check as "Snibbly OS updates", minus the GPU parts.
 
   - name: Storage guard
     group: Host and network

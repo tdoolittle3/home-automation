@@ -2,8 +2,8 @@
 
 How every layer of both machines gets upgraded: what triggers it, what to do before merging, how
 to check it, and how to roll it back. The short version: **container images upgrade through
-Renovate PRs and the normal deploy; the OS and hand-built parts upgrade in a monthly patch
-window.**
+Renovate PRs and the normal deploy; OS security fixes install every night; the rest of the OS, and
+every reboot, waits for a monthly patch window.**
 
 ---
 
@@ -15,7 +15,7 @@ window.**
 | Hand-installed snibbly parts (llama-swap, litellm, langfuse SDK, vision venv) | [VERSIONS.txt](../VERSIONS.txt) | Renovate (regex manager) — the PR is a reminder + record, merging installs nothing |
 | Locally built images (hermes-agent, home-dashboard) | the source ref in [VERSIONS.txt](../VERSIONS.txt) | you (hermes: Renovate once the ref is a release tag) |
 | radiolog, mesh-cli, devbox | their source in this repo | normal PRs |
-| OS, kernel, Docker, Tailscale, NVIDIA | the hosts' apt state, recorded in [VERSIONS.txt](../VERSIONS.txt) | unattended-upgrades (security) + the patch window |
+| OS, kernel, Docker, Tailscale, NVIDIA | the hosts' apt state, recorded in [VERSIONS.txt](../VERSIONS.txt) | unattended-upgrades (nightly) + the monthly patch window |
 
 The digest is what is actually pulled; the tag is there so humans and Renovate can read the
 version. A rebuild therefore gets exactly what was running, not whatever `latest` means that day.
@@ -78,46 +78,121 @@ the PR so the record matches the box.
 - **home-dashboard** — [operations.md → Dashboard](operations.md#dashboard); record the commit
   you built in VERSIONS.txt.
 
-## The monthly patch window — OS, kernel, Docker, NVIDIA
+## OS updates: the schedule
 
-unattended-upgrades installs Debian/Ubuntu security updates nightly on both hosts, **but nothing
-reboots**, so kernel and libc fixes sit installed-but-inactive until someone does. And on
-ladybird, Docker and Tailscale come from their own apt repos, which unattended-upgrades does not
-touch. Hence one window a month (the weekend after Renovate's PRs is a good fit). Check whether
-a host needs it with `ls /var/run/reboot-required`.
+| When (Mountain Time) | Host | What happens | Interrupts |
+|---|---|---|---|
+| nightly, 06:00–07:00 | ladybird | unattended-upgrades: Debian and security updates | nothing; never reboots |
+| nightly, 23:00–00:00 (an hour later in summer) | snibbly | unattended-upgrades: security updates, NVIDIA excluded | services using an upgraded library restart ([gotchas](gotchas.md#host-and-hardware)); never reboots |
+| first Saturday from the 2nd, 08:30 | snibbly | patch window: everything else, then a reboot if needed | LLMs and vision, a few minutes |
+| the Sunday after, 08:30 | ladybird | patch window: also Docker and Tailscale, then a reboot if needed | **house DNS**, Home Assistant, cameras, a few minutes |
+| hourly | both | `os-updates check` reports to Uptime Kuma | nothing |
 
-**snibbly first** (nothing house-critical runs there):
+**Both windows are started by hand for now.** `os_updates_auto_window` in
+[ladybird.yml](../ansible/ladybird.yml) and [snibbly.yml](../ansible/snibbly.yml) turns on the timer
+per host; it is `false` on both until the owner decides otherwise. The dates above are when the
+timer would fire, and the suggested time to do it by hand.
+
+08:30 is after every nightly job (Immich's dump 02:00, the Hermes eval 03:15 to 05:25 at the latest,
+the Vaultwarden and Immich backups 03:30 and 04:15, the stock report by 07:00), and someone is awake
+to press a power button. The script refuses to start between 22:30 and 07:00, or while the other
+host is down.
+
+### Running a window
+
+snibbly first, ladybird a day later, so the two are never down together:
 
 ```bash
-sudo apt update && sudo apt full-upgrade      # nvidia-driver-580 stays held
-sudo reboot
+sudo os-updates window --dry-run                    # what would block it, how many packages
+sudo systemctl start --no-block os-updates-window   # survives the SSH session dropping
+journalctl -fu os-updates-window
+```
+
+[os_updates.py](../ansible/roles/os_updates/files/os_updates.py) then:
+
+1. Records which services and containers are running.
+2. Runs `apt-get --with-new-pkgs upgrade`. This never removes a package and keeps your edited config
+   files. Held packages stay put.
+3. On snibbly, checks that the NVIDIA module was built for the new kernel. If not, it stops there
+   and does not reboot, so the GPUs keep working on the old kernel.
+4. Reboots, if a package asked for it or a newer kernel is installed.
+5. Ten minutes after boot, checks that the new kernel is running, that every recorded service and
+   container is back, and that both GPUs answer. Only then does the window count as done.
+
+Afterwards, by hand: a completion through `:8080` for snibbly, the camera live views for ladybird,
+and the host lines in [VERSIONS.txt](../VERSIONS.txt).
+
+### What reaches the phone
+
+The **Snibbly OS updates** and **Ladybird OS updates** Kuma monitors go red, with the reason, when:
+
+- the last completed window was more than 35 days ago (the message includes the package count and
+  whether a reboot is pending)
+- a window failed, was skipped, or something did not come back after it
+- nightly updates have not completed for 3 days, or dpkg is left half-configured
+- a GPU is missing, the driver is no longer held, or the newest kernel has no NVIDIA module
+- the check itself goes silent for about two hours
+
+A successful window sends nothing. If snibbly does not come back, its ping monitor alerts within
+about five minutes. **If ladybird does not come back, nothing alerts**, because Kuma runs on it.
+Close that gap before turning on its automatic window
+([known-gaps.md](known-gaps.md#nothing-watches-ladybird-from-outside-ladybird)).
+
+### When an update breaks something
+
+- **"not back after the patch window"**: the message names it. Fix it, and the next hourly check
+  closes the window. If it was retired on purpose: `sudo os-updates check --accept`.
+- **"no NVIDIA module for …, do not reboot"**: run `dkms status` and read the build log in
+  `/var/lib/dkms/nvidia/`. Usually the answer is to wait for a driver point release.
+- **The new kernel misbehaves but SSH works**: boot the previous one, once, without a keyboard.
+  On ladybird the menu is called "Advanced options for Debian GNU/Linux".
+
+  ```bash
+  sudo grep -E "menuentry '" /boot/grub/grub.cfg | cut -d"'" -f2     # exact titles
+  sudo grub-reboot "Advanced options for Ubuntu>Ubuntu, with Linux 7.0.0-48-generic"
+  sudo reboot
+  ```
+
+  To stay on it, set `GRUB_DEFAULT` in `/etc/default/grub` to that same title and run
+  `sudo update-grub`.
+- **The host does not come back**: someone has to be there. Power-cycle, and pick the previous kernel
+  under "Advanced options" in GRUB. snibbly hides the menu, so press Esc during boot. While ladybird
+  is down the house has no DNS; the Pi-hole at `192.168.0.14` is the rollback ([dns.md](dns.md)).
+- **One package is bad**: `/var/log/apt/history.log` has the old version. Then
+  `sudo apt install <package>=<old version>` and `sudo apt-mark hold <package>`.
+
+### The NVIDIA driver
+
+**It is held on purpose.** The 580 branch is the last one that supports Pascal, so the GTX 1050 Ti
+keeps snibbly on 580.x for good. `nvidia-driver-580` is the only package marked held. The other
+NVIDIA packages stay put with it because their versions must match, and the nightly policy skips
+them by name as well.
+
+580 point releases can carry security fixes and are not automatic. Take them deliberately, after a
+window has proven the kernel, so a failure has one possible cause:
+
+```bash
+sudo apt-mark unhold nvidia-driver-580
+sudo apt install nvidia-driver-580
+sudo apt-mark hold nvidia-driver-580
+dkms status && sudo reboot
 nvidia-smi                                   # both cards, driver 580.x
-dkms status                                  # nvidia module built for the new kernel
-systemctl is-active llama-swap litellm vision-worker vision-captioner vision-mcp vision-web
 ```
 
-then a completion through `:8080` ([snibbly.md](snibbly.md)) and a fresh trace in Langfuse.
+Do not move to a newer branch while the 1050 Ti is in the box.
 
-**then ladybird** — pause the Kuma monitors first ([operations.md](operations.md)); the house
-loses DNS for the minutes this takes:
+### Setting up the alerts
+
+Once per host, after the first deploy and after any Kuma rebuild. Run `kuma-provision.py --apply`
+([uptime-kuma.md](uptime-kuma.md)). It prints a push URL for each of the two monitors. On each host:
 
 ```bash
-sudo apt update && sudo apt full-upgrade      # includes docker-ce + tailscale: dockerd restarts
-sudo reboot
-docker ps --format '{{.Names}}\t{{.Status}}'  # everything Up
-nslookup doubleclick.net 192.168.0.13        # 0.0.0.0 — house DNS back
-vainfo | head -3                             # iGPU still there (Frigate, Jellyfin)
+printf '%s\n' '<that push URL>' | sudo tee /etc/os-updates/kuma-push-url.txt >/dev/null
+sudo chmod 600 /etc/os-updates/kuma-push-url.txt
+sudo systemctl start os-updates-check
 ```
 
-Resume the Kuma monitors, check camera live views, update the host lines in
-[VERSIONS.txt](../VERSIONS.txt).
-
-**The NVIDIA driver is held on purpose.** The 580 branch is the last one that supports Pascal,
-so the GTX 1050 Ti keeps snibbly on 580.x for good. Take 580 point releases deliberately
-(`apt-mark unhold`, install, re-hold, reboot, checks above); do not move to a newer branch while
-the 1050 Ti is in the box. A new kernel that the 580 DKMS module can't build against shows up as
-`nvidia-smi` failing after the reboot — boot the previous kernel from GRUB and wait for a driver
-point release.
+Both monitors start red with "no patch window recorded yet". They turn green after the first window.
 
 **OS release upgrades** are not on the horizon: Debian 13 (ladybird) has security support into
 2028 and LTS beyond; Ubuntu 26.04 LTS (snibbly) is supported into 2031.

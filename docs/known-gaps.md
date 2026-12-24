@@ -47,6 +47,14 @@ Uptime Kuma runs on the machine it is monitoring. It notices a stale guard heart
 running; it cannot say anything once the host is gone. This matters more now that the whole house's
 DNS lives here.
 
+This is not theoretical. Between 2026-11-07 and 2026-12-18 ladybird went down 16 times without a
+clean shutdown, seven of the December ones leaving a crash record in `/var/lib/systemd/pstore/`. On
+2026-12-09 it was down from 05:13 to 16:38.
+
+The quick fix only needs a URL: [kuma-watchdog.sh](../stacks/net/kuma-watchdog.sh) already runs every
+5 minutes and pings an outside service. Create a check at healthchecks.io and put its ping URL in
+`/opt/stacks/net/healthchecks-url.txt`. That file does not exist yet, so today the script does nothing.
+
 The Raspberry Pi 2 is earmarked for the job — installed, cabled, powered, and currently serving only
 as the DNS rollback. The watchdog role is still not configured, and the hard part is not the
 monitoring but the alert path: it must reach the internet without ladybird forwarding traffic. See

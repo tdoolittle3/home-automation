@@ -1,0 +1,12 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Start the monthly OS patch window
+
+[Timer]
+OnCalendar={{ os_updates_window_calendar }}
+# Not Persistent: a missed window must not start at some random later boot.
+# os-updates-check reports it as overdue instead.
+Persistent=false
+
+[Install]
+WantedBy=timers.target

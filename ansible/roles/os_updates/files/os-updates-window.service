@@ -1,0 +1,10 @@
+[Unit]
+Description=Monthly OS patch window (upgrades, then reboots if needed)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/os-updates window
+# No timeout: killing apt halfway leaves half-installed packages.
+TimeoutStartSec=infinity
