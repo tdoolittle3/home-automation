@@ -832,6 +832,34 @@ def test_mqtt_event_frigate_is_not_keeping_is_discarded_on_arrival():
     assert vision_worker.frigate_kept({"has_clip": False, "has_snapshot": True})
 
 
+def test_footage_is_never_fetched_through_clip_mp4(tmp_path, monkeypatch):
+    # clip.mp4 leaks an API thread per stalled download until Frigate hangs
+    urls = []
+
+    def sample(url, out_dir, **kw):
+        urls.append(url)
+        raise RuntimeError("ffmpeg: Server returned 404 Not Found")
+
+    monkeypatch.setattr(vision_worker, "sample_clip", sample)
+    cfg = _event_cfg(tmp_path)
+    os.makedirs(tmp_path / "tmp")
+    # a range with no recordings answers 404 and is not an error
+    vision_worker.handle_sweep(cfg, MemDB(),
+                               {"camera": "driveway", "start": 0, "end": 1200}, None)
+    ev = {"id": "ev", "camera": "driveway", "start_ts": 1000.0, "end_ts": 1010.0}
+    for has_clip in (True, False):
+        monkeypatch.setattr(vision_worker, "api_json",
+                            lambda cfg, path, timeout=10, h=has_clip: {"has_clip": h})
+        with pytest.raises(RuntimeError):
+            vision_worker.handle_event(cfg, MemDB(), dict(ev))
+    base = cfg["frigate"]["base_url"]
+    assert urls == [
+        f"{base}/vod/driveway/start/0.000/end/1200.000/master.m3u8",
+        f"{base}/vod/event/ev/master.m3u8",
+        f"{base}/vod/driveway/start/1000.000/end/1010.000/master.m3u8",
+    ]
+
+
 def test_sweep_job_for_a_dropped_camera_is_a_noop(tmp_path, monkeypatch):
     def boom(*a, **k):
         raise AssertionError("must not fetch recordings for a dropped camera")

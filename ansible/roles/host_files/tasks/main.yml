@@ -26,12 +26,13 @@
     insertafter: '^allow 10\.10\.10\.0/24$'
   notify: restart chrony
 
-- name: sysctl drop-ins (panic reboot, tailscale forwarding)
+- name: sysctl drop-ins (panic reboot, pipe limit, tailscale forwarding)
   ansible.builtin.copy:
     src: "{{ repo_root }}/host/etc/sysctl.d/{{ item }}"
     dest: "/etc/sysctl.d/{{ item }}"
   loop:
     - 99-panic-reboot.conf
+    - 99-pipe-limit.conf
     - 99-tailscale.conf
   notify: reload sysctl
 

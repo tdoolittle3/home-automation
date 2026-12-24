@@ -1,0 +1,29 @@
+<!-- ClickHouse's defaults log everything (level "trace") and keep diagnostics
+     about itself forever. On 2026-12-24 that was 4 GB of tables and a 1.2 GB log
+     folder next to about 100 MB of real trace data, and one corrupted diagnostics
+     file made it write 14 GB of errors a day. Langfuse needs none of the removed
+     tables. -->
+<clickhouse>
+    <logger>
+        <level>warning</level>
+        <size>50M</size>
+        <count>3</count>
+    </logger>
+    <asynchronous_metric_log remove="1"/>
+    <metric_log remove="1"/>
+    <query_metric_log remove="1"/>
+    <text_log remove="1"/>
+    <trace_log remove="1"/>
+    <processors_profile_log remove="1"/>
+    <opentelemetry_span_log remove="1"/>
+    <!-- Kept for a week: useful when a query is slow or fails. -->
+    <query_log>
+        <ttl>event_date + INTERVAL 7 DAY DELETE</ttl>
+    </query_log>
+    <part_log>
+        <ttl>event_date + INTERVAL 7 DAY DELETE</ttl>
+    </part_log>
+    <error_log>
+        <ttl>event_date + INTERVAL 7 DAY DELETE</ttl>
+    </error_log>
+</clickhouse>

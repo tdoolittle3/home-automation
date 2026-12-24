@@ -47,6 +47,22 @@ Every item here cost real debugging time. Read the relevant ones before changing
 - **go2rtc's native RTSP client drops the SimpliCam's video track** (its SDP marks it
   `a=sendonly`). Use the `ffmpeg:...#video=copy#audio=copy` source. See [cameras.md](cameras.md).
 
+- **Do not download footage through `clip.mp4` in anything automated; use the HLS route
+  `/vod/<camera>/start/<t0>/end/<t1>/master.m3u8` or `/vod/event/<id>/master.m3u8`.** Frigate
+  never drains the clip ffmpeg's stderr. When that pipe fills, the clip stops short (still a `200`)
+  and one of the API's 40 worker threads is lost until a restart. After about 40 of them every
+  request hangs, because `/auth` needs a thread too. This was the "API hangs every day or two"
+  problem (found 2026-12-24). Stuck clips show up as old
+  `ffmpeg ... -f concat ... playlist_*.txt` processes in the container. Upstream:
+  [discussion 24029](https://github.com/blakeblackshear/frigate/discussions/24029), fix planned
+  for 0.19, so 0.18.x does not help.
+- **New pipes shrink from 64 KB to 8 KB once root's containers hold too many pipe buffers**
+  (`fs.pipe-user-pages-soft`), which made the problem above far more frequent.
+  `host/etc/sysctl.d/99-pipe-limit.conf` raises the limit.
+- **VAAPI decoding exits on a damaged frame; software decoding does not.** The log says
+  `Failed to sync surface ... internal decoding error`, then `Ffmpeg process crashed`. If the same
+  ffmpeg also records, the recording stops too. `simplicam` therefore has `hwaccel_args: []`.
+
 ## Cameras
 
 - **A camera reports saved encoder settings back correctly while still streaming the old codec.**

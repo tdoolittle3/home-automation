@@ -114,6 +114,12 @@ same value by convention). Change all three lines, restart `llama-swap` and `lit
   LAN even though llama-swap is healthy on loopback — that's what the Kuma "LLM proxy"
   monitor watches. Conversely, if the Langfuse stack is down the proxy keeps serving and
   just drops traces (callbacks are fire-and-forget) — models never hostage to observability.
+- **ClickHouse's own diagnostics are switched off** in
+  [quiet-logs.xml](../snibbly/stacks/langfuse/clickhouse/quiet-logs.xml). By default it logs at
+  `trace` level and keeps tables about itself forever: 4 GB beside about 100 MB of traces by
+  2026-12-24. One of those tables was corrupted and ClickHouse retried the merge non-stop, writing
+  14 GB of errors a day. If it happens again, `Checksum doesn't match` in
+  `docker logs langfuse-clickhouse` names the table; a `system.*` one is safe to truncate.
 - **ClickHouse is the RAM hog.** Idles around 1 GB and spikes during ingestion. Snibbly has
   headroom even with the 30B MoE offloading to CPU RAM, but if the box ever swaps, this
   stack is the first suspect — cap it or stop it before blaming the models.
