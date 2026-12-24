@@ -12,7 +12,7 @@
     - { role: snibbly_stacks, tags: [stacks] }
     - role: os_updates
       tags: [os_updates]
-      os_updates_auto_window: false
+      os_updates_auto_window: true
       os_updates_window_calendar: "Sat *-*-02..08 08:30 America/Denver"
       os_updates_peer: "192.168.0.13"
       os_updates_expect_gpus: 2

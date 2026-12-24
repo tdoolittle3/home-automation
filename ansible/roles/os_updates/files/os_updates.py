@@ -18,6 +18,7 @@ import glob
 import json
 import os
 import re
+import socket
 import subprocess
 import sys
 import time
@@ -34,6 +35,7 @@ REBOOT_FLAG = Path("/run/reboot-required")
 DEFAULTS = {
     "EXPECT_GPUS": "0",           # >0 also turns on the NVIDIA module gate
     "HELD_PACKAGES": "",          # must stay apt-mark held
+    "MQTT_HOST": "",              # broker for the Home Assistant sensor
     "PEER": "",                   # the other host: never patch while it is down
     "BUSY_HOURS": "22:30-07:00",  # nightly jobs; no window may start inside
     "TIMEZONE": "America/Denver",
@@ -203,6 +205,69 @@ def push(problems, note):
         print(f"os-updates: Kuma push failed ({type(exc).__name__})", file=sys.stderr)
 
 
+def next_window():
+    """When the window timer fires next (ISO 8601, UTC), or None if it is off."""
+    _, out = run("systemctl", "show", "os-updates-window.timer", "--value",
+                 "-p", "NextElapseUSecRealtime", env={"TZ": "UTC"})
+    try:
+        when = dt.datetime.strptime(out, "%a %Y-%m-%d %H:%M:%S UTC")
+    except ValueError:
+        return None
+    return when.replace(tzinfo=dt.timezone.utc).isoformat()
+
+
+def mqtt_publish(host, messages, port=1883):
+    """Publish retained QoS 0 messages (MQTT 3.1.1, no login)."""
+    def text(s):
+        raw = s.encode()
+        return len(raw).to_bytes(2, "big") + raw
+
+    def packet(kind, body):
+        size, n = b"", len(body)
+        while True:
+            n, digit = divmod(n, 128)
+            size += bytes([digit | (128 if n else 0)])
+            if not n:
+                return bytes([kind]) + size + body
+
+    client = f"os-updates-{os.uname().nodename}"
+    with socket.create_connection((host, port), timeout=10) as sock:
+        sock.sendall(packet(0x10, text("MQTT") + b"\x04\x02\x00\x3c" + text(client)))
+        if sock.recv(4) != b"\x20\x02\x00\x00":
+            raise OSError("broker refused the connection")
+        for topic, payload in messages.items():
+            sock.sendall(packet(0x31, text(topic) + payload.encode()))
+        sock.sendall(b"\xe0\x00")
+
+
+def publish_schedule(conf, problems, note):
+    """sensor.<host>_next_os_update: the 1-hour phone ping and the dashboard
+    banner both read it (docs/upgrades.md)."""
+    if not conf["MQTT_HOST"]:
+        return
+    host = os.uname().nodename
+    topic = f"{host}/os_updates/state"
+    config = {
+        "name": f"{host.capitalize()} next OS update",
+        "unique_id": f"{host}_next_os_update",
+        "default_entity_id": f"sensor.{host}_next_os_update",
+        "device_class": "timestamp",
+        "icon": "mdi:update",
+        "state_topic": topic,
+        "value_template": "{{ value_json.next_window }}",
+        "json_attributes_topic": topic,
+    }
+    state = {"next_window": next_window(), "host": host, "pending": note,
+             "problem": "; ".join(problems)}
+    try:
+        mqtt_publish(conf["MQTT_HOST"], {
+            f"homeassistant/sensor/{host}_os_updates/next_window/config": json.dumps(config),
+            topic: json.dumps(state),
+        })
+    except OSError as exc:
+        print(f"os-updates: MQTT publish failed ({exc})", file=sys.stderr)
+
+
 def check(conf, send=True, accept=False):
     state = load_state()
     before = json.dumps(state)
@@ -212,6 +277,7 @@ def check(conf, send=True, accept=False):
     print("os-updates: " + ("; ".join(problems) if problems else "ok") + f" | {note}")
     if send:
         push(problems, note)
+        publish_schedule(conf, problems, note)
     return 1 if problems else 0
 
 

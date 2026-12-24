@@ -88,19 +88,26 @@ the PR so the record matches the box.
 | the Sunday after, 08:30 | ladybird | patch window: also Docker and Tailscale, then a reboot if needed | **house DNS**, Home Assistant, cameras, a few minutes |
 | hourly | both | `os-updates check` reports to Uptime Kuma | nothing |
 
-**Both windows are started by hand for now.** `os_updates_auto_window` in
-[ladybird.yml](../ansible/ladybird.yml) and [snibbly.yml](../ansible/snibbly.yml) turns on the timer
-per host; it is `false` on both until the owner decides otherwise. The dates above are when the
-timer would fire, and the suggested time to do it by hand.
+**Both windows start by themselves, including the reboot** (owner's decision, 2026-12-24).
+`os_updates_auto_window` in [ladybird.yml](../ansible/ladybird.yml) and
+[snibbly.yml](../ansible/snibbly.yml) turns the timer on or off per host.
+
+**Advance notice:** each host publishes its next window over MQTT as
+`sensor.snibbly_next_os_update` and `sensor.ladybird_next_os_update`. The Home Assistant automation
+"OS update in one hour" sends the phone a ping from it, and the home dashboard can read the same
+sensors for its banner.
+
+**To skip one window:** `sudo systemctl stop os-updates-window.timer`, then `start` it again after
+the date. A reboot or a deploy also starts it again.
 
 08:30 is after every nightly job (Immich's dump 02:00, the Hermes eval 03:15 to 05:25 at the latest,
 the Vaultwarden and Immich backups 03:30 and 04:15, the stock report by 07:00), and someone is awake
 to press a power button. The script refuses to start between 22:30 and 07:00, or while the other
 host is down.
 
-### Running a window
+### Running a window by hand
 
-snibbly first, ladybird a day later, so the two are never down together:
+Not on the same day for both hosts, so the two are never down together:
 
 ```bash
 sudo os-updates window --dry-run                    # what would block it, how many packages
@@ -135,7 +142,7 @@ The **Snibbly OS updates** and **Ladybird OS updates** Kuma monitors go red, wit
 
 A successful window sends nothing. If snibbly does not come back, its ping monitor alerts within
 about five minutes. **If ladybird does not come back, nothing alerts**, because Kuma runs on it.
-Close that gap before turning on its automatic window
+Its window is automatic, so close that gap
 ([known-gaps.md](known-gaps.md#nothing-watches-ladybird-from-outside-ladybird)).
 
 ### When an update breaks something

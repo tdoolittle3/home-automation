@@ -1,5 +1,8 @@
 """os_updates.py against a fake box: no apt, systemd or root involved."""
 import datetime as dt
+import json
+import socket
+import threading
 import types
 
 import pytest
@@ -160,6 +163,53 @@ def test_accept_closes_a_window(box):
     ou.save_state({"phase": "verify", "snapshot": {"containers": ["retired"]}})
     assert "container retired" in problems(box)
     assert ou.check(box.conf, accept=True) == 0
+
+
+@pytest.mark.parametrize("shown, expected", [
+    ("Sat 2027-01-02 15:30:00 UTC", "2027-01-02T15:30:00+00:00"), ("", None)])
+def test_next_window_from_systemd(monkeypatch, shown, expected):
+    monkeypatch.setattr(ou, "run", lambda *cmd, env=None: (0, shown))
+    assert ou.next_window() == expected
+
+
+def test_schedule_reaches_the_broker(box, monkeypatch):
+    """A tiny fake broker decodes what publish_schedule sends."""
+    monkeypatch.setattr(ou.os, "uname", lambda: types.SimpleNamespace(nodename="snibbly"), raising=False)
+    monkeypatch.setattr(ou, "next_window", lambda: "2027-01-02T15:30:00+00:00")
+    server = socket.create_server(("127.0.0.1", 0))
+    port, received = server.getsockname()[1], []
+
+    def broker():
+        conn, _ = server.accept()
+        with conn, conn.makefile("rb") as f:
+            while (kind := f.read(1)) != b"\xe0":
+                size = shift = 0
+                while True:
+                    digit = f.read(1)[0]
+                    size |= (digit & 127) << shift
+                    shift += 7
+                    if digit < 128:
+                        break
+                body = f.read(size)
+                if kind == b"\x10":
+                    conn.sendall(b"\x20\x02\x00\x00")
+                else:
+                    n = int.from_bytes(body[:2], "big")
+                    received.append((kind, body[2:2 + n].decode(), json.loads(body[2 + n:])))
+
+    thread = threading.Thread(target=broker, daemon=True)
+    thread.start()
+    publish = ou.mqtt_publish
+    monkeypatch.setattr(ou, "mqtt_publish", lambda host, messages: publish(host, messages, port))
+    ou.publish_schedule({**box.conf, "MQTT_HOST": "127.0.0.1"}, [], "2 packages waiting")
+    thread.join(5)
+    server.close()
+    (kind, topic, config), (_, state_topic, state) = received
+    assert kind == b"\x31"   # retained
+    assert topic.startswith("homeassistant/sensor/")
+    assert config["state_topic"] == state_topic == "snibbly/os_updates/state"
+    assert config["default_entity_id"] == "sensor.snibbly_next_os_update"
+    assert state["next_window"] == "2027-01-02T15:30:00+00:00"
 
 
 def test_kernel_order_is_numeric():

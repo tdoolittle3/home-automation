@@ -9,5 +9,7 @@ os_updates_window_calendar: "Sat *-*-02..08 08:30 America/Denver"
 os_updates_expect_gpus: 0
 os_updates_held_packages: []
 os_updates_peer: ""
+# Mosquitto on ladybird; feeds the Home Assistant sensor.
+os_updates_mqtt_host: "192.168.0.13"
 # Regexes unattended-upgrades must skip (matched from the start of the name).
 os_updates_nightly_skip: []

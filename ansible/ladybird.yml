@@ -17,9 +17,9 @@
     - { role: guards, tags: [guards] }
     - { role: samba, tags: [samba] }
     - { role: tailscale, tags: [tailscale] }
-    # Patch window is started by hand: a reboot takes the house's DNS down.
+    # The window can reboot, which takes the house's DNS down for a few minutes.
     - role: os_updates
       tags: [os_updates]
-      os_updates_auto_window: false
+      os_updates_auto_window: true
       os_updates_window_calendar: "Sun *-*-03..09 08:30 America/Denver"  # the day after snibbly
       os_updates_peer: "192.168.0.19"

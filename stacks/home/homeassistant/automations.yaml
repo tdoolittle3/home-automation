@@ -514,3 +514,31 @@
       priority: 4
       tags: door,new_moon
   mode: parallel
+- id: os_update_1h_ntfy
+  alias: OS update in one hour
+  description: Phone notice one hour before a server's monthly patch window. The
+    sensors are published by os-updates on each host (home-automation
+    docs/upgrades.md) and are unknown while that host's automatic window is off.
+  triggers:
+  - trigger: time
+    at:
+      entity_id: sensor.snibbly_next_os_update
+      offset: '-01:00:00'
+    id: snibbly
+  - trigger: time
+    at:
+      entity_id: sensor.ladybird_next_os_update
+      offset: '-01:00:00'
+    id: ladybird
+  actions:
+  - action: rest_command.ntfy_alert
+    data:
+      title: '{{ trigger.id | capitalize }} updates in 1 hour'
+      message: >-
+        {% if trigger.id == 'ladybird' %}Internet lookups, Home Assistant and the
+        cameras may drop for a few minutes.{% else %}The LLMs and camera analysis
+        may be down for a few minutes.{% endif %}
+        To skip it: sudo systemctl stop os-updates-window.timer on {{ trigger.id }}.
+      priority: default
+      tags: arrows_counterclockwise
+  mode: parallel
