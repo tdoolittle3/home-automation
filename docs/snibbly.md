@@ -88,6 +88,23 @@ the coherence loss the 8B shows — at a modest speed cost. Hermes follows it wh
 
 ## Groups: what evicts what
 
+```mermaid
+flowchart LR
+  callers["Dashboard, Hermes,<br/>devbox, worldsmith"] --> lite["LiteLLM :8080"]
+  lite --> swap["llama-swap :9292"]
+  lite -.->|traces| lf["Langfuse :3000"]
+  img["imagesmith"] --> swap
+  cap["Vision captioner"] --> swap
+  subgraph one["GPU 0 — only one of these at a time"]
+    dual["dual: fast-8b"]
+    ablit["ablit: 8b-abliterated"]
+    big["big: qwen4-35b, coder-30b, ..."]
+    image["image: zimage, klein"]
+  end
+  swap --> dual & ablit & big & image
+  swap --> vlm["vlm: vlm-8b<br/>evicts nothing"]
+```
+
 Only one model from the exclusive groups is loaded at a time: requesting one evicts the others.
 Switching costs ~10–20 s of model loading. `vlm` is the exception. It never evicts anything, but any
 request to an exclusive-group model unloads it.

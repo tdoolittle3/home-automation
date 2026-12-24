@@ -46,6 +46,16 @@ Tags mirror the role names: `base`, `docker`, `storage`, `host_files`, `stacks`,
 
 ## CI/CD
 
+```mermaid
+flowchart TB
+  pr["Pull request"] --> ci["ci.yml: lint, parse, tests<br/>no secrets"] --> merge["Merge to master"]
+  merge --> q{"Touches ansible, stacks,<br/>snibbly or host?"}
+  q -->|no| done["Nothing deploys"]
+  q -->|yes| plan["Plan: --check --diff<br/>gated by prod environment"]
+  plan --> apply["Apply: converge<br/>gated by prod environment"]
+  apply -->|SSH over Tailscale| boxes["ladybird + snibbly"]
+```
+
 Two workflows, deliberately split by trust level (this repo is public):
 
 - **[ci.yml](../.github/workflows/ci.yml)** — every PR, GitHub-hosted runners, no secrets:

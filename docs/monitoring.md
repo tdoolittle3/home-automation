@@ -11,6 +11,16 @@ per-camera frame rate, and a **recording-coverage timeline** showing which camer
 | Loki (logs; Grafana is the way in) | `http://192.168.0.13:3100` (push API; snibbly ships here) |
 | Frigate exporter (metrics + per-camera health) | `http://192.168.0.13:9101/metrics`, `/health/<camera>` |
 
+```mermaid
+flowchart LR
+  exp["Host, container, GPU<br/>and Frigate exporters"] --> prom["Prometheus<br/>metrics"]
+  kuma["Uptime Kuma"] -->|status| prom
+  alloy["Alloy, both machines<br/>container and system logs"] --> loki["Loki<br/>logs"]
+  prom --> graf["Grafana :3002"]
+  loki --> graf
+  kuma -->|alerts| ntfy["ntfy"]
+```
+
 Alerts still go one way only: **Kuma → ntfy**. Prometheus has recording rules but no alertmanager.
 
 ## Logs: Loki + Alloy

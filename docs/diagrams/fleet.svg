@@ -9,7 +9,7 @@
   <rect width="1200" height="1000" rx="24" fill="url(#bg)"/>
   <text x="48" y="47" class="eyebrow">HOME LAB / SYSTEM ATLAS / 00</text>
   <text x="48" y="100" class="title">Two machines. Three radios. One house.</text>
-  <text x="48" y="132" class="sub">ladybird runs the house · snibbly runs the models · logical overview — wiring and rack detail are in views 02–05</text>
+  <text x="48" y="132" class="sub">ladybird runs the house · snibbly runs the models · logical overview — rack and wiring are in views 03 and 05</text>
 
   <rect x="32" y="167" width="280" height="560" rx="18" fill="#15243e" stroke="#405b86"/>
   <text x="52" y="200" class="eyebrow blue">HOME / 192.168.0.0/24</text>

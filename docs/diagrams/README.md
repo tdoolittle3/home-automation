@@ -1,50 +1,41 @@
 # Home lab system atlas
 
-Six complementary views of the home lab, designed for the repository README and a future tutorial site.
-The SVG files are the editable source and the publication assets: no export step, font download,
-JavaScript, or diagramming service is required. Open any image on its own to zoom into the details.
+The map of what runs where, plus the physical inventory. Diagrams that change with the config are
+mermaid, kept on the page that explains them; the [README](../../README.md#the-shape-of-it) lists
+them all. Three hand-drawn SVGs remain: the fleet banner, the rack and the wiring.
 
 ## 00 · The fleet
 
 ![Overview of both machines, the radios, the camera segment and the data flows between them.](fleet.svg)
 
-The multi-machine view, added 2026-10-27: **ladybird** (the house server — containers, host
-services and its three USB radio systems), **snibbly** (the LLM box — LiteLLM door, llama-swap,
-both GPUs, the vision worker, Langfuse), the **Heltec V4 Meshtastic gateway**, the isolated camera
-segment, and the amber data-flow arrows between them (dashboard chat → snibbly `:8080`; Frigate
-events + clips → the vision worker; mesh ↔ Mosquitto). This is a logical map — rack, wiring and
-patch detail stay in views 03–05. Per-box detail: [snibbly.md](../snibbly.md),
-[meshtastic.md](../meshtastic.md), [vision.md](../vision.md), [stt.md](../stt.md).
+The at-a-glance banner. It is stylized and names only the main services. For exact flows use the
+[README diagram](../../README.md#the-shape-of-it).
 
 ## 01 · Inside Ladybird
 
-![Layered diagram of Ladybird's container services, Debian host services, and mini PC hardware.](architecture.svg)
-
-The hosting view separates Docker workloads from services installed directly on Debian. GPU exposure
-is called out separately from CPU machine learning. `/srv/storage` currently shares the root
-filesystem; a dedicated data drive is a future migration, not installed hardware. Refreshed
-2026-09-22 to add the `dns` (AdGuard Home), `sdr` (ADS-B) and `media`/EPG containers; refreshed
-2026-10-27 for the `stt` (Whisper) and `mesh` (profile-gated CLI) stacks. It draws the core services;
-the stacks added since are named in its footnote, and the full list is in
+Each name is a folder in [`stacks/`](../../stacks/); what each one is:
 [architecture.md](../architecture.md#where-the-files-live).
+
+```mermaid
+flowchart TB
+  s1["<b>House</b><br/>frigate<br/>home<br/>dash<br/>ntfy"] --> os
+  s2["<b>Media, files</b><br/>media<br/>immich<br/>vaultwarden"] --> os
+  s3["<b>Network,<br/>monitoring</b><br/>dns<br/>net<br/>monitor"] --> os
+  s4["<b>Radio</b><br/>sdr<br/>mesh<br/>radiolog"] --> os
+  s5["<b>AI, automation</b><br/>hermes, imagesmith<br/>stt, tts, n8n<br/>devbox, world, plant"] --> os
+  os["<b>Debian 13</b>: Docker, chrony, Tailscale,<br/>Samba, NUT, guard timers"]
+  os --> cpu["i5-12600H<br/>16 GB RAM"]
+  os --> gpu["Intel iGPU, used by<br/>frigate, media, immich"]
+  os --> disk["One 512 GB NVMe<br/>/opt/stacks, /srv/storage"]
+```
 
 ## 02 · Network topology
 
-![Logical topology showing the home LAN, Tailscale access, and separate PoE camera network.](network.svg)
+The diagram is in [architecture.md](../architecture.md#two-networks-one-host).
 
-This is a **logical network view**; the detailed patching schedule is in view 05. The N600 connects
-directly to the host LAN NIC. The other host NIC connects to port/patch 5 of the camera switch,
-which also connects the two outdoor cameras and Raspberry Pi 2. Refreshed 2026-10-27: the home-LAN column
-now shows **snibbly** (`192.168.0.19`, Wi-Fi, the LLM box) and the **Heltec V4 Meshtastic node**
-(`192.168.0.16`, Wi-Fi) alongside the ordinary clients.
-
-**LAN DNS now answers on ladybird** — AdGuard Home, cut over 2026-09-20. The Pi at `192.168.0.14`
-keeps its Pi-hole running as the rollback only, and is reachable on the **LAN** — which still sits
-oddly with this diagram's camera-switch placement, since the camera segment is 10.10.10.0/24 with
-no route out. Either the Pi has moved, or the switch carries both networks; verify the patching
-before trusting this view. The Pi's *watchdog* role is still not configured. The Tailscale line
-represents an overlay, not another physical cable. Link colors identify networks, not negotiated
-speeds or Pi PoE power.
+**Unconfirmed:** the Raspberry Pi 2 is cabled to the camera-side switch, yet its standby Pi-hole
+answers at `192.168.0.14` on the LAN, and the camera segment has no route out. Either the Pi has
+moved or the switch carries both networks. Check the patching before relying on either.
 
 ## 03 · Rack elevation
 
@@ -87,16 +78,7 @@ specifications are optional inventory details still to collect.
 
 ## 04 · Camera to dashboard
 
-![Video and MQTT event flow from cameras through Frigate and Home Assistant to the dashboard, with host monitoring alongside.](camera-flow.svg)
-
-Arrows indicate delivery of video, events, or telemetry. Frigate initiates the camera stream requests.
-The dashboard's other API integrations are summarized in the footer rather than drawn across the
-event pipeline. n8n is running, but importing a workflow file into this repository does not establish
-that the workflow is active on the server, so it is not drawn as an active notification path.
-
-Uptime Kuma is hosted **on this same machine**. It can detect stale guard heartbeats while it is
-running, but cannot send an alert after the entire host stops. The Raspberry Pi 2 is intended to
-fill that gap, but it has not been set up yet.
+The diagram is in [architecture.md](../architecture.md#cameras-and-detection).
 
 ## 05 · Physical wiring and power
 
@@ -131,13 +113,9 @@ alert delivery with Ladybird powered off. Pi setup is future work, not part of t
 
 ## Evidence and freshness
 
-Snapshot: **2026-09-09**, with status updates through **2026-12-23** (a text-only correction from the
-repo config: third camera, snibbly on Wi-Fi, Pi-hole standby, stacks not drawn). Views 00–02 were refreshed
-2026-10-27 (fleet view added; snibbly, the Meshtastic node, and the `stt`/`mesh` stacks drawn in);
-views 03–05 (rack, camera flow, wiring) still reflect the 2026-09-22 state — nothing physical has
-changed except the Zigbee coordinator and second RTL-SDR dongle on ladybird's USB, which those
-views do not draw. Distinguish observed runtime facts from repository configuration and
-owner-supplied physical details when updating these diagrams.
+The rack and wiring drawings date from **2026-09-09**. They do not show the Zigbee coordinator or the
+second RTL-SDR dongle on ladybird's USB. Distinguish observed facts from repository configuration and
+owner-supplied physical details when updating.
 
 | Subject | Evidence |
 |---|---|
@@ -155,8 +133,8 @@ owner-supplied physical details when updating these diagrams.
 | Network isolation design | [`Camera NIC config`](../../host/etc/network/interfaces.d/enp45s0), [`camera guide`](../cameras.md) and README topology |
 | Dashboard integrations | [`Dashboard Compose`](../../stacks/dash/docker-compose.yml) and [`operations guide`](../operations.md#dashboard) |
 | snibbly (view 00) | [`snibbly/` config tree](../../snibbly/) and [snibbly.md](../snibbly.md); LLM door, groups and GPU split per the live config capture of 2026-10-26 |
-| Meshtastic node (views 00, 02) | [meshtastic.md](../meshtastic.md) — node id, IP and firmware captured at provisioning 2026-09-27 |
-| Vision pipeline (view 00) | [vision.md](../vision.md) — worker, captions, web view and agent search are deployed; only the worker is drawn |
+| Meshtastic node (view 00) | [meshtastic.md](../meshtastic.md) — node id, IP and firmware captured at provisioning 2026-09-27 |
+| Vision pipeline (view 00) | [vision.md](../vision.md) — worker, captions, web view and agent search are deployed; the banner names only the worker |
 
 ### Runtime / documentation differences found
 
@@ -168,14 +146,15 @@ owner-supplied physical details when updating these diagrams.
   now tracked in [`stacks/media/`](../../stacks/media/docker-compose.yml).
 - **n8n:** defined in the repository and observed running.
 - **DNS:** AdGuard Home on ladybird has served the LAN since the 2026-09-20 router cutover; the
-  Pi-hole is the rollback. Views 01, 02 and 04 were updated on 2026-09-22 to match.
+  Pi-hole is the rollback.
 - **Versions:** `VERSIONS.txt` is an older capture. These diagrams use the September 9 observation;
   they do not replace the image-digest inventory.
 
 ## Reuse and visual style
 
-- Embed using Markdown: `![Descriptive alternative text](docs/diagrams/architecture.svg)` from the root README.
-- For a website, use `<img src="/diagrams/architecture.svg" alt="…" style="width:100%;height:auto">`
+These notes are for the three SVGs. New diagrams should be mermaid.
+
+- For a website, use `<img src="/diagrams/fleet.svg" alt="…" style="width:100%;height:auto">`
   and link to the full-size image. Copy the SVG assets to the site's static asset directory.
 - Keep the existing `viewBox`, intrinsic dimensions, `<title>`, and `<desc>` when editing.
 - The opaque navy background keeps contrast consistent in both light and dark documentation themes.

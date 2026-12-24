@@ -8,7 +8,7 @@ LoRa mesh node.
 
 **This repository is the blueprint for all of it** — every configuration file needed to rebuild
 both machines from a blank install, minus the passwords. Nothing here is running code; it is the
-plan for what runs.
+plan for what runs. Coding agents: start at [AGENTS.md](AGENTS.md).
 
 ![Both machines, the radios, the camera segment and the data flows between them.](docs/diagrams/fleet.svg)
 
@@ -101,21 +101,44 @@ segment with **no gateway**, so they cannot reach the internet whatever their fi
 ladybird serves them time and pulls their video. Everything else — snibbly, the Meshtastic node,
 the indoor SimpliCam, the family's devices — sits on the home LAN, reachable from outside only through Tailscale.
 
-![Home LAN and Tailscale access alongside the dedicated PoE camera network.](docs/diagrams/network.svg)
+How the parts talk to each other:
 
-Six drawings cover the system from different angles — all of them are plain SVG you can open,
-zoom and edit:
+```mermaid
+flowchart TB
+  cams["Cameras"] --> frigate
+  mesh["LoRa mesh node"] <--> mqtt
+  zig["Zigbee sensors"] --> ha
+  subgraph lb["ladybird — the house server"]
+    frigate["Frigate"] -->|events| mqtt["Mosquitto"]
+    mqtt --> ha["Home Assistant"]
+    ha <--> dash["Dashboard"]
+    hermes["Hermes agent"] --> ha
+  end
+  ha --> alerts["Phone and TV alerts"]
+  subgraph sn["snibbly — the LLM box"]
+    vision["Vision pipeline"]
+    llm["Chat and image models"]
+  end
+  mqtt -->|events| vision
+  dash -->|chat| llm
+  hermes --> llm
+```
 
-| Drawing | What it explains |
+More pictures, each on the page that explains it:
+
+| Diagram | What it shows |
 |---|---|
-| [The fleet](docs/diagrams/fleet.svg) | both machines, the radios, and the data flows between them |
-| [Inside ladybird](docs/diagrams/architecture.svg) | machine → Debian → containers, GPU access and storage |
-| [Network topology](docs/diagrams/network.svg) | home LAN, Tailscale and the camera segment |
-| [Rack elevation](docs/diagrams/rack.svg) | what sits in U1–U8, and how it is powered |
-| [Camera to dashboard](docs/diagrams/camera-flow.svg) | video in, events through MQTT, alerts out |
-| [Wiring and power](docs/diagrams/wiring.svg) | which switch port goes to which patch jack |
+| [Networks](docs/architecture.md#two-networks-one-host) | home LAN, camera segment, Tailscale |
+| [Camera to dashboard](docs/architecture.md#cameras-and-detection) | video in, events out |
+| [Alerts](docs/architecture.md#zigbee-sensors-and-the-alert-tree) | what reaches the phone and the TVs |
+| [Inside ladybird](docs/diagrams/README.md#01--inside-ladybird) | every stack, by job |
+| [LLM requests and model groups](docs/snibbly.md#groups-what-evicts-what) | who calls snibbly, what evicts what |
+| [Vision pipeline](docs/vision.md#the-plan) | from camera event to searchable archive |
+| [Hermes](docs/hermes.md#architecture) | the agent, its tools and their limits |
+| [Merge to deploy](docs/ansible.md#cicd) | how a PR reaches the boxes |
+| [Rack](docs/diagrams/rack.svg) and [wiring](docs/diagrams/wiring.svg) | the physical layout |
 
-Full notes, the hardware inventory and what is still unconfirmed: [system atlas](docs/diagrams/README.md).
+Hardware inventory and what is still unconfirmed: [system atlas](docs/diagrams/README.md).
 
 ## The guides
 
