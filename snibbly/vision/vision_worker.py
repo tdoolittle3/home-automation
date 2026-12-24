@@ -275,6 +275,23 @@ def api_json(cfg, path, timeout=10):
         return json.load(r)
 
 
+def footage_url(cfg, camera, start, end):
+    """HLS address of a camera's recordings over a time range.
+
+    Never use Frigate's .../clip.mp4 for this. That endpoint pipes ffmpeg
+    through the API process without draining ffmpeg's stderr; once the pipe is
+    full the clip stops short and one of the API's 40 worker threads is lost
+    for good, and when all are gone the whole API hangs (docs/gotchas.md).
+    The HLS route is served by nginx straight from the recording files."""
+    return (f"{cfg['frigate']['base_url']}/vod/{camera}"
+            f"/start/{start:.3f}/end/{end:.3f}/master.m3u8")
+
+
+def event_url(cfg, event_id):
+    """HLS address of one event's footage; see footage_url for why not clip.mp4."""
+    return f"{cfg['frigate']['base_url']}/vod/event/{event_id}/master.m3u8"
+
+
 def sample_clip(url, out_dir, fps=None, keyframes_only=False, timeout=900,
                 frame_limit=None):
     """ffmpeg samples frames straight from the URL into out_dir. Returns count.
@@ -402,7 +419,7 @@ def handle_event(cfg, db, p):
             raise Retry(f"event {event_id} not in Frigate yet")
         raise
     if meta.get("has_clip"):
-        url = f"{cfg['frigate']['base_url']}/api/events/{event_id}/clip.mp4"
+        url = event_url(cfg, event_id)
         keyframes = False
     else:
         # detect-only event, or clip not assembled: sample the recordings range
@@ -410,8 +427,7 @@ def handle_event(cfg, db, p):
         end = p.get("end_ts") or start + 10
         if time.time() - end < 120:
             raise Retry(f"event {event_id} has no clip yet")
-        url = (f"{cfg['frigate']['base_url']}/api/{camera}"
-               f"/start/{start:.3f}/end/{end:.3f}/clip.mp4")
+        url = footage_url(cfg, camera, start, end)
         keyframes = True
     out_dir = os.path.join(cfg["storage"]["data_dir"], "frames", "events",
                            camera, event_id)
@@ -484,8 +500,7 @@ def handle_sweep(cfg, db, p, analyzer):
     camera, start, end = p["camera"], p["start"], p["end"]
     if not wanted_camera(cfg, camera):
         return  # a chunk queued before the camera was taken out of the config
-    url = (f"{cfg['frigate']['base_url']}/api/{camera}"
-           f"/start/{start:.0f}/end/{end:.0f}/clip.mp4")
+    url = footage_url(cfg, camera, start, end)
     data_dir = cfg["storage"]["data_dir"]
     with tempfile.TemporaryDirectory(dir=os.path.join(data_dir, "tmp")) as tmp:
         try:

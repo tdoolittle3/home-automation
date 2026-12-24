@@ -101,8 +101,8 @@ library, fix the mount path.
 
 `Camera <name> stream` (group Cameras) is an HTTP monitor on `:9101/health/<camera>`. It returns
 200 only while Frigate has written that camera's footage in the last 10 minutes. For cameras
-with detection on, it also requires frames above 0 fps (`camera_fps` reads 0 when detection is
-off, as on simplicam since #128). Read it together with the existing ping monitor:
+with detection on, it also requires frames above 0 fps. (`camera_fps` still counts frames when
+detection is off: simplicam reads about 5, so `camera_fps=0.0` there is a real stream loss.) Read it together with the existing ping monitor:
 
 | ping | stream | meaning |
 |---|---|---|
