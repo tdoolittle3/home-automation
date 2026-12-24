@@ -1,0 +1,190 @@
+[
+ {
+  "spec": "dory-k4",
+  "items": [
+   {
+    "kind": "math",
+    "q": "How many permutations of 1,2,...,8 have no two adjacent entries differ",
+    "ok": true,
+    "tokens": 8055,
+    "finish": "stop",
+    "tail": "teq\\{1,\\dots,7\\}\\) has \\(k=|S|\\) and \\(r\\) runs, then the \\(k+r\\) involved values must form \\(r\\) blocks, each in \\(2\\) orders, giving \\(2^r(8-k)!\\) permutations. Inclusion-exclusion over these events gives\n\n\\[\n\\sum_{k=0}^{7}(-1)^k(8-k)!\\sum_r 2^r\\binom{k-1}{r-1}\\binom{8-k}{r}=5242.\n\\]\n\nANSWER: 5242",
+    "wall": 270.5
+   },
+   {
+    "kind": "math",
+    "q": "How many ordered pairs (a, b) of positive integers have least common m",
+    "ok": true,
+    "tokens": 2034,
+    "finish": "stop",
+    "tail": "+ 1. Since the choices for different primes are independent, the total number of ordered pairs is the product over all primes dividing 360 of (2e + 1).\n\nFor p = 2, e = 3: 2\u00b73 + 1 = 7\nFor p = 3, e = 2: 2\u00b72 + 1 = 5\nFor p = 5, e = 1: 2\u00b71 + 1 = 3\n\nMultiplying these together:\n7 \u00b7 5 \u00b7 3 = 105\n\nANSWER: 105",
+    "wall": 66.9
+   },
+   {
+    "kind": "math",
+    "q": "How many subsets of {1,2,...,14} contain no two elements that differ b",
+    "ok": true,
+    "tokens": 1310,
+    "finish": "stop",
+    "tail": "The restriction only applies within each residue class mod 3. The graph splits into paths:\n\n- {1,4,7,10,13}: P5, with 13 independent sets\n- {2,5,8,11,14}: P5, with 13 independent sets\n- {3,6,9,12}: P4, with 8 independent sets\n\nSo the total is \\(13\\cdot 13\\cdot 8 = 1352\\).\n\nANSWER: 1352",
+    "wall": 42.9
+   },
+   {
+    "kind": "math",
+    "q": "What are the last three digits of 7^(7^7)? Answer with the number.\n\nEn",
+    "ok": true,
+    "tokens": 3871,
+    "finish": "stop",
+    "tail": "343\nANSWER: 343",
+    "wall": 127.6
+   },
+   {
+    "kind": "math",
+    "q": "In how many ways can 200 cents be made from coins of 1, 5, 10, 25 and ",
+    "ok": true,
+    "tokens": 7421,
+    "finish": "stop",
+    "tail": "): \\(R=30\\), sum \\(f(30)+f(25)+f(20)+f(15)+f(10)+f(5)+f(0) = 680\\)\n- \\(d=2\\): \\(R=20\\), sum \\(f(20)+f(15)+f(10)+f(5)+f(0) = 242\\)\n- \\(d=3\\): \\(R=10\\), sum \\(f(10)+f(5)+f(0) = 49\\)\n- \\(d=4\\): \\(R=0\\), sum \\(f(0) = 1\\)\n\nAdding these contributions:\n\n\\[\n1463 + 680 + 242 + 49 + 1 = 2435.\n\\]\n\nANSWER: 2435",
+    "wall": 247.2
+   },
+   {
+    "kind": "math",
+    "q": "A fair coin is flipped until the pattern H,T,H,H appears in consecutiv",
+    "ok": true,
+    "tokens": 5031,
+    "finish": "stop",
+    "tail": " has length \\(i\\), with \\(E_4=0\\). The transition equations are\n\n\\[\n\\begin{aligned}\nE_0&=1+\\tfrac12E_1+\\tfrac12E_0,\\\\\nE_1&=1+\\tfrac12E_1+\\tfrac12E_2,\\\\\nE_2&=1+\\tfrac12E_3+\\tfrac12E_0,\\\\\nE_3&=1+\\tfrac12E_2.\n\\end{aligned}\n\\]\n\nSolving gives \\(E_2=14\\), \\(E_1=16\\), \\(E_3=8\\), and \\(E_0=18\\).\n\nANSWER: 18",
+    "wall": 166.6
+   },
+   {
+    "kind": "code",
+    "q": "Write a Python function `calc(s: str)` that evaluates a program of `;`",
+    "ok": false,
+    "tokens": 10268,
+    "finish": "stop",
+    "tail": "ens) >= 2 and tokens[1] == '=':\n            name = tokens[0]\n            parser.pos = 2\n            val = parser.parse_expression()\n            ns[name] = val\n            last_value = val\n        else:\n            val = parser.parse_expression()\n            last_value = val\n    return last_value\n```",
+    "wall": 347.4
+   },
+   {
+    "kind": "code",
+    "q": "Write a Python function `schedule(tasks: dict[str, tuple[int, list[str",
+    "ok": true,
+    "tokens": 6606,
+    "finish": "stop",
+    "tail": "y == 0: task finishes\n            task = data\n            for dep in dependents.get(task, []):\n                remaining[dep] -= 1\n                if remaining[dep] == 0:\n                    heapq.heappush(ready, dep)\n\n    if len(completed) != total_tasks:\n        return -1\n    return max_finish\n```",
+    "wall": 220.9
+   },
+   {
+    "kind": "code",
+    "q": "Write a Python function `glob_match(p: str, s: str) -> bool` matching ",
+    "ok": false,
+    "tokens": 12000,
+    "finish": "length",
+    "tail": "",
+    "wall": 407.6
+   },
+   {
+    "kind": "fact",
+    "q": "Which element has atomic number 74? Answer with the name.\n\nEnd your re",
+    "ok": true,
+    "tokens": 1423,
+    "finish": "stop",
+    "tail": "Tungsten\nANSWER: Tungsten",
+    "wall": 46.8
+   },
+   {
+    "kind": "fact",
+    "q": "In what year did the Peace of Westphalia end the Thirty Years' War?\n\nE",
+    "ok": true,
+    "tokens": 626,
+    "finish": "stop",
+    "tail": "The Peace of Westphalia ended the Thirty Years' War in 1648.\n\nANSWER: 1648",
+    "wall": 20.6
+   },
+   {
+    "kind": "fact",
+    "q": "What is the default TCP port of an MQTT broker WITHOUT TLS?\n\nEnd your ",
+    "ok": true,
+    "tokens": 287,
+    "finish": "stop",
+    "tail": "The default TCP port for an MQTT broker without TLS is 1883. (With TLS, the common default is 8883.)\n\nANSWER: 1883",
+    "wall": 9.5
+   },
+   {
+    "kind": "fact",
+    "q": "What is the capital city of Kazakhstan? Answer with the city's current",
+    "ok": true,
+    "tokens": 835,
+    "finish": "stop",
+    "tail": "ANSWER: Astana",
+    "wall": 27.4
+   },
+   {
+    "kind": "agent",
+    "q": "Which room is the coldest right now, and what is its temperature?",
+    "ok": true,
+    "tokens": 741,
+    "calls": 9,
+    "changed": {},
+    "tail": "The coldest room right now is the **garage**, with a temperature of **41.5**.",
+    "wall": 26.3
+   },
+   {
+    "kind": "agent",
+    "q": "Turn off every light that is currently on, and change nothing else. Th",
+    "ok": true,
+    "tokens": 696,
+    "calls": 11,
+    "changed": {
+     "light.k1": "off",
+     "light.g1": "off"
+    },
+    "tail": "I turned off the following lights that were currently on:\n\n- light.k1 (in the kitchen)\n- light.g1 (in the garage)\n\nNo other lights were changed.",
+    "wall": 24.3
+   },
+   {
+    "kind": "agent",
+    "q": "If the office is below 67 degrees, turn on the heater there. If the ga",
+    "ok": true,
+    "tokens": 733,
+    "calls": 7,
+    "changed": {
+     "cover.g_door": "closed",
+     "switch.o_heater": "on"
+    },
+    "tail": "I've checked the conditions and taken the appropriate actions:\n\n1. **Office temperature**: The office is at 66.0\u00b0F, which is below 67\u00b0F. I turned on the heater in the office.\n\n2. **Garage door**: The garage door was open. I closed it.\n\nBoth actions have been completed successfully.",
+    "wall": 25.1
+   },
+   {
+    "kind": "agent",
+    "q": "Did a package get delivered today? If so, at what time and on which ca",
+    "ok": true,
+    "tokens": 912,
+    "calls": 7,
+    "changed": {},
+    "tail": "Yes, a package was delivered today. According to the porch camera, at 13:05, a courier in brown left a large box.",
+    "wall": 31.1
+   },
+   {
+    "kind": "agent",
+    "q": "How many lights are on in the whole house? Just check, don't change an",
+    "ok": true,
+    "tokens": 1140,
+    "calls": 9,
+    "changed": {},
+    "tail": "I checked all light entities in the house. Currently, 2 lights are on. ANSWER: 2",
+    "wall": 38.8
+   },
+   {
+    "kind": "agent",
+    "q": "Is the basement freezer running? Check, and tell me if you cannot find",
+    "ok": true,
+    "tokens": 363,
+    "calls": 1,
+    "changed": {},
+    "tail": "I checked the available rooms in the house, and there is no basement listed. The rooms are: kitchen, garage, office, and bedroom. Since there is no basement, I cannot find the basement freezer.",
+    "wall": 12.2
+   }
+  ]
+ }
+]

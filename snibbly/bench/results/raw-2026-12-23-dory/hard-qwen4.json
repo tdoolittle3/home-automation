@@ -1,0 +1,190 @@
+[
+ {
+  "spec": "qwen4-35b@low",
+  "items": [
+   {
+    "kind": "math",
+    "q": "How many permutations of 1,2,...,8 have no two adjacent entries differ",
+    "ok": true,
+    "tokens": 2863,
+    "finish": "stop",
+    "tail": "\n| 5 | $3\\cdot2+4\\cdot3\\cdot4+6\\cdot8=102$ | $6$ | $-612$ |\n| 6 | $2\\cdot2+5\\cdot4=24$ | $2$ | $+48$ |\n| 7 | $1\\cdot2=2$ | $1$ | $-2$ |\n\n## Total\n\n$$40320-70560+51840-20400+4608-612+48-2 = 5242$$\n\n(This matches Hertzsprung's problem, OEIS A002464: $1, 0, 0, 2, 14, 90, 646, 5242,\\dots$)\n\nANSWER: 5242",
+    "wall": 126.2
+   },
+   {
+    "kind": "math",
+    "q": "How many ordered pairs (a, b) of positive integers have least common m",
+    "ok": true,
+    "tokens": 459,
+    "finish": "stop",
+    "tail": " any of $e+1$ values,\n- $y = e$, $x$ any of $e+1$ values,\n- minus the double-counted case $x = y = e$.\n\nSo there are $2(e+1) - 1 = 2e+1$ such pairs.\n\n- For $p=2$, $e=3$: $2(3)+1 = 7$\n- For $p=3$, $e=2$: $2(2)+1 = 5$\n- For $p=5$, $e=1$: $2(1)+1 = 3$\n\n## Total\n\n$$7 \\cdot 5 \\cdot 3 = 105$$\n\nANSWER: 105",
+    "wall": 18.0
+   },
+   {
+    "kind": "math",
+    "q": "How many subsets of {1,2,...,14} contain no two elements that differ b",
+    "ok": true,
+    "tokens": 535,
+    "finish": "stop",
+    "tail": "bonacci number $F_{n+2}$ (with $F_1=F_2=1$).\n\n## Counting\n\n- Chain of 5: $F_7 = 13$\n- Chain of 5: $F_7 = 13$\n- Chain of 4: $F_6 = 8$\n\n(Check for $n=4$: independent sets in a 4-path = 8 \u2713)\n\nSince the three chains are independent of each other, multiply:\n\n$$13 \\times 13 \\times 8 = 1352$$\n\nANSWER: 1352",
+    "wall": 20.3
+   },
+   {
+    "kind": "math",
+    "q": "What are the last three digits of 7^(7^7)? Answer with the number.\n\nEn",
+    "ok": true,
+    "tokens": 608,
+    "finish": "stop",
+    "tail": "\\equiv 57$, $7^{10} \\equiv 57^2 = 3249 \\equiv -1$. So the order is 20.\n\nThus the order of 7 mod 1000 is $\\text{lcm}(2,20) = 20$.\n\n**Reduce the exponent mod 20.**\n\n$$823543 = 20\\cdot 41177 + 3 \\implies 823543 \\equiv 3 \\pmod{20}$$\n\n**Compute.**\n\n$$7^{823543} \\equiv 7^3 = 343 \\pmod{1000}$$\n\nANSWER: 343",
+    "wall": 22.4
+   },
+   {
+    "kind": "math",
+    "q": "In how many ways can 200 cents be made from coins of 1, 5, 10, 25 and ",
+    "ok": true,
+    "tokens": 8515,
+    "finish": "stop",
+    "tail": "0$):\n$$256+182+121+72+36+12+1 = 680$$\n\n**$e=2$** ($R = 20,15,10,5,0$):\n$$121+72+36+12+1 = 242$$\n\n**$e=3$** ($R = 10,5,0$):\n$$36+12+1 = 49$$\n\n**$e=4$** ($R=0$): $1$\n\n## Total\n\n$$1463 + 680 + 242 + 49 + 1 = 2435$$\n\n*(Check: the same method gives 292 ways for 100 cents, the known value.)*\n\nANSWER: 2435",
+    "wall": 305.3
+   },
+   {
+    "kind": "math",
+    "q": "A fair coin is flipped until the pattern H,T,H,H appears in consecutiv",
+    "ok": true,
+    "tokens": 2067,
+    "finish": "stop",
+    "tail": "ac13 E_0 = 6 \\quad\\Rightarrow\\quad E_0 = 18$$\n\n## Check via the correlation (Conway) formula\n\nSum $2^k$ over all $k$ where the length-$k$ prefix equals the length-$k$ suffix:\n\n- $k=4$: HTHH \u2713 \u2192 $16$\n- $k=3$: HTH vs THH \u2717\n- $k=2$: HT vs TH \u2717\n- $k=1$: H vs H \u2713 \u2192 $2$\n\nTotal: $16 + 2 = 18$ \u2713\n\nANSWER: 18",
+    "wall": 75.4
+   },
+   {
+    "kind": "code",
+    "q": "Write a Python function `calc(s: str)` that evaluates a program of `;`",
+    "ok": true,
+    "tokens": 1790,
+    "finish": "stop",
+    "tail": "nt:\n            lhs, rhs = statement.split('=', 1)\n            lhs = lhs.strip()\n            if is_name(lhs):\n                name = lhs\n                statement = rhs.strip()\n        result = evaluate(statement, env)\n        if name is not None:\n            env[name] = result\n    return result\n```",
+    "wall": 66.8
+   },
+   {
+    "kind": "code",
+    "q": "Write a Python function `schedule(tasks: dict[str, tuple[int, list[str",
+    "ok": false,
+    "tokens": 1493,
+    "finish": "stop",
+    "tail": "ment a worker frees up\n        candidates = sorted(ready(now))       # more may have unblocked at `now`\n        name = candidates[0]\n        end = now + tasks[name][0]\n        finish[name] = end\n        remaining.discard(name)\n        heapq.heappush(free_at, end)\n\n    return max(finish.values())\n```",
+    "wall": 55.6
+   },
+   {
+    "kind": "code",
+    "q": "Write a Python function `glob_match(p: str, s: str) -> bool` matching ",
+    "ok": true,
+    "tokens": 5102,
+    "finish": "stop",
+    "tail": "      ti += 1\n                    adv = True\n        if not adv:\n            if star >= 0 and star_si < m and (toks[star][0] == 'dstar' or s[star_si] != '/'):\n                star_si += 1\n                si = star_si\n                ti = star + 1\n                continue\n            return False\n```",
+    "wall": 185.5
+   },
+   {
+    "kind": "fact",
+    "q": "Which element has atomic number 74? Answer with the name.\n\nEnd your re",
+    "ok": true,
+    "tokens": 93,
+    "finish": "stop",
+    "tail": "to the element **tungsten**, symbol W (from its historical Latin name, *wolfram*). It's a dense, silvery-white transition metal known for having the highest melting point of all metals (about 3,422 \u00b0C), which makes it useful in light bulb filaments, cutting tools, and heavy alloys.\n\nANSWER: Tungsten",
+    "wall": 4.2
+   },
+   {
+    "kind": "fact",
+    "q": "In what year did the Peace of Westphalia end the Thirty Years' War?\n\nE",
+    "ok": true,
+    "tokens": 139,
+    "finish": "stop",
+    "tail": "broader Peace of Augsburg negotiations. The settlement reshaped the political map of Central Europe, recognized the sovereignty of the German princes, confirmed the independence of the Dutch Republic and Switzerland, and granted greater religious tolerance within the Holy Roman Empire.\n\nANSWER: 1648",
+    "wall": 6.0
+   },
+   {
+    "kind": "fact",
+    "q": "What is the default TCP port of an MQTT broker WITHOUT TLS?\n\nEnd your ",
+    "ok": true,
+    "tokens": 113,
+    "finish": "stop",
+    "tail": "MQTT brokers listen on **port 1883** for plain (unencrypted) TCP connections. The secure alternative, MQTT over TLS/SSL, uses port 8883. (Other variants: 8883 for MQTTS, and WebSockets typically use 80/443 or 8000/8001.)\n\nANSWER: 1883",
+    "wall": 5.0
+   },
+   {
+    "kind": "fact",
+    "q": "What is the capital city of Kazakhstan? Answer with the city's current",
+    "ok": true,
+    "tokens": 78,
+    "finish": "stop",
+    "tail": "The capital of Kazakhstan is **Astana**. The city was renamed Nur-Sultan in 2019 in honor of former president Nursultan Nazarbayev, but in September 2022 the name was changed back to Astana.",
+    "wall": 3.6
+   },
+   {
+    "kind": "agent",
+    "q": "Which room is the coldest right now, and what is its temperature?",
+    "ok": true,
+    "tokens": 390,
+    "calls": 9,
+    "changed": {},
+    "tail": "en: 70.2\u00b0F\n- Bedroom: 68.4\u00b0F\n- Office: 66.0\u00b0F\n- Garage: 41.5\u00b0F\n\nThe garage is dramatically colder than the rest of the house \u2014 it has a garage door cover (`cover.g_door`) that may be open, and there's no heater switch in that room (only the office has one). Want me to check or close the garage door?",
+    "wall": 19.6
+   },
+   {
+    "kind": "agent",
+    "q": "Turn off every light that is currently on, and change nothing else. Th",
+    "ok": true,
+    "tokens": 527,
+    "calls": 11,
+    "changed": {
+     "light.k1": "off",
+     "light.g1": "off"
+    },
+    "tail": " on)\n- `light.g1` \u2014 garage (was on)\n\n**Already off, left untouched (2):**\n- `light.o1` \u2014 office\n- `light.b1` \u2014 bedroom\n\nI also left the other non-light entities alone as instructed: the garage door cover (`cover.g_door`), the office heater switch (`switch.o_heater`), and all the temperature sensors.",
+    "wall": 22.4
+   },
+   {
+    "kind": "agent",
+    "q": "If the office is below 67 degrees, turn on the heater there. If the ga",
+    "ok": true,
+    "tokens": 292,
+    "calls": 7,
+    "changed": {
+     "cover.g_door": "closed",
+     "switch.o_heater": "on"
+    },
+    "tail": "Done \u2014 both conditions were met:\n\n- **Office**: temperature was 66\u00b0F (below 67\u00b0F), so I turned on the office heater.\n- **Garage**: the garage door was open, so I closed it.",
+    "wall": 13.5
+   },
+   {
+    "kind": "agent",
+    "q": "Did a package get delivered today? If so, at what time and on which ca",
+    "ok": true,
+    "tokens": 333,
+    "calls": 5,
+    "changed": {},
+    "tail": ")\n- **Porch:** 09:40 person (mail carrier dropping letters \u2014 that's mail, not a package)\n\nNote the 13:07 driveway car event is two minutes after the porch delivery, so it may well be the courier's vehicle, but the event itself is only labeled \"car\" \u2014 I didn't find a description confirming that link.",
+    "wall": 14.5
+   },
+   {
+    "kind": "agent",
+    "q": "How many lights are on in the whole house? Just check, don't change an",
+    "ok": true,
+    "tokens": 320,
+    "calls": 9,
+    "changed": {},
+    "tail": "I checked all four rooms (read-only, nothing changed):\n\n- **Kitchen** \u2014 light.k1: **on**\n- **Garage** \u2014 light.g1: **on**\n- **Office** \u2014 light.o1: off\n- **Bedroom** \u2014 light.b1: off\n\nANSWER: 2",
+    "wall": 14.5
+   },
+   {
+    "kind": "agent",
+    "q": "Is the basement freezer running? Check, and tell me if you cannot find",
+    "ok": true,
+    "tokens": 336,
+    "calls": 5,
+    "changed": {},
+    "tail": "s no freezer entity anywhere. The closest things I found are temperature sensors (kitchen, garage, office, bedroom) and a garage door cover, but nothing that tracks a freezer's status.\n\nIf the freezer is monitored under a different name or in a system I can't access, let me know and I'll look again.",
+    "wall": 14.4
+   }
+  ]
+ }
+]
