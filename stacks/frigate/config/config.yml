@@ -152,6 +152,12 @@ cameras:
   # detect role stays on the input because Frigate requires one per camera.
   simplicam:
     ffmpeg:
+      # Software decode, on purpose. This camera is on Wi-Fi and its stream arrives
+      # damaged now and then. VAAPI exits on the first bad frame ("Failed to sync
+      # surface ... internal decoding error"), and because one ffmpeg feeds both
+      # detect and record, that stopped the recording too. The software decoder logs
+      # the bad frame and carries on (about 6% of one core). See docs/gotchas.md.
+      hwaccel_args: []
       inputs:
         - path: rtsp://127.0.0.1:8554/simplicam
           input_args: preset-rtsp-restream

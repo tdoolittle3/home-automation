@@ -41,6 +41,10 @@ this file applies to it:
 * **go2rtc uses its `ffmpeg:` source for it**, not the native RTSP client. The camera's SDP marks
   the H.264 track `a=sendonly`, and go2rtc 1.9.10's native client drops that track and restreams
   audio only.
+* **It shares a crowded 2.4 GHz channel with snibbly.** On 2026-12-24 both were on channel 11 of
+  the same access point, measured 92% busy, and most stream drops came while snibbly was pulling
+  footage and pings to the camera had gone from 2 ms to over 1 s. Getting snibbly onto Ethernet
+  (or 5 GHz) is the fix; the camera itself has a good signal (-57 dBm).
 * **Privacy shutter:** with it closed, the frames are black. That is normal, and zero events from
   this camera does not prove nothing happened.
   It is `switch.simplicam_shutter` in Home Assistant (on = open) and a toggle in the dashboard's

@@ -35,7 +35,8 @@ flowchart LR
 Two ingest paths feed one database, each event marked by source:
 
 * **Fast path** — subscribe to `frigate/events` on ladybird's Mosquitto; on event end, pull the
-  full-resolution clip (`http://192.168.0.13:5000/api/events/<id>/clip.mp4` — the record stream:
+  full-resolution clip (HLS, `http://192.168.0.13:5000/vod/event/<id>/master.m3u8`, never `clip.mp4`:
+  [why](gotchas.md#frigate) — the record stream:
   driveway 2688×1520 H.265, backyard 2MP; snapshots are detect-stream res and not worth
   analyzing) and sample frames densely around the event — 2 fps, capped at
   `[events] max_frames` (120) per event. Frigate holds an event open for as long as a parked
@@ -109,7 +110,8 @@ Operational facts that bit once already:
 
 * **Snibbly is on WiFi** (`wlo1`; `eno2` is unplugged). The 2026-10-20 evening "outage" — box
   unreachable for hours, no crash evidence — was almost certainly a wireless drop, and the sweep
-  streams gigabytes per hour over that link. Cable it.
+  streams gigabytes per hour over that link. Cable it. It also crowds out the SimpliCam, which is
+  on the same 2.4 GHz channel ([cameras.md](cameras.md#simplicam-not-dahua)).
 * The worker's `:8098` health endpoint answers locally but snibbly's **ufw blocks it from the
   LAN**. Before pointing Kuma at it:
   `sudo ufw allow from 192.168.0.0/24 to any port 8098 proto tcp comment "vision-worker health"`
