@@ -25,6 +25,11 @@ services:
       FRIGATE_BASE_URL: http://192.168.0.13:5000
       JELLYFIN_BASE_URL: http://192.168.0.13:8096
       UPTIME_KUMA_BASE_URL: http://192.168.0.13:3001
+      # Monitoring panel (docs/monitoring.md): recording coverage, host health,
+      # recent problems. Prometheus is required for the panel; Loki only adds
+      # the error-log counts.
+      PROMETHEUS_BASE_URL: http://192.168.0.13:9090
+      LOKI_BASE_URL: http://192.168.0.13:3100
       # Meshtastic panel (docs/meshtastic.md). None of these are secrets - the
       # JSON topics are plaintext on the LAN-only broker anyway. CHANNEL is the
       # channel NAME (an uplink topic segment), CHANNEL_INDEX the numeric index

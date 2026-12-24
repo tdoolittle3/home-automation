@@ -9,8 +9,8 @@
 # Frigate's internal logs. snibbly's Alloy pushes to Loki on :3100.
 #
 # Only Grafana publishes a LAN port (:3002 — :3000 is taken by media).
-# Prometheus (:9090) is bound to loopback for ad-hoc curl; Grafana reaches it
-# on the compose network. Loki publishes :3100 for snibbly's pushes (LAN,
+# Prometheus (:9090) listens on the LAN IP for the home dashboard's panel;
+# Grafana reaches it on the compose network. Loki publishes :3100 for snibbly's pushes (LAN,
 # no auth — home-lab trade-off). Exporters publish nothing; snibbly's exporters are
 # scraped over the LAN (ufw-limited to ladybird, see snibbly/stacks/monitor).
 
@@ -29,7 +29,10 @@ services:
       - ./prometheus:/etc/prometheus:ro
       - ./prometheus-data:/prometheus
     ports:
-      - "127.0.0.1:9090:9090"
+      # LAN, not loopback: the home dashboard (bridge network, home-dashboard
+      # monitoring panel) queries it at 192.168.0.13:9090. Read-only API, no
+      # auth - same LAN exposure as Kuma and Loki.
+      - "192.168.0.13:9090:9090"
 
   grafana:
     container_name: grafana
