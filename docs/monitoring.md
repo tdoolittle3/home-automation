@@ -7,7 +7,7 @@ per-camera frame rate, and a **recording-coverage timeline** showing which camer
 | What | Where |
 |---|---|
 | Grafana (dashboards; anonymous read-only, admin to edit) | `http://192.168.0.13:3002` |
-| Prometheus (ad-hoc queries, loopback only) | `ssh ladybird curl -s localhost:9090/api/v1/query?query=up` |
+| Prometheus (queries; LAN, read by the home dashboard) | `http://192.168.0.13:9090` |
 | Loki (logs; Grafana is the way in) | `http://192.168.0.13:3100` (push API; snibbly ships here) |
 | Frigate exporter (metrics + per-camera health) | `http://192.168.0.13:9101/metrics`, `/health/<camera>` |
 
@@ -131,6 +131,19 @@ as usual ([uptime-kuma.md](uptime-kuma.md)).
 ## Checks
 
 ```sh
-curl -s localhost:9090/api/v1/targets | jq -r '.data.activeTargets[] | "\(.health) \(.labels.job) \(.scrapeUrl)"'
+curl -s 192.168.0.13:9090/api/v1/targets | jq -r '.data.activeTargets[] | "\(.health) \(.labels.job) \(.scrapeUrl)"'
 curl -s http://192.168.0.13:9101/health/driveway
 ```
+
+## On the home dashboard
+
+The home-dashboard **Monitoring** panel (`type: "monitoring"` in its `config/dashboard.json`) shows a digest:
+- each camera's last 24 hours of recording coverage, as hourly cells in the same green/orange/red bands as the Grafana grid
+- each host's uptime, CPU, RAM and temperatures, plus snibbly's GPUs
+- recent problems: Frigate errors per camera, error-looking log lines per container, and containers that restarted twice or more
+
+Each section links to its Grafana dashboard. The dashboard server reads `PROMETHEUS_BASE_URL` and
+`LOKI_BASE_URL` (set in `stacks/dash/docker-compose.yml`) and caches the result for 60 seconds.
+
+"Hottest sensor" leaves out board Super I/O chips (`nct67xx`). On snibbly, nct6791 `temp4` is an
+unconnected input that reads 90–106 °C at idle. Grafana's Temperatures panel still shows it.

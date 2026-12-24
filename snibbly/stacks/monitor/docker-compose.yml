@@ -12,7 +12,9 @@ services:
     command:
       - --path.rootfs=/host
       - --web.listen-address=192.168.0.19:9100
-      - --collector.systemd
+      # No --collector.systemd here (ladybird has it): snibbly's AppArmor
+      # denies the container the dbus socket, so it only logged an error
+      # every scrape. Nothing reads unit states from snibbly.
       - --collector.filesystem.mount-points-exclude=^/(dev|proc|run|sys|var/lib/docker/.+|host/var/lib/docker/.+)($|/)
     volumes:
       - /:/host:ro,rslave
