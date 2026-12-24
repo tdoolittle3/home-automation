@@ -21,20 +21,16 @@ itself and runs in its sandbox, on a toolkit of geometry tools with no
 ready-made objects ([tools, not templates](#code-mode-tools-not-templates)).** See
 [Roadmap](#roadmap).
 
-```
-phone / browser ──http──▶ world container (:8770)
-  three.js renders           serves the client + vendored three/rapier
-  Rapier simulates           owns data/world.json (seeded from world.seed.json)
-  spec.js resolves  ◀─SSE──  validates with the same spec.js, pushes "changed"
-  shots ──/hit (open)──▶     in-memory HP; 0 HP → "destroyed" in world.json
-                             (GC → data/graveyard.jsonl); SSE hit/destroy
-                             /api/assets writes (bearer token), /api/describe
-                             /api/preview ──▶ world-preview container
-                                ▲             headless Chromium + SwiftShader
-                                │             renders preview.html → PNG
-Hermes ──MCP :8772──▶ worldsmith container (holds WORLD_TOKEN)
-                        └─ PNG → hermes/reports/world/ (Telegram photo)
-                        └─ PNG → vlm-8b on snibbly (critique, optional)
+```mermaid
+flowchart LR
+  you["Phone or browser<br/>three.js + Rapier"] <-->|"http, live updates"| world["world :8770<br/>validates, serves, stores"]
+  world --> data[("data/world.json<br/>graveyard.jsonl")]
+  world -->|thumbnails| prev["world-preview<br/>headless Chromium"]
+  hermes["Hermes"] -->|MCP| ws["worldsmith :8772<br/>holds the write token"]
+  ws -->|"/api/assets"| world
+  ws -->|draft renders| prev
+  ws -->|critique| vlm["vlm-8b on snibbly"]
+  ws -->|previews| tg["Telegram photo"]
 ```
 
 ## Why a spec and not Blender
@@ -797,20 +793,17 @@ a short Python script that computes the geometry and emits one spec.
 
 ### Code mode: build_from_code
 
-```
-Hermes (coder-30b)
-  tool_call mcp__worldsmith__build_from_code(name, code, intent, brief, place?)
-        │
-        ▼
-  worldsmith ── saves gen/<name>.py ── static check (syntax, worldgen imports) ──┐
-        │  POST /run {name, code, timeout_s}   (internal network "worldgen")     │ refused: fix-it
-        ▼                                                                         │ errors, nothing runs
-  worldgen-runner: python3 <job>/<name>.py, toolkit ro, WORLDGEN_OUT=<job>/out
-        │  -> {spec_json} | {error, trimmed traceback, line}
-        ▼
-  worldsmith: gen/<name>.spec.json -> validate (+ anti-copy) -> contact sheet -> vlm-8b score
-        └─ place=true and score >= 5 (or force): POST /api/assets (or PUT for its own name)
-  <- compact text: BUILT/FAILED line, MEDIA:... line, critique, next step
+```mermaid
+flowchart TD
+  h["Hermes calls<br/>build_from_code"] --> chk{"worldsmith:<br/>static check"}
+  chk -->|refused| fix["Fix-it errors<br/>back to Hermes"]
+  chk -->|passes| run["worldgen-runner<br/>runs the script, isolated"]
+  run -->|traceback| fix
+  run -->|spec| val{"Validate +<br/>anti-copy"}
+  val -->|fails| fix
+  val -->|passes| sheet["Contact sheet,<br/>vlm-8b score"]
+  sheet -->|"place=true and score 5+, or force"| placed["Placed in the world"]
+  sheet -->|otherwise| next["Preview, critique<br/>and next step to Hermes"]
 ```
 
 **Why** (2026-11 diagnosis of the live code-mode evals, 0/2 at 720 s and a
@@ -880,15 +873,19 @@ a fake runner, world and VLM.
 
 ### The file flow (older, still supported)
 
-```
-Hermes (coder-30b)                     sandbox container (terminal.backend: docker)
-  terminal: script at /reports/world/gen/x.py, python3 /reports/world/gen/x.py
-                                           imports worldgen from /opt/data/skills/... (ro)
-                                           spec.write() -> /reports/world/gen/x.spec.json (+ x.py kept)
-  mcp__worldsmith__preview_from_file("x") ─▶ worldsmith reads /previews/gen/x.spec.json
-                                           (same host dir: /opt/stacks/hermes/reports/world/gen)
-                                           validate -> contact sheet -> vlm-8b score
-  mcp__worldsmith__place_from_file("x")  ─▶  POST /api/assets (blob storage for the bulk data)
+```mermaid
+sequenceDiagram
+  participant H as Hermes
+  participant S as Sandbox container
+  participant W as worldsmith
+  participant A as World API
+  H->>S: write and run gen/x.py
+  S->>S: toolkit writes gen/x.spec.json
+  H->>W: preview_from_file("x")
+  W->>W: validate, contact sheet, vlm-8b score
+  W-->>H: preview and critique
+  H->>W: place_from_file("x")
+  W->>A: POST /api/assets
 ```
 
 **The toolkit** lives in the skill:

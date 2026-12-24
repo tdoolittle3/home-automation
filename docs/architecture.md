@@ -3,8 +3,8 @@
 The design decisions behind the running system, and why they are the way they are. For the
 picture-book version see the [system atlas](diagrams/README.md); for rebuilding it, see
 [rebuild.md](rebuild.md). This guide covers **ladybird** and how the other boxes hang off it;
-the LLM box has its own guide ([snibbly.md](snibbly.md)), and the multi-machine picture is the
-atlas's [fleet view](diagrams/fleet.svg).
+the LLM box has its own guide ([snibbly.md](snibbly.md)), and the multi-machine picture is in
+the [README](../README.md#the-shape-of-it).
 
 ---
 
@@ -28,7 +28,27 @@ rather than a reconfiguration.
 
 Two *physical* networks, and ladybird is the only thing on both.
 
-![Home LAN and Tailscale access alongside the dedicated PoE camera network.](diagrams/network.svg)
+```mermaid
+flowchart LR
+  remote["Remote devices"] -. Tailscale .-> lb
+  net(("Internet")) --- router["N600 router<br/>192.168.0.1"]
+  subgraph lan["Home LAN — 192.168.0.0/24"]
+    router
+    snib["snibbly<br/>192.168.0.19, Wi-Fi"]
+    heltec["Meshtastic node<br/>192.168.0.16, Wi-Fi"]
+    simpli["SimpliCam, indoor<br/>192.168.0.26, Wi-Fi"]
+    clients["Phones, TVs, laptops"]
+  end
+  router --- snib & heltec & simpli & clients
+  router ---|enp44s0| lb["ladybird<br/>192.168.0.13<br/>DNS for the whole house"]
+  subgraph cam["Camera segment — 10.10.10.0/24, no gateway"]
+    sw["PoE switch"]
+    drive["Driveway<br/>10.10.10.201"]
+    back["Backyard<br/>10.10.10.202"]
+    sw --- drive & back
+  end
+  lb ---|"enp45s0<br/>10.10.10.50"| sw
+```
 
 - **Home LAN — `192.168.0.0/24`**, on `enp44s0`. The N600 router connects directly to this NIC.
 - **Camera segment — `10.10.10.0/24`**, on `enp45s0`, through patch 5 to port 5 of the PoE switch.
@@ -72,7 +92,19 @@ Read [dns.md](dns.md) before restarting anything in that stack.
 
 ## Cameras and detection
 
-![Video and MQTT event flow from cameras through Frigate and Home Assistant to the dashboard.](diagrams/camera-flow.svg)
+```mermaid
+flowchart LR
+  out["Driveway and backyard<br/>main + detect streams"] --> go
+  simpli["SimpliCam<br/>one stream"] --> go
+  subgraph frigate["Frigate"]
+    go["go2rtc"] -->|every camera| rec["Recordings"]
+    go -->|outdoor cameras only| det["Object detection<br/>Intel iGPU, OpenVINO"]
+  end
+  det -->|events| mqtt["Mosquitto"]
+  mqtt --> ha["Home Assistant"] --> dash["Dashboard"]
+  mqtt -->|events| vision["Vision pipeline<br/>on snibbly"]
+  rec -->|clips| vision
+```
 
 Object detection runs on the Intel iGPU via OpenVINO (`ssdlite_mobilenet_v2`) at roughly 10 ms per
 inference; Frigate decodes with VAAPI. Streams are split by job, because detecting on a 4MP stream
@@ -112,6 +144,17 @@ days-only. See [known-gaps.md](known-gaps.md).
 ---
 
 ## Zigbee sensors and the alert tree
+
+```mermaid
+flowchart LR
+  zig["Doors, garage tilt,<br/>sink leak sensor"] --> ha["Home Assistant<br/>automations"]
+  cams["Frigate:<br/>person events"] --> ha
+  ha --> cloud["ntfy.sh"] --> phone["Phone"]
+  ha --> lan["LAN ntfy :8090"] --> tv["Fire TV banners"]
+  guards["Guard timers:<br/>disk, UPS, Frigate"] -->|heartbeat| kuma["Uptime Kuma"]
+  svc["Services and hosts"] -->|checks| kuma
+  kuma --> cloud
+```
 
 A Zigbee coordinator on ladybird's USB, managed by **ZHA inside Home Assistant** (configured through
 the UI, so there is little yaml to track). On the network: two door sensors (front door, sun-room
@@ -159,6 +202,7 @@ carved out for the camera vision pipeline. What crosses between the two:
 | snibbly: vision worker | ladybird Mosquitto `:1883`, Frigate `:5000` | events, clips, recordings |
 | ladybird: Uptime Kuma, Prometheus | snibbly services and exporters | health checks, metrics |
 | snibbly: disk guard | ladybird Uptime Kuma `:3001` | push heartbeat |
+| snibbly: Alloy | ladybird Loki `:3100` | logs |
 | ladybird: nightly backups | snibbly over ssh | Immich and Vaultwarden copies |
 
 Details: [snibbly.md](snibbly.md), [langfuse.md](langfuse.md), [vision.md](vision.md).
@@ -197,7 +241,7 @@ stacks/          -> deploys to /opt/stacks on the server
   media/         Jellyfin + the iptv-org EPG grabber (epg/channels.xml is its channel list)
   mesh/          Meshtastic CLI wrapper (profile-gated; the node itself is hardware - docs/meshtastic.md)
   n8n/           workflow automation + workflow definitions
-  monitor/       Prometheus + Grafana + exporters (history; docs/monitoring.md)
+  monitor/       Prometheus + Loki + Grafana + exporters (history and logs; docs/monitoring.md)
   net/           Uptime Kuma, the storage/UPS/Frigate guards, the IPTV playlist builder
                  (kuma-monitors.yml defines the monitor set)
   ntfy/          LAN alert bus for the TVs (docs/tv-fleet.md)
@@ -220,7 +264,7 @@ snibbly/         -> the LLM box's mirror of the same idea (docs/snibbly.md)
   blackbox/      freeze flight recorder (docs/snibbly.md)
   disk-guard/    disk alert (docs/snibbly.md)
 docs/            these guides
-  diagrams/      system atlas: editable SVG diagrams, rack inventory and evidence notes
+  diagrams/      system atlas: stack map, rack and wiring drawings, hardware inventory
 ```
 
 Two configs rewrite themselves on the server — Frigate's `config.yml` and AdGuard's

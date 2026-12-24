@@ -21,6 +21,17 @@ two outdoor cameras are covered; the indoor `simplicam` is left out on purpose.
 | 3 | Web view: event browser, entity pages, tag management (FastAPI + htmx, on snibbly) | **done** |
 | 4 | Kuma monitor, backfill, ops polish | — |
 
+```mermaid
+flowchart LR
+  ev["Fast path:<br/>Frigate events"] --> worker["vision-worker<br/>samples frames"]
+  sweep["Sweep path:<br/>continuous recordings"] --> worker
+  worker --> an["Analyzer, GPU 1<br/>YOLO + CLIP"]
+  an --> db[("SQLite<br/>events, entities, tags")]
+  db <--> cap["vision-captioner<br/>vlm-8b, GPU 0"]
+  db --> web["vision-web :8099"]
+  db --> mcp["vision-mcp :8097"] --> hermes["Hermes"]
+```
+
 Two ingest paths feed one database, each event marked by source:
 
 * **Fast path** — subscribe to `frigate/events` on ladybird's Mosquitto; on event end, pull the

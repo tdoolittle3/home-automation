@@ -10,16 +10,16 @@ Stack files: `stacks/hermes/`. This doc is the deploy walkthrough.
 
 ## Architecture
 
-```
-  you (Telegram / dashboard)
-        │
-        ▼
-  Hermes gateway  ──────────────►  Home Assistant (.13:8123)   [tools execute here, on ladybird]
-  (ladybird, this stack)           scoped service-restart, etc.
-        │
-        │  OpenAI /v1/chat/completions
-        ▼
-  litellm (snibbly .19:8080) ─► llama-swap ─► qwen4-35b   [inference + Langfuse trace]
+```mermaid
+flowchart TB
+  you["You: Telegram or dashboard"] --> gw["Hermes gateway, on ladybird"]
+  gw -->|model calls| lite["LiteLLM<br/>on snibbly"]
+  gw -->|limited user| ha["Home<br/>Assistant"]
+  gw -->|shell| box["Docker<br/>sandbox"]
+  gw -->|MCP| mcp["vision-mcp: camera archive<br/>worldsmith: 3D world<br/>imagesmith: pictures<br/>portfolio-advisor"]
+  lite --> swap["llama-swap: loaded<br/>model, else qwen4-35b"]
+  lite -.->|traces| lf["Langfuse"]
+  box -->|read-only| logs["Radio logs,<br/>Frigate incidents"]
 ```
 
 The **brain** is snibbly (`qwen4-35b` at 64k context unless another model is loaded). The **loop and the

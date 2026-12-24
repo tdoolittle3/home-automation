@@ -42,14 +42,11 @@ bootstrap key is the floor.
    - on each box at `/root/.age/keys.txt` (mode 600) so converge and the boot
      unit can decrypt non-interactively.
 
-```
- repo:  stacks/<x>/.env.sops   (encrypted, committed)
-            │  sops -d  (uses /root/.age/keys.txt)
-            ▼
- box:   /run/secrets/<x>/.env  (tmpfs — RAM only, never on disk)
-            │  compose env_file:
-            ▼
- container reads it at start
+```mermaid
+flowchart LR
+  repo["In git, encrypted<br/>stacks/x/.env.sops"] -->|"sops -d"| ram["On the box, RAM only<br/>/run/secrets/x/.env"]
+  key["age key<br/>/root/.age/keys.txt"] -.->|decrypts| ram
+  ram -->|compose env_file| c["Container reads it<br/>at start"]
 ```
 
 **Result:** encrypted sources in git + decrypted secrets only in RAM + one age

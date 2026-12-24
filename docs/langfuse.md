@@ -12,14 +12,12 @@ response, token counts, latency, and failures. Two pieces, both on snibbly:
   to `127.0.0.1:9292`. Its Langfuse callback logs each request/response pair, successes and
   failures both.
 
-```
-client (dashboard, agent-runner, curl…)
-   │  :8080, same key as always
-   ▼
-LiteLLM proxy ──────────────► Langfuse web :3000 ─► Postgres / ClickHouse /
-   │  127.0.0.1:9292              (traces)            Redis / MinIO (no LAN ports)
-   ▼
-llama-swap ─► llama-server backends (127.0.0.1:5800+)
+```mermaid
+flowchart LR
+  client["Any client<br/>dashboard, agents, curl"] -->|":8080, API key"| proxy["LiteLLM proxy"]
+  proxy --> swap["llama-swap :9292"] --> back["llama-server backends<br/>loopback, 5800+"]
+  proxy -.->|every request and reply| web["Langfuse web :3000"]
+  web --> store[("Postgres, ClickHouse,<br/>Redis, MinIO<br/>no LAN ports")]
 ```
 
 No client changed: same port, same key value, same model names (the proxy routes `*` through

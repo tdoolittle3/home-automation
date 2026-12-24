@@ -11,13 +11,17 @@ The app's own contract is `tv-app/CONTRACT.md` in the dashboard repo. This
 side relies on its provisioning intent, its topic convention and its priority
 table.
 
-```
- tv-fleet.yml ──► tv-fleet.py provision ──adb──► TV: APK, overlay, screensaver, config intent
-      │           tv-fleet-check.timer  ──adb──► TV: verify + re-apply ──► phone ntfy.sh (low)
-      │           tv-fleet-status.service ─adb─► TV: focus + media_session ──► MQTT ──► HA sensors
-      ▼
- HA automations ──rest_command.ntfy_tv──► ntfy :8090 (LAN, token auth) ──stream──► TV banners
- (Frigate zone, ZHA leak, ZHA doors)
+```mermaid
+flowchart TB
+  inv["tv-fleet.yml: the list of TVs"] --> prov["tv-fleet.py provision"] & check["tv-fleet-check.timer"]
+  prov -->|"adb: install, configure"| tv["Fire TVs"]
+  check -->|"adb: verify, repair"| tv
+  check -->|low priority| phone["Phone, ntfy.sh"]
+  ev["Frigate zone, leak<br/>and door sensors"] --> ha["Home Assistant"]
+  ha -->|rest_command.ntfy_tv| ntfy["LAN ntfy :8090"]
+  ntfy -->|banners| tv
+  tv -->|"adb: focus, playing"| status["tv-fleet-status.service"]
+  status -->|MQTT| sens["HA sensors"]
 ```
 
 ## What it connects to
