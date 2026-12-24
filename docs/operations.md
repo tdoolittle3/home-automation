@@ -73,6 +73,7 @@ du -sh /srv/storage/frigate                  # actual recording footprint
 | LLM model files | snibbly | until deleted by hand | no limit |
 | Langfuse traces | snibbly | **forever** | no limit |
 | Langfuse container logs | snibbly | 150 MB per container | `snibbly/stacks/langfuse/docker-compose.yml` |
+| ClickHouse diagnostics | snibbly | 7 days for the few still kept | `snibbly/stacks/langfuse/clickhouse/quiet-logs.xml` |
 
 Current sizes are in Prometheus as `homelab_storage_bytes` and `frigate_recordings_bytes`
 ([monitoring.md](monitoring.md#pieces)).

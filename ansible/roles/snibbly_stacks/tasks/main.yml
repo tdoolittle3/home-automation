@@ -14,6 +14,16 @@
     src: "{{ repo_root }}/snibbly/stacks/langfuse/docker-compose.yml"
     dest: /opt/stacks/langfuse/docker-compose.yml
 
+# Must land before `up`: docker creates a missing bind-mount source as a folder.
+# ClickHouse reads it at start only, so an edit also needs
+# `docker restart langfuse-clickhouse`.
+- name: langfuse clickhouse config
+  ansible.builtin.copy:
+    src: "{{ repo_root }}/snibbly/stacks/langfuse/clickhouse/"
+    dest: /opt/stacks/langfuse/clickhouse/
+    mode: "0644"
+    directory_mode: "0755"
+
 - name: langfuse up (no-op for unchanged services)
   ansible.builtin.command: docker compose up -d
   args:
