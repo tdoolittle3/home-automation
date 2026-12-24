@@ -265,6 +265,7 @@ snibbly/         -> the LLM box's mirror of the same idea (docs/snibbly.md)
   disk-guard/    disk alert (docs/snibbly.md)
 docs/            these guides
   diagrams/      system atlas: stack map, rack and wiring drawings, hardware inventory
+  world/         the 3D world in detail (start at world.md)
 ```
 
 Two configs rewrite themselves on the server — Frigate's `config.yml` and AdGuard's

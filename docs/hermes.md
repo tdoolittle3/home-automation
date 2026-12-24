@@ -215,7 +215,7 @@ check it out in the `~/src/hermes-agent` clone, rebuild the image, `up -d`, then
   (`skills/homelab/camera-archive/`, installed to `data/skills/homelab/` like
   radio-logs). If routing regresses, sharpen those, not the prompt.
 - **World builder** (MCP): `worldsmith` on ladybird `:8772` (world stack,
-  [docs/world.md "Hermes: worldsmith"](world.md#hermes-worldsmith)) exposes
+  [worldsmith](world/worldsmith.md)) exposes
   `mcp__worldsmith__*` — **draw_curves** (vibe mode) and **build_sdf** (one
   intricate solid from a distance field), describe_world, list_assets,
   get_asset, move_asset, spread_assets (re-place pieces without rebuilding
@@ -227,8 +227,8 @@ check it out in the `~/src/hermes-agent` clone, rebuild the image, `up -d`, then
   and `radius(i, s)` (how thick it is along its length), with waves on all
   three axes, an irregular wobbling thickness and `t` in the phases so it
   moves; `draw_curves` checks them mechanically, renders a preview and
-  (`place=true`) places a flowing, animated sculpture (docs/world.md "Vibe
-  mode: draw_curves"); it places only once the warnings are fixed (round 4
+  (`place=true`) places a flowing, animated sculpture ([vibe
+  mode](world/curves.md)); it places only once the warnings are fixed (round 4
   places as it is); `inspire` hands it a random handful of known geometric
   ideas to combine. The earlier spec / code-mode tools are retired from
   Hermes (still in worldsmith as internal helpers). Builds are listed
@@ -238,12 +238,12 @@ check it out in the `~/src/hermes-agent` clone, rebuild the image, `up -d`, then
   **Why this is an Operator tool:** it writes only to a toy world, through a
   validated API, with no shell, no code execution and no path to anything
   else on the box; the world token stays inside the worldsmith container.
-  **Code mode** (docs/world.md "Code mode") adds no new capability to the
+  **Code mode** ([details](world/code-mode.md)) adds no new capability to the
   agent: `build_from_code` runs its script in worldgen-runner — a container
   on an internal-only network (no route out, no LAN, only worldsmith, which
   refuses MCP calls from it), no secrets, non-root, read-only rootfs,
   60 s / 1 GB / 64 pids — and gets back only the spec JSON or a trimmed
-  traceback (docs/world.md "Runner security"). The older file flow runs
+  traceback ([runner security](world/code-mode.md#runner-security)). The older file flow runs
   the script in the agent's own sandbox and only writes a spec file into
   the reports dir. worldsmith reads that file by asset name with strict checks (no
   paths, no symlinks, inside `reports/world/gen/`, ≤ 4 MB) and sends it
@@ -261,7 +261,7 @@ check it out in the `~/src/hermes-agent` clone, rebuild the image, `up -d`, then
   **Day-two apply after the PR merges** (converge syncs the skill, SOUL.md
   and the world stack; the live `data/config.yaml` is not synced):
   1. world stack: `VLM_API_KEY` in `/opt/stacks/world/.env`, then
-     `cd /opt/stacks/world && docker compose up -d --build` (docs/world.md "Deploy").
+     `cd /opt/stacks/world && docker compose up -d --build` ([deploy](world/deploy.md)).
   2. add the `worldsmith:` entry from `config.yaml.example`'s `mcp_servers:`
      block to `data/config.yaml` (back it up first), then
      `docker compose restart gateway` in `/opt/stacks/hermes`.
@@ -287,7 +287,7 @@ check it out in the `~/src/hermes-agent` clone, rebuild the image, `up -d`, then
      it the library runs pure Python, coarser.
   3. back up `data/config.yaml`, then set `terminal.docker_image: hermes-sandbox-world:latest`
      (the key, its default and the container-recreate behaviour are cited in
-     docs/world.md "The sandbox image"; config.yaml.example has the commented
+     [the sandbox image](world/code-mode.md#the-sandbox-image); config.yaml.example has the commented
      line), then `docker compose restart gateway`. The next command recreates
      the persistent sandbox container from the new image (`/root` and
      `/workspace` carry over). Check: ask the agent to run
