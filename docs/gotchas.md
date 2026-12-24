@@ -14,6 +14,11 @@ Every item here cost real debugging time. Read the relevant ones before changing
   needs sudo.
 - **`disk-guard.sh` must be owned by root**, or systemd refuses to run the timer's service.
 
+- **Nightly updates on snibbly restart services.** Ubuntu ships `needrestart`, which restarts most
+  services that use an upgraded library as soon as unattended-upgrades finishes (06:00–07:00 UTC). On
+  2026-12-24 a libc update restarted litellm, llama-swap and all four vision services at 06:38 UTC.
+  Docker is exempt. ladybird does not have it, so there old libraries stay loaded until a restart.
+
 ## Docker
 
 - **Containers cannot resolve DNS without `daemon.json`.** The symptom is every `apt` inside a

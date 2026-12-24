@@ -1,0 +1,13 @@
+---
+# Per-host values are set in ladybird.yml and snibbly.yml.
+
+# true = the monthly window starts by itself, INCLUDING its reboot.
+# false = someone starts it: sudo systemctl start --no-block os-updates-window
+os_updates_auto_window: false
+os_updates_window_calendar: "Sat *-*-02..08 08:30 America/Denver"
+
+os_updates_expect_gpus: 0
+os_updates_held_packages: []
+os_updates_peer: ""
+# Regexes unattended-upgrades must skip (matched from the start of the name).
+os_updates_nightly_skip: []

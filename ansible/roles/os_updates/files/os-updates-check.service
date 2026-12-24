@@ -1,0 +1,8 @@
+[Unit]
+Description=OS update health check (pushes to Uptime Kuma)
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/os-updates check

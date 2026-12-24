@@ -1,0 +1,11 @@
+// {{ ansible_managed }}
+// Security updates install nightly; reboots belong to the patch window
+// (docs/upgrades.md).
+Unattended-Upgrade::Automatic-Reboot "false";
+{% if os_updates_nightly_skip %}
+Unattended-Upgrade::Package-Blacklist {
+{% for pattern in os_updates_nightly_skip %}
+    "{{ pattern }}";
+{% endfor %}
+};
+{% endif %}

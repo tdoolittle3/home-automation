@@ -1,0 +1,12 @@
+[Unit]
+Description=Check OS update health hourly, and 10 minutes after boot
+
+[Timer]
+# 10 minutes: after a patch window this run is also the check that everything
+# came back, so services and containers get time to start first.
+OnBootSec=10min
+OnUnitActiveSec=1h
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target
