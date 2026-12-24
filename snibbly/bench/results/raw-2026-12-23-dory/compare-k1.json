@@ -1,0 +1,448 @@
+[
+ {
+  "spec": "dory-k1",
+  "model": "dory-k1",
+  "effort": null,
+  "started": "2026-12-23T20:23:24",
+  "load_and_first_s": 0.3,
+  "speed": [
+   {
+    "prompt_n": 3541,
+    "prefill_tps": 2133.9912687756278,
+    "decode_tps": 70.59554400926213,
+    "completion_tokens": 256
+   },
+   {
+    "prompt_n": 3541,
+    "prefill_tps": 2123.4363568764315,
+    "decode_tps": 70.43864214186507,
+    "completion_tokens": 256
+   },
+   {
+    "prompt_n": 3541,
+    "prefill_tps": 2100.148807493872,
+    "decode_tps": 70.49926473413898,
+    "completion_tokens": 256
+   }
+  ],
+  "quality": [
+   {
+    "kind": "math",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 215,
+    "wall": 3.1,
+    "err": null,
+    "tail": "27 pens is 9 groups of 3 pens. Since 3 pens cost $4, 9 groups cost 9 \u00d7 $4 = $36.\n\nANSWER: 36"
+   },
+   {
+    "kind": "math",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 1279,
+    "wall": 17.9,
+    "err": null,
+    "tail": "The train leaves at 9:40 and arrives at 13:15. The elapsed time is 13:15 \u2212 9:40 = 3 hours and 35 minutes, which equals 215 minutes.\n\nANSWER: 215"
+   },
+   {
+    "kind": "math",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 2106,
+    "wall": 29.4,
+    "err": null,
+    "tail": "o 200: \\(15+30+\\cdots+195\\), with 13 terms.  \n  Sum \\(= 15(1+2+\\cdots+13)=15\\cdot\\frac{13\\cdot14}{2}=1365\\).\n\nBy inclusion\u2013exclusion, the desired sum is:\n\\[\n6633 + 4100 - 1365 = 9368.\n\\]\n\nANSWER: 9368"
+   },
+   {
+    "kind": "math",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 445,
+    "wall": 6.3,
+    "err": null,
+    "tail": "\nPipe B empties the tank at a rate of 240/10 = 24 liters per hour.  \n\nWith both open, the net filling rate is 40 \u2212 24 = 16 liters per hour.  \n\nTime to fill 240 liters: 240 / 16 = 15 hours.\n\nANSWER: 15"
+   },
+   {
+    "kind": "math",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 1543,
+    "wall": 21.6,
+    "err": null,
+    "tail": "5 machines producing 5 widgets in 5 minutes means each machine produces 1 widget in 5 minutes. So 100 machines will each produce 1 widget in 5 minutes, giving 100 widgets in 5 minutes.\n\nANSWER: 5"
+   },
+   {
+    "kind": "math",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 692,
+    "wall": 9.7,
+    "err": null,
+    "tail": ", first find its prime factorization:\n\n360 = 2\u00b3 \u00d7 3\u00b2 \u00d7 5\u00b9\n\nThe formula for the number of positive divisors is the product of each exponent plus one:\n\n(3 + 1)(2 + 1)(1 + 1) = 4 \u00d7 3 \u00d7 2 = 24\n\nANSWER: 24"
+   },
+   {
+    "kind": "math",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 478,
+    "wall": 6.7,
+    "err": null,
+    "tail": "17^3 = 4913\n13^3 = 2197\n4913 - 2197 = 2716\n\nANSWER: 2716"
+   },
+   {
+    "kind": "math",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 728,
+    "wall": 10.2,
+    "err": null,
+    "tail": "riginal price of 100. After a 20% discount, the price is 80. Then a 15% discount on that sale price gives 80 \u00d7 0.85 = 68. So the total reduction from the original price is 100 \u2212 68 = 32%.\n\nANSWER: 32%"
+   },
+   {
+    "kind": "math",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 925,
+    "wall": 13.0,
+    "err": null,
+    "tail": "d 625 up to 1000:\n\n- Multiples of 5: 1000 \u00f7 5 = 200\n- Multiples of 25: 1000 \u00f7 25 = 40\n- Multiples of 125: 1000 \u00f7 125 = 8\n- Multiples of 625: 1000 \u00f7 625 = 1\n\nTotal = 200 + 40 + 8 + 1 = 249\n\nANSWER: 249"
+   },
+   {
+    "kind": "math",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 660,
+    "wall": 9.2,
+    "err": null,
+    "tail": "})^8 \\times 2^4 \\equiv 1^8 \\times 2^4 \\equiv 2^4 \\pmod{13}\n\\]\n\nNow compute \\(2^4\\):\n\\[\n2^4 = 16\n\\]\n\\[\n16 \\div 13 = 1 \\text{ with remainder } 3\n\\]\n\nTherefore, \\(2^{100} \\equiv 3 \\pmod{13}\\).\n\nANSWER: 3"
+   },
+   {
+    "kind": "math",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 733,
+    "wall": 10.3,
+    "err": null,
+    "tail": "The number of tilings of a 2\u00d7n rectangle follows the Fibonacci recurrence a_n = a_{n-1} + a_{n-2}, with a_0 = 1 and a_1 = 1. So a_10 = F_{11} = 89.\n\nANSWER: 89"
+   },
+   {
+    "kind": "math",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 1273,
+    "wall": 17.8,
+    "err": null,
+    "tail": "2^50 = 1,125,899,906,842,624\n\nAdding the decimal digits:\n1 + 1 + 2 + 5 + 8 + 9 + 9 + 9 + 0 + 6 + 8 + 4 + 2 + 6 + 2 + 4 = 76\n\nANSWER: 76"
+   },
+   {
+    "kind": "math",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 1289,
+    "wall": 18.1,
+    "err": null,
+    "tail": "right\\rfloor+\\cdots .\n\\]\n\nFor \\(n=404\\), this is \\(80+16+3=99\\). For \\(n=405\\), it is \\(81+16+3=100\\). Since the value is nondecreasing and \\(404\\) gives only 99, the smallest is \\(405\\).\n\nANSWER: 405"
+   },
+   {
+    "kind": "math",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 1603,
+    "wall": 22.6,
+    "err": null,
+    "tail": "Staying below y=x requires that at every prefix #up \u2264 #right. With 6 up-steps and 6 right-steps, this is the Catalan number C_6 = 1/7 * binom(12,6) = 132.\n\nANSWER: 132"
+   },
+   {
+    "kind": "math",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 871,
+    "wall": 12.2,
+    "err": null,
+    "tail": " a digit from 0 to 9, the possible values are \\(b = 0\\) and \\(b = 7\\).  \nFor each of these, \\(a\\) can be any digit from 1 to 9 (9 choices).  \n\nThus the total number is \\(9 \\times 2 = 18\\).\n\nANSWER: 18"
+   },
+   {
+    "kind": "math",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 1416,
+    "wall": 19.9,
+    "err": null,
+    "tail": "oupon collector formula:\n\n\\[\nE = n \\cdot H_n = 6 \\left(1 + \\frac{1}{2} + \\frac{1}{3} + \\frac{1}{4} + \\frac{1}{5} + \\frac{1}{6}\\right)\n\\]\n\n\\[\nH_6 = 2.45\n\\]\n\n\\[\nE = 6 \\times 2.45 = 14.7\n\\]\n\nANSWER: 14.7"
+   },
+   {
+    "kind": "logic",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 1189,
+    "wall": 16.7,
+    "err": null,
+    "tail": "Bob\nANSWER: Bob"
+   },
+   {
+    "kind": "logic",
+    "tier": "easy",
+    "ok": false,
+    "tokens": 12000,
+    "wall": 173.7,
+    "err": null,
+    "tail": ""
+   },
+   {
+    "kind": "logic",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 226,
+    "wall": 3.3,
+    "err": null,
+    "tail": "9\n\nANSWER: 9"
+   },
+   {
+    "kind": "logic",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 768,
+    "wall": 10.8,
+    "err": null,
+    "tail": "ANSWER: Friday"
+   },
+   {
+    "kind": "logic",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 1941,
+    "wall": 27.2,
+    "err": null,
+    "tail": "ANSWER: knave"
+   },
+   {
+    "kind": "logic",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 2492,
+    "wall": 34.9,
+    "err": null,
+    "tail": "erefore, Ann owns the fish. Ann does not own the dog, so she owns the cat. That leaves Ben and Cal to own the dog and the remaining pet. Cal does not own the cat, so Cal must own the dog.\n\nANSWER: Cal"
+   },
+   {
+    "kind": "logic",
+    "tier": "hard",
+    "ok": false,
+    "tokens": 3938,
+    "wall": 55.3,
+    "err": null,
+    "tail": "Monday\nANSWER: Monday"
+   },
+   {
+    "kind": "logic",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 2230,
+    "wall": 31.3,
+    "err": null,
+    "tail": "Finn\nANSWER: Finn"
+   },
+   {
+    "kind": "code",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 1133,
+    "wall": 15.9,
+    "err": null,
+    "tail": "{':\n            stack.append(char)\n        elif char in matching:\n            if not stack or stack[-1] != matching[char]:\n                return False\n            stack.pop()\n    return not stack\n```"
+   },
+   {
+    "kind": "code",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 3167,
+    "wall": 44.6,
+    "err": null,
+    "tail": "al in iv:\n        if not merged or interval[0] > merged[-1][1]:\n            merged.append(interval)\n        else:\n            merged[-1][1] = max(merged[-1][1], interval[1])\n    \n    return merged\n```"
+   },
+   {
+    "kind": "code",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 1545,
+    "wall": 21.7,
+    "err": null,
+    "tail": ", 'V'),\n        (4, 'IV'),\n        (1, 'I')\n    ]\n    res = []\n    for value, symbol in val:\n        while n >= value:\n            res.append(symbol)\n            n -= value\n    return ''.join(res)\n```"
+   },
+   {
+    "kind": "code",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 2582,
+    "wall": 36.5,
+    "err": null,
+    "tail": "    words = re.findall(r'[a-z]+', text.lower())\n    counts = Counter(words)\n    sorted_items = sorted(counts.items(), key=lambda x: (-x[1], x[0]))\n    return [word for word, _ in sorted_items[:k]]\n```"
+   },
+   {
+    "kind": "code",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 4506,
+    "wall": 64.0,
+    "err": null,
+    "tail": "         while self.pos < len(self.s) and self.s[self.pos].isdigit():\n                self.pos += 1\n            return int(self.s[start:self.pos])\n\n    parser = Parser(s)\n    return parser.parse()\n```"
+   },
+   {
+    "kind": "code",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 2073,
+    "wall": 29.2,
+    "err": null,
+    "tail": "y] = value\n            self.cache.move_to_end(key)\n        else:\n            if len(self.cache) >= self.capacity:\n                self.cache.popitem(last=False)\n            self.cache[key] = value\n```"
+   },
+   {
+    "kind": "code",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 1697,
+    "wall": 23.9,
+    "err": null,
+    "tail": "lse:\n                cost = 1\n            dp[i][j] = min(\n                dp[i-1][j] + 1,\n                dp[i][j-1] + 1,\n                dp[i-1][j-1] + cost\n            )\n    \n    return dp[m][n]\n```"
+   },
+   {
+    "kind": "code",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 8297,
+    "wall": 118.9,
+    "err": null,
+    "tail": " r < n and s[l] == s[r]:\n            if r - l + 1 > max_len:\n                max_len = r - l + 1\n                start = l\n            l -= 1\n            r += 1\n    return s[start:start + max_len]\n```"
+   },
+   {
+    "kind": "long",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 279,
+    "wall": 6.9,
+    "err": null,
+    "tail": "The log explicitly records an admin change to the garage keypad. The relevant entry is:\n\n2026-11-04T13:07:00Z keypad[2211]: garage keypad code changed to 4721 by admin\n\nANSWER: 4721"
+   },
+   {
+    "kind": "long",
+    "tier": "hard",
+    "ok": false,
+    "tokens": 12000,
+    "wall": 181.4,
+    "err": null,
+    "tail": ""
+   },
+   {
+    "kind": "instr",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 86,
+    "wall": 1.3,
+    "err": null,
+    "tail": "[\"red\",\"green\",\"blue\"]"
+   },
+   {
+    "kind": "instr",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 74,
+    "wall": 1.1,
+    "err": null,
+    "tail": "ACKNOWLEDGED"
+   },
+   {
+    "kind": "tool",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 67,
+    "wall": 1.2,
+    "err": null,
+    "calls": [
+     [
+      "get_garage_door_state",
+      {}
+     ]
+    ]
+   },
+   {
+    "kind": "tool",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 82,
+    "wall": 1.2,
+    "err": null,
+    "calls": [
+     [
+      "set_light",
+      {
+       "area": "kitchen",
+       "state": "off"
+      }
+     ]
+    ]
+   },
+   {
+    "kind": "tool",
+    "tier": "easy",
+    "ok": true,
+    "tokens": 283,
+    "wall": 4.0,
+    "err": null,
+    "calls": [
+     [
+      "search_camera_events",
+      {
+       "label": "person",
+       "camera": "driveway",
+       "since_hours": 6
+      }
+     ]
+    ]
+   },
+   {
+    "kind": "tool",
+    "tier": "hard",
+    "ok": false,
+    "tokens": 93,
+    "wall": 1.4,
+    "err": null,
+    "calls": [
+     [
+      "set_light",
+      {
+       "area": "kitchen",
+       "state": "on"
+      }
+     ]
+    ]
+   },
+   {
+    "kind": "tool",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 56,
+    "wall": 0.8,
+    "err": null,
+    "calls": []
+   },
+   {
+    "kind": "tool",
+    "tier": "hard",
+    "ok": true,
+    "tokens": 585,
+    "wall": 8.3,
+    "err": null,
+    "calls": [
+     [
+      "search_camera_events",
+      {
+       "label": "car",
+       "camera": "backyard",
+       "since_hours": 24
+      }
+     ]
+    ]
+   }
+  ]
+ }
+]

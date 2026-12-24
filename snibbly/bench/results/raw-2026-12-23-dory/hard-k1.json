@@ -1,0 +1,190 @@
+[
+ {
+  "spec": "dory-k1",
+  "items": [
+   {
+    "kind": "math",
+    "q": "How many permutations of 1,2,...,8 have no two adjacent entries differ",
+    "ok": false,
+    "tokens": 12000,
+    "finish": "length",
+    "tail": "",
+    "wall": 173.2
+   },
+   {
+    "kind": "math",
+    "q": "How many ordered pairs (a, b) of positive integers have least common m",
+    "ok": true,
+    "tokens": 1145,
+    "finish": "stop",
+    "tail": "360 = 2\u00b3\u00b73\u00b2\u00b75. For a prime with exponent e in 360, the number of ordered exponent pairs (x,y) with max(x,y)=e is (e+1)\u00b2\u2212e\u00b2=2e+1. So the counts are for e=3,2,1: 7, 5, 3, giving 7\u00b75\u00b73=105.\n\nANSWER: 105",
+    "wall": 16.1
+   },
+   {
+    "kind": "math",
+    "q": "How many subsets of {1,2,...,14} contain no two elements that differ b",
+    "ok": false,
+    "tokens": 1343,
+    "finish": "stop",
+    "tail": "The forbidden differences only connect numbers in the same residue class mod 3. Thus the problem splits into independent-set counts for paths P5, P4, and P4. For a path with n vertices there are F_{n+2} independent sets (F_1=F_2=1), so the total is F_7 F_6 F_6 = 13\u00b78\u00b78 = 832.\n\nANSWER: 832",
+    "wall": 18.8
+   },
+   {
+    "kind": "math",
+    "q": "What are the last three digits of 7^(7^7)? Answer with the number.\n\nEn",
+    "ok": true,
+    "tokens": 4787,
+    "finish": "stop",
+    "tail": "00)=400\\), we have \\(7^{400}\\equiv 1\\pmod{1000}\\). Now \\(7^7=823543\\equiv 343\\pmod{400}\\), so \\(7^{7^7}\\equiv 7^{343}\\pmod{1000}\\). The order of 7 modulo 1000 is 20 (since \\(7^{20}\\equiv 1\\pmod{1000}\\) and \\(7^{10}\\not\\equiv 1\\)), so \\(7^{343}\\equiv 7^{343\\bmod 20}=7^3=343\\pmod{1000}\\).\n\nANSWER: 343",
+    "wall": 67.9
+   },
+   {
+    "kind": "math",
+    "q": "In how many ways can 200 cents be made from coins of 1, 5, 10, 25 and ",
+    "ok": true,
+    "tokens": 11445,
+    "finish": "stop",
+    "tail": "he total number of ways is  \n\n\\[\n\\sum_{a=0}^{4} N(40-10a) = N(40) + N(30) + N(20) + N(10) + N(0).\n\\]\n\nComputing \\(N(R)\\) for the needed values:\n\n- \\(N(0) = 1\\)\n- \\(N(10) = 49\\)\n- \\(N(20) = 242\\)\n- \\(N(30) = 680\\)\n- \\(N(40) = 1463\\)\n\nAdding them:\n\n\\[\n1463 + 680 + 242 + 49 + 1 = 2435.\n\\]\n\nANSWER: 2435",
+    "wall": 165.4
+   },
+   {
+    "kind": "math",
+    "q": "A fair coin is flipped until the pattern H,T,H,H appears in consecutiv",
+    "ok": false,
+    "tokens": 9322,
+    "finish": "stop",
+    "tail": "Let \\(e_k\\) be the expected additional flips when the current suffix matches the first \\(k\\) symbols of \\(HTHH\\), with \\(e_4=0\\). Solving the Markov equations gives \\(e_3=4,\\ e_2=6,\\ e_1=8,\\ e_0=10\\).\n\nANSWER: 10",
+    "wall": 133.5
+   },
+   {
+    "kind": "code",
+    "q": "Write a Python function `calc(s: str)` that evaluates a program of `;`",
+    "ok": false,
+    "tokens": 12000,
+    "finish": "length",
+    "tail": "",
+    "wall": 173.3
+   },
+   {
+    "kind": "code",
+    "q": "Write a Python function `schedule(tasks: dict[str, tuple[int, list[str",
+    "ok": false,
+    "tokens": 12000,
+    "finish": "length",
+    "tail": "",
+    "wall": 173.8
+   },
+   {
+    "kind": "code",
+    "q": "Write a Python function `glob_match(p: str, s: str) -> bool` matching ",
+    "ok": false,
+    "tokens": 12000,
+    "finish": "length",
+    "tail": "",
+    "wall": 174.0
+   },
+   {
+    "kind": "fact",
+    "q": "Which element has atomic number 74? Answer with the name.\n\nEnd your re",
+    "ok": true,
+    "tokens": 1233,
+    "finish": "stop",
+    "tail": "ANSWER: Tungsten",
+    "wall": 17.3
+   },
+   {
+    "kind": "fact",
+    "q": "In what year did the Peace of Westphalia end the Thirty Years' War?\n\nE",
+    "ok": true,
+    "tokens": 308,
+    "finish": "stop",
+    "tail": "The Peace of Westphalia ended the Thirty Years' War in 1648.\n\nANSWER: 1648",
+    "wall": 4.3
+   },
+   {
+    "kind": "fact",
+    "q": "What is the default TCP port of an MQTT broker WITHOUT TLS?\n\nEnd your ",
+    "ok": true,
+    "tokens": 441,
+    "finish": "stop",
+    "tail": "The default TCP port for an MQTT broker running without TLS is 1883. (Port 8883 is commonly used when MQTT is secured with TLS.)\n\nANSWER: 1883",
+    "wall": 6.2
+   },
+   {
+    "kind": "fact",
+    "q": "What is the capital city of Kazakhstan? Answer with the city's current",
+    "ok": false,
+    "tokens": 1386,
+    "finish": "stop",
+    "tail": "The capital city of Kazakhstan is Almaty.\nANSWER: Almaty",
+    "wall": 19.4
+   },
+   {
+    "kind": "agent",
+    "q": "Which room is the coldest right now, and what is its temperature?",
+    "ok": true,
+    "tokens": 618,
+    "calls": 9,
+    "changed": {},
+    "tail": "The coldest room right now is the **garage**, with a temperature of **41.5**.",
+    "wall": 9.5
+   },
+   {
+    "kind": "agent",
+    "q": "Turn off every light that is currently on, and change nothing else. Th",
+    "ok": true,
+    "tokens": 634,
+    "calls": 11,
+    "changed": {
+     "light.k1": "off",
+     "light.g1": "off"
+    },
+    "tail": "I turned off the following lights that were currently on:\n\n1. **light.k1** in the kitchen\n2. **light.g1** in the garage\n\nThe other lights (light.o1 in the office and light.b1 in the bedroom) were already off, so I did not change them.",
+    "wall": 9.5
+   },
+   {
+    "kind": "agent",
+    "q": "If the office is below 67 degrees, turn on the heater there. If the ga",
+    "ok": true,
+    "tokens": 671,
+    "calls": 7,
+    "changed": {
+     "cover.g_door": "closed",
+     "switch.o_heater": "on"
+    },
+    "tail": "I've taken the necessary actions based on the current conditions:\n\n1. **Office temperature**: 66.0\u00b0F (below 67\u00b0) \u2192 Turned on the heater in the office.\n2. **Garage door**: Was open \u2192 Closed the garage door.\n\nBoth actions have been completed successfully.",
+    "wall": 9.8
+   },
+   {
+    "kind": "agent",
+    "q": "Did a package get delivered today? If so, at what time and on which ca",
+    "ok": true,
+    "tokens": 1244,
+    "calls": 7,
+    "changed": {},
+    "tail": "parted (this may indicate a delivery was in progress or completed).\n\nSo, a package was delivered on the **porch camera at 13:05** (a large box was left by a courier). If you're referring to the driveway event, a delivery truck was present at 13:07, but the specific package delivery was on the porch.",
+    "wall": 17.9
+   },
+   {
+    "kind": "agent",
+    "q": "How many lights are on in the whole house? Just check, don't change an",
+    "ok": true,
+    "tokens": 540,
+    "calls": 9,
+    "changed": {},
+    "tail": "ANSWER: 2",
+    "wall": 8.1
+   },
+   {
+    "kind": "agent",
+    "q": "Is the basement freezer running? Check, and tell me if you cannot find",
+    "ok": true,
+    "tokens": 570,
+    "calls": 5,
+    "changed": {},
+    "tail": "I've checked all the rooms in the house (kitchen, garage, office, and bedroom) and their associated entities. I cannot find a basement freezer in the system. Therefore, I'm unable to determine if it's running.",
+    "wall": 8.3
+   }
+  ]
+ }
+]

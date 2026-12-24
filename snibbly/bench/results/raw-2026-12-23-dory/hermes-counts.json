@@ -1,0 +1,209 @@
+{
+ "questions": [
+  {
+   "id": "garbage_wed_anchor",
+   "dory-k2": {
+    "pass": true,
+    "secs": 329.1,
+    "timed_out": false,
+    "output_tokens": 10823
+   },
+   "qwen4-35b": {
+    "pass": true,
+    "secs": 144.1,
+    "timed_out": false,
+    "output_tokens": 1147
+   }
+  },
+  {
+   "id": "delivery_wed_anchor",
+   "dory-k2": {
+    "pass": false,
+    "secs": 436.7,
+    "timed_out": false,
+    "output_tokens": 14960
+   },
+   "qwen4-35b": {
+    "pass": true,
+    "secs": 195.5,
+    "timed_out": false,
+    "output_tokens": 2385
+   }
+  },
+  {
+   "id": "garbage_latest",
+   "dory-k2": {
+    "pass": true,
+    "secs": 129.9,
+    "timed_out": false,
+    "output_tokens": 3661
+   },
+   "qwen4-35b": {
+    "pass": true,
+    "secs": 118.0,
+    "timed_out": false,
+    "output_tokens": 1056
+   }
+  },
+  {
+   "id": "school_bus_sunday_anchor",
+   "dory-k2": {
+    "pass": false,
+    "secs": 600.0,
+    "timed_out": true,
+    "output_tokens": null
+   },
+   "qwen4-35b": {
+    "pass": true,
+    "secs": 167.2,
+    "timed_out": false,
+    "output_tokens": 1353
+   }
+  },
+  {
+   "id": "yesterday_summary",
+   "dory-k2": {
+    "pass": false,
+    "secs": 335.6,
+    "timed_out": false,
+    "output_tokens": 5931
+   },
+   "qwen4-35b": {
+    "pass": true,
+    "secs": 166.2,
+    "timed_out": false,
+    "output_tokens": 1525
+   }
+  },
+  {
+   "id": "last_night",
+   "dory-k2": {
+    "pass": true,
+    "secs": 84.7,
+    "timed_out": false,
+    "output_tokens": 2238
+   },
+   "qwen4-35b": {
+    "pass": true,
+    "secs": 45.3,
+    "timed_out": false,
+    "output_tokens": 641
+   }
+  },
+  {
+   "id": "roles",
+   "dory-k2": {
+    "pass": true,
+    "secs": 52.8,
+    "timed_out": false,
+    "output_tokens": 569
+   },
+   "qwen4-35b": {
+    "pass": true,
+    "secs": 26.5,
+    "timed_out": false,
+    "output_tokens": 424
+   }
+  },
+  {
+   "id": "garage_state",
+   "dory-k2": {
+    "pass": true,
+    "secs": 109.3,
+    "timed_out": false,
+    "output_tokens": 2395
+   },
+   "qwen4-35b": {
+    "pass": true,
+    "secs": 37.8,
+    "timed_out": false,
+    "output_tokens": 608
+   }
+  },
+  {
+   "id": "planes_routing",
+   "dory-k2": {
+    "pass": true,
+    "secs": 110.8,
+    "timed_out": false,
+    "output_tokens": 2715
+   },
+   "qwen4-35b": {
+    "pass": true,
+    "secs": 74.0,
+    "timed_out": false,
+    "output_tokens": 1341
+   }
+  },
+  {
+   "id": "world_landmarks",
+   "dory-k2": {
+    "pass": true,
+    "secs": 70.2,
+    "timed_out": false,
+    "output_tokens": 1127
+   },
+   "qwen4-35b": {
+    "pass": true,
+    "secs": 65.7,
+    "timed_out": false,
+    "output_tokens": 738
+   }
+  },
+  {
+   "id": "world_vibe",
+   "dory-k2": {
+    "pass": false,
+    "secs": 1200.0,
+    "timed_out": true,
+    "output_tokens": null
+   },
+   "qwen4-35b": {
+    "pass": true,
+    "secs": 490.4,
+    "timed_out": false,
+    "output_tokens": 8442
+   }
+  },
+  {
+   "id": "world_fractal",
+   "dory-k2": {
+    "pass": false,
+    "secs": 1500.0,
+    "timed_out": true,
+    "output_tokens": null
+   },
+   "qwen4-35b": {
+    "pass": true,
+    "secs": 789.7,
+    "timed_out": false,
+    "output_tokens": 16572
+   }
+  },
+  {
+   "id": "world_object",
+   "dory-k2": {
+    "pass": true,
+    "secs": 844.5,
+    "timed_out": false,
+    "output_tokens": 15859
+   },
+   "qwen4-35b": {
+    "pass": true,
+    "secs": 407.3,
+    "timed_out": false,
+    "output_tokens": 9046
+   }
+  }
+ ],
+ "qwen4-35b": {
+  "passed": 13,
+  "total": 13,
+  "secs": 2769
+ },
+ "dory-k2": {
+  "passed": 8,
+  "total": 13,
+  "secs": 5925
+ }
+}
