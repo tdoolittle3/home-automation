@@ -2,3 +2,5 @@ prometheus-data/
 grafana-data/
 prometheus/kuma-api-key.txt
 .env
+loki-data/
+alloy-data/

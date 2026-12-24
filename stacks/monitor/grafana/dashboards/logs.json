@@ -1,0 +1,322 @@
+{
+ "uid": "logs",
+ "title": "Logs",
+ "tags": [
+  "homelab",
+  "logs"
+ ],
+ "timezone": "America/Denver",
+ "schemaVersion": 39,
+ "refresh": "1m",
+ "time": {
+  "from": "now-6h",
+  "to": "now"
+ },
+ "links": [
+  {
+   "title": "Uptime Kuma",
+   "type": "link",
+   "url": "http://192.168.0.13:3001",
+   "targetBlank": true
+  },
+  {
+   "title": "Homelab overview",
+   "type": "dashboards",
+   "tags": [
+    "overview"
+   ],
+   "asDropdown": false
+  },
+  {
+   "title": "Cameras",
+   "type": "dashboards",
+   "tags": [
+    "cameras"
+   ],
+   "asDropdown": false
+  }
+ ],
+ "panels": [
+  {
+   "id": 1,
+   "title": "Error-looking lines per container",
+   "type": "timeseries",
+   "datasource": {
+    "type": "loki",
+    "uid": "loki"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 0,
+    "w": 12,
+    "h": 8
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "sum by (host, container) (count_over_time({source=\"docker\", host=~\"$host\"} |~ \"(?i)\\\\b(error|fatal|panic|exception|traceback|critical)\\\\b\" [5m]))",
+     "legendFormat": "{{host}} {{container}}",
+     "datasource": {
+      "type": "loki",
+      "uid": "loki"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "custom": {
+      "drawStyle": "bars",
+      "fillOpacity": 70,
+      "stacking": {
+       "mode": "normal"
+      }
+     }
+    },
+    "overrides": []
+   },
+   "options": {},
+   "description": "Lines matching error/fatal/panic/exception/traceback. A spike = look below."
+  },
+  {
+   "id": 2,
+   "title": "Journal warnings and errors per unit",
+   "type": "timeseries",
+   "datasource": {
+    "type": "loki",
+    "uid": "loki"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 8,
+    "w": 12,
+    "h": 8
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "sum by (host, unit) (count_over_time({source=\"journal\", host=~\"$host\", level=~\"warning|err|crit|alert|emerg\"} [5m]))",
+     "legendFormat": "{{host}} {{unit}}",
+     "datasource": {
+      "type": "loki",
+      "uid": "loki"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "custom": {
+      "drawStyle": "bars",
+      "fillOpacity": 70,
+      "stacking": {
+       "mode": "normal"
+      }
+     }
+    },
+    "overrides": []
+   },
+   "options": {},
+   "description": "systemd services, guards, NUT, llama-swap, vision worker, kernel."
+  },
+  {
+   "id": 3,
+   "title": "Kernel messages (warning and worse)",
+   "type": "logs",
+   "datasource": {
+    "type": "loki",
+    "uid": "loki"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 0,
+    "w": 12,
+    "h": 16
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "{source=\"journal\", unit=\"kernel\", host=~\"$host\", level=~\"warning|err|crit|alert|emerg\"}",
+     "legendFormat": "",
+     "datasource": {
+      "type": "loki",
+      "uid": "loki"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {},
+    "overrides": []
+   },
+   "options": {
+    "showTime": true,
+    "wrapLogMessage": true,
+    "sortOrder": "Descending",
+    "enableLogDetails": true,
+    "dedupStrategy": "none"
+   },
+   "description": "GPU/iGPU hangs, OOM kills, disk and USB errors. Read next to a freeze or 'Host reachable' gap on Homelab overview."
+  },
+  {
+   "id": 4,
+   "title": "Container logs ($container, filter: $search)",
+   "type": "logs",
+   "datasource": {
+    "type": "loki",
+    "uid": "loki"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 16,
+    "w": 24,
+    "h": 14
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "{host=~\"$host\", container=~\"$container\"} |~ \"(?i)$search\"",
+     "legendFormat": "",
+     "datasource": {
+      "type": "loki",
+      "uid": "loki"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {},
+    "overrides": []
+   },
+   "options": {
+    "showTime": true,
+    "wrapLogMessage": true,
+    "sortOrder": "Descending",
+    "enableLogDetails": true,
+    "dedupStrategy": "none"
+   }
+  },
+  {
+   "id": 5,
+   "title": "Journal ($unit, filter: $search)",
+   "type": "logs",
+   "datasource": {
+    "type": "loki",
+    "uid": "loki"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 30,
+    "w": 24,
+    "h": 12
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "{source=\"journal\", host=~\"$host\", unit=~\"$unit\"} |~ \"(?i)$search\"",
+     "legendFormat": "",
+     "datasource": {
+      "type": "loki",
+      "uid": "loki"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {},
+    "overrides": []
+   },
+   "options": {
+    "showTime": true,
+    "wrapLogMessage": true,
+    "sortOrder": "Descending",
+    "enableLogDetails": true,
+    "dedupStrategy": "none"
+   }
+  }
+ ],
+ "editable": true,
+ "templating": {
+  "list": [
+   {
+    "name": "host",
+    "label": "Host",
+    "type": "query",
+    "datasource": {
+     "type": "loki",
+     "uid": "loki"
+    },
+    "query": {
+     "label": "host",
+     "stream": "",
+     "type": 1,
+     "refId": "v"
+    },
+    "refresh": 2,
+    "multi": true,
+    "includeAll": true,
+    "allValue": ".+",
+    "current": {
+     "text": "All",
+     "value": "$__all"
+    },
+    "sort": 1
+   },
+   {
+    "name": "container",
+    "label": "Container",
+    "type": "query",
+    "datasource": {
+     "type": "loki",
+     "uid": "loki"
+    },
+    "query": {
+     "label": "container",
+     "stream": "{source=\"docker\", host=~\"$host\"}",
+     "type": 1,
+     "refId": "v"
+    },
+    "refresh": 2,
+    "multi": true,
+    "includeAll": true,
+    "allValue": ".+",
+    "current": {
+     "text": "All",
+     "value": "$__all"
+    },
+    "sort": 1
+   },
+   {
+    "name": "unit",
+    "label": "Unit",
+    "type": "query",
+    "datasource": {
+     "type": "loki",
+     "uid": "loki"
+    },
+    "query": {
+     "label": "unit",
+     "stream": "{source=\"journal\", host=~\"$host\"}",
+     "type": 1,
+     "refId": "v"
+    },
+    "refresh": 2,
+    "multi": true,
+    "includeAll": true,
+    "allValue": ".+",
+    "current": {
+     "text": "All",
+     "value": "$__all"
+    },
+    "sort": 1
+   },
+   {
+    "name": "search",
+    "label": "Search",
+    "type": "textbox",
+    "query": "",
+    "current": {
+     "text": "",
+     "value": ""
+    }
+   }
+  ]
+ }
+}

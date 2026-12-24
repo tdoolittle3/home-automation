@@ -32,6 +32,14 @@
     "cameras"
    ],
    "asDropdown": false
+  },
+  {
+   "title": "Logs",
+   "type": "dashboards",
+   "tags": [
+    "logs"
+   ],
+   "asDropdown": false
   }
  ],
  "panels": [
@@ -664,5 +672,8 @@
    "description": "Every Kuma monitor over time. Empty = the Kuma API key is not set up yet (docs/monitoring.md)."
   }
  ],
- "editable": true
+ "editable": true,
+ "templating": {
+  "list": []
+ }
 }

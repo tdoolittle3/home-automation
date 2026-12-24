@@ -8,9 +8,31 @@ per-camera frame rate, and a **recording-coverage timeline** showing which camer
 |---|---|
 | Grafana (dashboards; anonymous read-only, admin to edit) | `http://192.168.0.13:3002` |
 | Prometheus (ad-hoc queries, loopback only) | `ssh ladybird curl -s localhost:9090/api/v1/query?query=up` |
+| Loki (logs; Grafana is the way in) | `http://192.168.0.13:3100` (push API; snibbly ships here) |
 | Frigate exporter (metrics + per-camera health) | `http://192.168.0.13:9101/metrics`, `/health/<camera>` |
 
 Alerts still go one way only: **Kuma → ntfy**. Prometheus has recording rules but no alertmanager.
+
+## Logs: Loki + Alloy
+
+**Alloy** runs on both machines and ships logs to **Loki** on ladybird, which keeps them for 30 days.
+Every log line carries a `host` label (`ladybird`/`snibbly`) and a `source` label:
+
+| source | what | other labels |
+|---|---|---|
+| `docker` | every container's stdout/stderr | `container`, `stack` |
+| `journal` | systemd journal: guards, NUT, llama-swap, the vision worker, the kernel | `unit` (`kernel` for kernel messages), `level` |
+| `frigate` | Frigate's own logs (ladybird only) | `service` (frigate/go2rtc), `logger`, `level`, `camera` |
+
+Frigate's `docker logs` output is empty: it writes to `/dev/shm/logs` inside the container
+(s6). `stacks/frigate` mounts `/var/log/frigate` over that folder so Alloy can read it. s6 rotates
+the files, so they stay small.
+
+Queries live in Grafana's **Explore → Loki**, for example `{source="frigate", camera="simplicam", level="ERROR"}`
+or `{host="snibbly", unit="kernel"}`.
+
+On first start, Alloy offers each container's whole old history and Loki rejects anything older
+than 7 days. The `timestamp too old` errors in `docker logs alloy` are therefore one-time.
 
 ## Dashboards (Grafana → Homelab folder)
 
@@ -18,6 +40,8 @@ Alerts still go one way only: **Kuma → ntfy**. Prometheus has recording rules 
   load, disk, hwmon temperatures, snibbly's two GPUs, container restarts per hour, container
   uptime, top CPU/memory containers, and a timeline of **every Kuma monitor**.
 - **Cameras**:
+  - **Frigate errors per camera** (bars) and the **Frigate log**, directly under the coverage grid on the same
+    time axis. A gap with a bar under it is Frigate saying why.
   - **Recording coverage**: one row per camera across time. Each cell is the share of a 5-minute
     window that has recording segments: green is full, orange partial, red little or none.
     Cameras that only record on motion show gaps by design.
@@ -30,6 +54,11 @@ Alerts still go one way only: **Kuma → ntfy**. Prometheus has recording rules 
 
 Coverage history starts the day the stack was deployed; Frigate keeps no back-history of
 fps. For older footage, Frigate's own History view shows one camera and one day at a time.
+
+- **Logs**:
+  - error-looking lines per container, and journal warnings per unit
+  - kernel messages (GPU hangs, OOM kills, disk errors)
+  - a log browser with **Host / Container / Unit** dropdowns and a free-text **Search** box
 
 ## Pieces
 
@@ -44,7 +73,10 @@ fps. For older footage, Frigate's own History view shows one camera and one day 
   stock `python:alpine` image. It reads Frigate's `/api/stats` and `/api/<cam>/recordings` on
   every scrape.
 
-`snibbly/stacks/monitor/` on snibbly: `node-exporter :9100`, `cadvisor :9102`, and
+- `loki` (`:3100`, LAN, no auth) stores logs in `loki-data/`. `alloy` (root: it reads the
+  docker socket, the journal and `/var/log/frigate`) is configured in `alloy/config.alloy`.
+
+`snibbly/stacks/monitor/` on snibbly, plus `alloy` (`alloy/config.alloy`, pushes to ladybird's Loki): `node-exporter :9100`, `cadvisor :9102`, and
 `gpu-exporter :9835`. They bind snibbly's LAN IP, and ufw admits only ladybird (the ansible
 `snibbly_stacks` role adds those rules). The GPU exporter mounts the host's `nvidia-smi` and
 `libnvidia-ml.so.1`, so it needs no nvidia-container-toolkit. If a driver upgrade moves that

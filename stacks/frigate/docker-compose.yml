@@ -10,6 +10,10 @@ services:
       - ./config:/config
       - /srv/storage/frigate:/media/frigate
       - /etc/localtime:/etc/localtime:ro
+      # Frigate's real logs (s6) live in /dev/shm/logs — its docker log is
+      # empty. On the host disk so Alloy can ship them to Loki
+      # (docs/monitoring.md); s6 rotates them, so they stay small.
+      - /var/log/frigate:/dev/shm/logs
       - type: tmpfs
         target: /tmp/cache
         tmpfs:

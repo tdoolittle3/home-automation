@@ -5,9 +5,13 @@
 # snibbly, container restarts, Frigate per-camera fps, and a per-camera
 # recording-coverage timeline (when did each camera actually write footage).
 #
+# Logs: Loki stores 30 days; Alloy ships container logs, the journal and
+# Frigate's internal logs. snibbly's Alloy pushes to Loki on :3100.
+#
 # Only Grafana publishes a LAN port (:3002 — :3000 is taken by media).
 # Prometheus (:9090) is bound to loopback for ad-hoc curl; Grafana reaches it
-# on the compose network. Exporters publish nothing; snibbly's exporters are
+# on the compose network. Loki publishes :3100 for snibbly's pushes (LAN,
+# no auth — home-lab trade-off). Exporters publish nothing; snibbly's exporters are
 # scraped over the LAN (ufw-limited to ladybird, see snibbly/stacks/monitor).
 
 services:
@@ -101,3 +105,35 @@ services:
       - ./frigate-exporter:/app:ro
     ports:
       - "9101:9101"
+
+  loki:
+    container_name: loki
+    image: grafana/loki:3.6.24@sha256:d17f748c4d41d613de015ffff0c1625f135dd1a0c21a2df88541c7448c4b043c
+    restart: unless-stopped
+    user: "1000:1000"
+    command: ["-config.file=/etc/loki/loki.yml"]
+    volumes:
+      - ./loki:/etc/loki:ro
+      - ./loki-data:/loki
+    ports:
+      - "3100:3100"
+
+  # Runs as root: needs the docker socket, the journal, and /var/log/frigate.
+  alloy:
+    container_name: alloy
+    image: grafana/alloy:v1.23.0@sha256:b209f37fad4426ba7ce4bc9911a5b4db3d369502543558845c7d3699fd48fb74
+    restart: unless-stopped
+    command:
+      - run
+      - --server.http.listen-addr=127.0.0.1:12345
+      - --storage.path=/var/lib/alloy/data
+      - /etc/alloy/config.alloy
+    volumes:
+      - ./alloy:/etc/alloy:ro
+      - ./alloy-data:/var/lib/alloy/data          # read positions survive restarts
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /var/log/journal:/var/log/journal:ro
+      - /run/log/journal:/run/log/journal:ro
+      - /etc/machine-id:/etc/machine-id:ro
+      - /var/log/frigate:/var/log/frigate:ro
+    depends_on: [loki]

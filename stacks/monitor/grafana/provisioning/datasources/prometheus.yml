@@ -8,3 +8,10 @@ datasources:
     isDefault: true
     jsonData:
       timeInterval: 30s
+  - name: Loki
+    uid: loki
+    type: loki
+    access: proxy
+    url: http://loki:3100
+    jsonData:
+      maxLines: 2000

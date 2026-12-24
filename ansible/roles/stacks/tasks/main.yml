@@ -48,13 +48,13 @@
     group: "{{ admin_user }}"
   notify: restart monitor readers
 
-- name: monitor data dirs (prometheus + grafana run as uid 1000)
+- name: monitor data dirs (prometheus, grafana, loki run as uid 1000)
   ansible.builtin.file:
     path: "{{ stacks_root }}/monitor/{{ item }}"
     state: directory
     owner: "1000"
     group: "1000"
-  loop: [prometheus-data, grafana-data]
+  loop: [prometheus-data, grafana-data, loki-data]
   ignore_errors: "{{ ansible_check_mode }}"
 
 # Grafana admin password: generated once on the box, never in git. Anonymous

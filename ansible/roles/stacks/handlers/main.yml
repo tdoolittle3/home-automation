@@ -4,7 +4,7 @@
   changed_when: true
 
 - name: restart monitor readers
-  ansible.builtin.command: docker compose restart prometheus grafana frigate-exporter
+  ansible.builtin.command: docker compose restart prometheus grafana frigate-exporter loki alloy
   args:
     chdir: /opt/stacks/monitor
   changed_when: true

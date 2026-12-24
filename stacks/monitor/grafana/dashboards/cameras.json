@@ -32,6 +32,14 @@
     "overview"
    ],
    "asDropdown": false
+  },
+  {
+   "title": "Logs",
+   "type": "dashboards",
+   "tags": [
+    "logs"
+   ],
+   "asDropdown": false
   }
  ],
  "panels": [
@@ -100,6 +108,85 @@
   },
   {
    "id": 2,
+   "title": "Frigate errors per camera (log lines / 5 min)",
+   "type": "timeseries",
+   "datasource": {
+    "type": "loki",
+    "uid": "loki"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 7,
+    "w": 24,
+    "h": 6
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "sum by (camera) (count_over_time({source=\"frigate\", level=~\"ERROR|CRITICAL\"} [5m]))",
+     "legendFormat": "{{camera}}",
+     "datasource": {
+      "type": "loki",
+      "uid": "loki"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "custom": {
+      "drawStyle": "bars",
+      "fillOpacity": 70,
+      "stacking": {
+       "mode": "normal"
+      }
+     }
+    },
+    "overrides": []
+   },
+   "options": {},
+   "description": "Same time axis as coverage above: a coverage gap with a bar here is Frigate saying why (ffmpeg I/O errors, watchdog restarts)."
+  },
+  {
+   "id": 3,
+   "title": "Frigate log (warnings and errors)",
+   "type": "logs",
+   "datasource": {
+    "type": "loki",
+    "uid": "loki"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 13,
+    "w": 24,
+    "h": 9
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "{source=\"frigate\", level=~\"WARNING|ERROR|CRITICAL\"}",
+     "legendFormat": "",
+     "datasource": {
+      "type": "loki",
+      "uid": "loki"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {},
+    "overrides": []
+   },
+   "options": {
+    "showTime": true,
+    "wrapLogMessage": true,
+    "sortOrder": "Descending",
+    "enableLogDetails": true,
+    "dedupStrategy": "none"
+   },
+   "description": "Zoom the time range onto a gap to read what happened."
+  },
+  {
+   "id": 4,
    "title": "Frames from camera (fps)",
    "type": "timeseries",
    "datasource": {
@@ -108,7 +195,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 7,
+    "y": 22,
     "w": 12,
     "h": 8
    },
@@ -131,7 +218,7 @@
    "description": "Drop to 0 = stream lost. Detection-off cameras (simplicam) read near 0 anyway — use coverage for those."
   },
   {
-   "id": 3,
+   "id": 5,
    "title": "Newest footage age",
    "type": "stat",
    "datasource": {
@@ -140,7 +227,7 @@
    },
    "gridPos": {
     "x": 12,
-    "y": 7,
+    "y": 22,
     "w": 12,
     "h": 4
    },
@@ -184,7 +271,7 @@
    }
   },
   {
-   "id": 4,
+   "id": 6,
    "title": "Frigate API up",
    "type": "state-timeline",
    "datasource": {
@@ -193,7 +280,7 @@
    },
    "gridPos": {
     "x": 12,
-    "y": 11,
+    "y": 26,
     "w": 12,
     "h": 4
    },
@@ -262,7 +349,7 @@
    }
   },
   {
-   "id": 5,
+   "id": 7,
    "title": "Skipped frames (fps)",
    "type": "timeseries",
    "datasource": {
@@ -271,7 +358,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 15,
+    "y": 30,
     "w": 8,
     "h": 7
    },
@@ -293,7 +380,7 @@
    "options": {}
   },
   {
-   "id": 6,
+   "id": 8,
    "title": "Detection fps",
    "type": "timeseries",
    "datasource": {
@@ -302,7 +389,7 @@
    },
    "gridPos": {
     "x": 8,
-    "y": 15,
+    "y": 30,
     "w": 8,
     "h": 7
    },
@@ -324,7 +411,7 @@
    "options": {}
   },
   {
-   "id": 7,
+   "id": 9,
    "title": "Detector inference",
    "type": "timeseries",
    "datasource": {
@@ -333,7 +420,7 @@
    },
    "gridPos": {
     "x": 16,
-    "y": 15,
+    "y": 30,
     "w": 8,
     "h": 7
    },
@@ -357,7 +444,7 @@
    "options": {}
   },
   {
-   "id": 8,
+   "id": 10,
    "title": "Frigate uptime (drops = restarts)",
    "type": "timeseries",
    "datasource": {
@@ -366,7 +453,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 22,
+    "y": 37,
     "w": 12,
     "h": 7
    },
@@ -390,7 +477,7 @@
    "options": {}
   },
   {
-   "id": 9,
+   "id": 11,
    "title": "Recording disk used",
    "type": "timeseries",
    "datasource": {
@@ -399,7 +486,7 @@
    },
    "gridPos": {
     "x": 12,
-    "y": 22,
+    "y": 37,
     "w": 12,
     "h": 7
    },
@@ -425,7 +512,7 @@
    "options": {}
   },
   {
-   "id": 10,
+   "id": 12,
    "title": "Camera network (ping) vs stream — Kuma",
    "type": "state-timeline",
    "datasource": {
@@ -434,7 +521,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 29,
+    "y": 44,
     "w": 24,
     "h": 6
    },
@@ -504,5 +591,8 @@
    "description": "Ping up + stream down = camera alive but not delivering video. Both down = camera power or network."
   }
  ],
- "editable": true
+ "editable": true,
+ "templating": {
+  "list": []
+ }
 }
