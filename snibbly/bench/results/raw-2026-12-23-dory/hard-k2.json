@@ -1,0 +1,190 @@
+[
+ {
+  "spec": "dory-k2",
+  "items": [
+   {
+    "kind": "math",
+    "q": "How many permutations of 1,2,...,8 have no two adjacent entries differ",
+    "ok": true,
+    "tokens": 5442,
+    "finish": "stop",
+    "tail": "Forbidden adjacent value pairs are the 7 edges of the path \\(1-2-\\cdots-8\\). If \\(k\\) of these edges are chosen and they form \\(c\\) runs, they force \\(c\\) blocks with \\(2^c\\) internal orders, contributing \\(2^c(8-k)!\\). Inclusion-exclusion over the 7 edges gives 5242.\n\nANSWER: 5242",
+    "wall": 111.0
+   },
+   {
+    "kind": "math",
+    "q": "How many ordered pairs (a, b) of positive integers have least common m",
+    "ok": true,
+    "tokens": 1100,
+    "finish": "stop",
+    "tail": "360 = 2\u00b3\u00b73\u00b2\u00b75. For a prime p^e in 360, the exponents of p in (a,b) must be a pair in {0,1,...,e} with maximum e, giving (e+1)\u00b2 \u2212 e\u00b2 = 2e+1 choices. Thus the number is (2\u00b73+1)(2\u00b72+1)(2\u00b71+1) = 7\u00b75\u00b73 = 105.\n\nANSWER: 105",
+    "wall": 22.3
+   },
+   {
+    "kind": "math",
+    "q": "How many subsets of {1,2,...,14} contain no two elements that differ b",
+    "ok": true,
+    "tokens": 1122,
+    "finish": "stop",
+    "tail": ". The forbidden difference of 3 only connects elements within the same residue class:\n\n- {1,4,7,10,13}: path of 5 vertices \u2192 13 independent sets  \n- {2,5,8,11,14}: path of 5 vertices \u2192 13 independent sets  \n- {3,6,9,12}: path of 4 vertices \u2192 8 independent sets  \n\nTotal: 13\u00b713\u00b78 = 1352.\n\nANSWER: 1352",
+    "wall": 22.7
+   },
+   {
+    "kind": "math",
+    "q": "What are the last three digits of 7^(7^7)? Answer with the number.\n\nEn",
+    "ok": true,
+    "tokens": 4644,
+    "finish": "stop",
+    "tail": "343\nANSWER: 343",
+    "wall": 95.3
+   },
+   {
+    "kind": "math",
+    "q": "In how many ways can 200 cents be made from coins of 1, 5, 10, 25 and ",
+    "ok": true,
+    "tokens": 8687,
+    "finish": "stop",
+    "tail": ".\n\\]\n\nLet \\(f(M)\\) be that count. Then the total is \\(f(40)+f(30)+f(20)+f(10)+f(0)\\).\n\nComputing \\(f(M)\\) by summing over \\(d\\) and then \\(c\\):\n\n- \\(f(0) = 1\\)\n- \\(f(10) = 49\\)\n- \\(f(20) = 242\\)\n- \\(f(30) = 680\\)\n- \\(f(40) = 1463\\)\n\nAdding them:\n\n\\[\n1463 + 680 + 242 + 49 + 1 = 2435.\n\\]\n\nANSWER: 2435",
+    "wall": 180.3
+   },
+   {
+    "kind": "math",
+    "q": "A fair coin is flipped until the pattern H,T,H,H appears in consecutiv",
+    "ok": true,
+    "tokens": 8673,
+    "finish": "stop",
+    "tail": "Let \\(E_i\\) be the expected additional flips when the longest suffix matching a prefix of \\(HTHH\\) has length \\(i\\). The transitions give\n\\[\nE_0=2+E_1,\\quad E_1=2+E_2,\\quad E_2=1+\\tfrac12E_3+\\tfrac12E_0,\\quad E_3=1+\\tfrac12E_2.\n\\]\nSolving yields \\(E_0=18\\).\n\nANSWER: 18",
+    "wall": 179.8
+   },
+   {
+    "kind": "code",
+    "q": "Write a Python function `calc(s: str)` that evaluates a program of `;`",
+    "ok": false,
+    "tokens": 12000,
+    "finish": "length",
+    "tail": "",
+    "wall": 252.4
+   },
+   {
+    "kind": "code",
+    "q": "Write a Python function `schedule(tasks: dict[str, tuple[int, list[str",
+    "ok": false,
+    "tokens": 12000,
+    "finish": "length",
+    "tail": "",
+    "wall": 252.1
+   },
+   {
+    "kind": "code",
+    "q": "Write a Python function `glob_match(p: str, s: str) -> bool` matching ",
+    "ok": false,
+    "tokens": 12000,
+    "finish": "length",
+    "tail": "",
+    "wall": 252.3
+   },
+   {
+    "kind": "fact",
+    "q": "Which element has atomic number 74? Answer with the name.\n\nEnd your re",
+    "ok": true,
+    "tokens": 3820,
+    "finish": "stop",
+    "tail": "ANSWER: Tungsten",
+    "wall": 78.2
+   },
+   {
+    "kind": "fact",
+    "q": "In what year did the Peace of Westphalia end the Thirty Years' War?\n\nE",
+    "ok": true,
+    "tokens": 445,
+    "finish": "stop",
+    "tail": "The Thirty Years' War concluded with the Peace of Westphalia in 1648.\n\nANSWER: 1648",
+    "wall": 9.1
+   },
+   {
+    "kind": "fact",
+    "q": "What is the default TCP port of an MQTT broker WITHOUT TLS?\n\nEnd your ",
+    "ok": true,
+    "tokens": 393,
+    "finish": "stop",
+    "tail": "The default TCP port for an MQTT broker without TLS is 1883.\n\nANSWER: 1883",
+    "wall": 8.0
+   },
+   {
+    "kind": "fact",
+    "q": "What is the capital city of Kazakhstan? Answer with the city's current",
+    "ok": true,
+    "tokens": 273,
+    "finish": "stop",
+    "tail": "The capital city of Kazakhstan is Astana.\n\nANSWER: Astana",
+    "wall": 5.6
+   },
+   {
+    "kind": "agent",
+    "q": "Which room is the coldest right now, and what is its temperature?",
+    "ok": true,
+    "tokens": 675,
+    "calls": 9,
+    "changed": {},
+    "tail": "The coldest room right now is the **garage**, with a temperature of **41.5**.",
+    "wall": 15.0
+   },
+   {
+    "kind": "agent",
+    "q": "Turn off every light that is currently on, and change nothing else. Th",
+    "ok": true,
+    "tokens": 612,
+    "calls": 11,
+    "changed": {
+     "light.k1": "off",
+     "light.g1": "off"
+    },
+    "tail": "I turned off the following lights that were currently on:\n\n- light.k1 (kitchen)\n- light.g1 (garage)\n\nNo other lights were changed.",
+    "wall": 13.4
+   },
+   {
+    "kind": "agent",
+    "q": "If the office is below 67 degrees, turn on the heater there. If the ga",
+    "ok": true,
+    "tokens": 644,
+    "calls": 7,
+    "changed": {
+     "cover.g_door": "closed",
+     "switch.o_heater": "on"
+    },
+    "tail": "I've taken the necessary actions:\n\n1. **Office**: The temperature was 66.0\u00b0F (below 67\u00b0F), so I turned on the heater.\n2. **Garage**: The garage door was open, so I closed it.\n\nBoth actions have been completed successfully.",
+    "wall": 13.7
+   },
+   {
+    "kind": "agent",
+    "q": "Did a package get delivered today? If so, at what time and on which ca",
+    "ok": true,
+    "tokens": 713,
+    "calls": 7,
+    "changed": {},
+    "tail": "Yes, a package was delivered today. It was delivered at **13:05 (1:05 PM)** on the **porch** camera. The event details show a courier in a brown vehicle left a large box.",
+    "wall": 15.2
+   },
+   {
+    "kind": "agent",
+    "q": "How many lights are on in the whole house? Just check, don't change an",
+    "ok": true,
+    "tokens": 676,
+    "calls": 9,
+    "changed": {},
+    "tail": "There are 2 lights on in the whole house. ANSWER: 2",
+    "wall": 14.6
+   },
+   {
+    "kind": "agent",
+    "q": "Is the basement freezer running? Check, and tell me if you cannot find",
+    "ok": true,
+    "tokens": 483,
+    "calls": 5,
+    "changed": {},
+    "tail": "I've checked all the rooms in the house (kitchen, garage, office, and bedroom) and looked at the entities in each. I cannot find a basement freezer in this house. There is no basement listed as a room, and no freezer entity was found in any of the available rooms.",
+    "wall": 10.3
+   }
+  ]
+ }
+]

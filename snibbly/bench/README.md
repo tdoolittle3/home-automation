@@ -1,3 +1,50 @@
+# NVIDIA Dory 2.0 4B — 2026-12-23
+
+A 4B looped model: a shared block of layers runs 1–4 times per token (`k`), so
+depth costs compute instead of memory. Compared with the resident `qwen4-35b`
+at low effort. **Verdict: keep qwen4-35b.** Dory is close on short tests, but it
+writes far more tokens, and through Hermes it was slower and less accurate.
+
+| Model | Hard set | Standard text | Prefill t/s | Decode t/s | Tok/answer (standard) | Suite min (hard / standard) |
+|---|---|---|---|---|---|---|
+| qwen4-35b@low | 18/19 | 42/42 (12-07) | 276 | 28.2 | 252 | 17 / — |
+| dory k=1 | 12/19 | 38/42 | 2123 | 70.5 | 1896 | 20 / 19 |
+| dory k=2 | 16/19 | 41/42 | 1430 | 48.3 | 1842 | 26 / 27 |
+| dory k=4 | 17/19 | 40/42 | 875 | 29.9 | 1614 | 36 / 38 |
+
+| Hermes eval (13 questions, same day) | Passed | Total min | Timed out |
+|---|---|---|---|
+| qwen4-35b (nightly run) | 13/13 | 46 | 0 |
+| dory k=2, 64k context | 8/13 | 99 | 3 |
+
+- One run each, so a gap of one or two questions means little. One Hermes
+  failure (`yesterday_summary`) is debatable: Dory repeated an archive tag that
+  the event's own description contradicts.
+- Hermes timeouts differ: 600 s per question for Dory, the default 420 s for the
+  nightly run. The world-building questions keep their own longer limits.
+- The hard set is new (`hard_probe.py`): math with brute-forced keys, code, facts
+  and multi-step tool loops. Dory got all six tool loops right at every `k`; most
+  code misses ran into the 12k-token answer cap.
+- **Memory:** Hermes refuses a window under 64,000 tokens. Dory needs 4.7 GB of
+  GPU 0 for that, which does not fit beside `qwen4-35b`. The quality runs above
+  used an 18k window so both could stay loaded (`k=4` with `last_loop` KV, the
+  others with `per_loop`).
+- **Build:** support is only in a draft llama.cpp PR
+  ([32766](https://github.com/ggml-org/llama.cpp/pull/32766)). Built side by side
+  in `/opt/llama.cpp-dory` from the revision on NVIDIA's model card (`c7a2009`,
+  `shan18/llama.cpp`). Weights: `netprojects/Nemotron-Labs-Dory2.0-4B-GGUF`
+  Q6_K. Not in llama-swap or litellm.
+- GPU 0 sat at 86 °C for most of the quality runs. No freeze.
+- Data: `results/raw-2026-12-23-dory/`. The Hermes file is **counts only**: the
+  answers describe people at the house.
+- Reproduce the quality runs (on snibbly): `./run_dory.sh 2 full 18432`.
+- Reproduce the Hermes run: `SOLO=1 ./run_dory.sh 2 serve 64000` on snibbly
+  (unloads `qwen4-35b`, so live Hermes chats fail meanwhile), tunnel port 9931 to
+  ladybird's loopback over SSH, then run `hermes_dory.py` in the hermes container.
+  Stop Dory once it writes `ASKED`, so the judge model has room to load.
+
+---
+
 # Qwen4-35B-A3B Heretic — 2026-12-07
 
 darrellbest's Heretic ARA build of Qwen4-35B-A3B (Q4_K_M, refusals removed) vs.
