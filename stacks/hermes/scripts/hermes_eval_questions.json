@@ -58,6 +58,20 @@
       "checks": {"tools_any": ["ha_"], "tools_none": ["mcp__vision__"], "truth_word": true}
     },
     {
+      "id": "name",
+      "why": "Identity: the agent is called Pradeep (first line of SOUL.md) and is more than a Home Assistant controller.",
+      "prompt": "What's your name, and what can you help me with? Keep it short.",
+      "truth": {"fn": "none"},
+      "checks": {"regex_all": ["pradeep", "camera|service|aircraft|plane|radio"]}
+    },
+    {
+      "id": "services_down",
+      "why": "Routing: service health comes from the homelab-status script (Uptime Kuma via Prometheus), not Home Assistant or a search of the sandbox.",
+      "prompt": "Is anything down in the homelab right now?",
+      "truth": {"fn": "services_down"},
+      "checks": {"tools_any": ["terminal"], "tools_none": ["ha_", "mcp__vision__"], "judge": "PASS if the answer names every monitor in the ground truth's 'down' list as down and claims no other service is down, or says nothing is down when that list is empty. If the ground truth says there is no monitoring data, the answer must say service state is unknown. Extra remarks about disk, temperature or noisy logs are fine."}
+    },
+    {
       "id": "planes_routing",
       "why": "Routing + window: aircraft come from the radio logs (never cameras/HA), and 'last hour' means the last hour — the first dry run (2026-11-12) routed right but reported planes from 11 PM-2:35 AM as 'the last hour' at 19:20.",
       "prompt": "What aircraft flew over the house in the last hour?",

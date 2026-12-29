@@ -114,11 +114,11 @@ compression:
   enabled: true
   threshold: 0.85
 
-# MCP servers Hermes connects to at startup (tools exposed as mcp_<server>_*).
+# MCP servers Hermes connects to at startup (tools exposed as mcp__<server>__*).
 # Restart the gateway after changing this block.
 mcp_servers:
   # Camera-archive search on snibbly (vision-mcp service, docs/vision.md "Agent
-  # search") — mcp_vision_* (search / recent_events / frames_with / entities),
+  # search") — mcp__vision__* (search / recent_events / frames_with / entities),
   # all read-only, fit the Operator profile.
   vision:
     url: "http://192.168.0.19:8097/mcp"
