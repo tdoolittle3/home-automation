@@ -111,6 +111,30 @@ services:
     ports:
       - "9101:9101"
 
+  # Up/down for services published only through `tailscale serve`. Bridge
+  # containers (the home dashboard) are refused on those ports since Tailscale
+  # 1.104, so this asks from the host's network and answers on the LAN IP:
+  # /health/<name>, 200 or 503. docs/monitoring.md.
+  serve-probe:
+    container_name: serve-probe
+    image: python:3.13.18-alpine@sha256:2dafa4c95926379dcc636436837cce19e084c7c42cf65f141e011529febca06e
+    restart: unless-stopped
+    network_mode: host
+    user: "65534:65534"
+    command: ["python", "-u", "/app/serve_probe.py"]
+    environment:
+      LISTEN_ADDRESS: 192.168.0.13
+      LISTEN_PORT: "9103"
+      TARGETS: >-
+        hermes=https://ladybird.tail0e6756.ts.net:9119/
+        hermes-reports=https://ladybird.tail0e6756.ts.net:9123/
+    # Containers have no tailnet DNS, even on the host's network. The name has
+    # to stay in the URL because the certificate is checked against it.
+    extra_hosts:
+      - "ladybird.tail0e6756.ts.net:100.69.144.83"
+    volumes:
+      - ./serve-probe:/app:ro
+
   loki:
     container_name: loki
     image: grafana/loki:3.6.24@sha256:d17f748c4d41d613de015ffff0c1625f135dd1a0c21a2df88541c7448c4b043c

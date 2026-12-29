@@ -25,6 +25,9 @@ Every item here cost real debugging time. Read the relevant ones before changing
   container failing with `Temporary failure resolving`.
 - **`docker exec -i` inside a `while read` loop consumes the caller's heredoc**, silently
   truncating the loop. Drop `-i` and redirect `</dev/null`.
+- **A container cannot reach this host's `tailscale serve` ports.** Tailscale 1.104 bound them to
+  `tailscale0`, so bridge containers get "connection refused" while browsers are fine. Use the
+  [serve probe](monitoring.md#serve-probe) for health checks.
 
 ## Frigate
 

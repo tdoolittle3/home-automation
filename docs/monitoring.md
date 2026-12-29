@@ -10,6 +10,7 @@ per-camera frame rate, and a **recording-coverage timeline** showing which camer
 | Prometheus (queries; LAN, read by the home dashboard) | `http://192.168.0.13:9090` |
 | Loki (logs; Grafana is the way in) | `http://192.168.0.13:3100` (push API; snibbly ships here) |
 | Frigate exporter (metrics + per-camera health) | `http://192.168.0.13:9101/metrics`, `/health/<camera>` |
+| Serve probe (health of `tailscale serve` services) | `http://192.168.0.13:9103/health/<name>` |
 
 ```mermaid
 flowchart LR
@@ -97,6 +98,22 @@ fps. For older footage, Frigate's own History view shows one camera and one day 
 `libnvidia-ml.so.1`, so it needs no nvidia-container-toolkit. If a driver upgrade moves that
 library, fix the mount path.
 
+### Serve probe
+
+Hermes (`:9119`) and Hermes Reports (`:9123`) are reachable only through `tailscale serve`. Since
+Tailscale 1.104 its listeners are bound to the `tailscale0` interface on purpose
+([tailscale#21737](https://github.com/tailscale/tailscale/issues/21737)), so a bridge container on
+ladybird gets "connection refused" while the service is fine. The host and other tailnet devices
+are not affected.
+
+`serve-probe` (`serve-probe/serve_probe.py`, stdlib Python, host network) makes the request from
+the host's side, through the serve proxy and with the certificate checked. `/health/hermes` and
+`/health/hermes-reports` return 200 when the service answered and 503 with the reason when it did
+not. An unknown name is also 503. The home dashboard's Services tiles read it.
+
+To add a service, add `name=url` to `TARGETS` in the compose file. Callers can only pick a name
+from that list, so the probe does not expose other loopback-only ports to the LAN.
+
 ### Kuma "stream" monitors
 
 `Camera <name> stream` (group Cameras) is an HTTP monitor on `:9101/health/<camera>`. It returns
@@ -138,6 +155,7 @@ as usual ([uptime-kuma.md](uptime-kuma.md)).
 ```sh
 curl -s 192.168.0.13:9090/api/v1/targets | jq -r '.data.activeTargets[] | "\(.health) \(.labels.job) \(.scrapeUrl)"'
 curl -s http://192.168.0.13:9101/health/driveway
+curl -s http://192.168.0.13:9103/health/hermes
 ```
 
 ## On the home dashboard
