@@ -2,6 +2,7 @@
 time/day matching, grading and verdicts. No Hermes, MCP or HA needed."""
 
 import datetime
+import io
 import json
 import os
 import sys
@@ -30,6 +31,15 @@ def test_parse_stream_unwraps_meta_tools_and_takes_result_text():
 def test_parse_stream_falls_back_to_text_events():
     out = he.parse_stream(['{"type":"text","text":"Hel"}', '{"type":"text","text":"lo"}'])
     assert out["answer"] == "Hello" and out["tools"] == []
+
+
+def test_services_down_lists_down_monitors_and_flags_no_data():
+    def opener(rows):
+        return lambda url, timeout: io.BytesIO(json.dumps({"data": {"result": rows}}).encode())
+    rows = [{"metric": {"monitor_name": n}, "value": [0, v]} for n, v in (("Immich", "0"), ("n8n", "1"))]
+    t = he.services_down(opener(rows))
+    assert t["facts"] == {"monitors": 2, "down": ["Immich"]} and t["answer"] == "yes"
+    assert "unknown" in he.services_down(opener([]))["facts"]
 
 
 def test_answer_minutes_handles_12h_and_24h():
@@ -130,7 +140,7 @@ def test_question_file_is_valid():
              "critiqued", "brief", "min_parts", "shapes_any", "original", "own_code", "code_regex_all",
              "clean_build"}
     fns = {"none", "fixed", "tag_latest", "tag_in_window", "timeline", "ha_state",
-           "adsb_recent", "world_landmarks", "world_asset"}
+           "adsb_recent", "world_landmarks", "world_asset", "services_down"}
     for q in qs:
         assert q["prompt"] and q.get("why")
         assert isinstance(q.get("timeout", 0), int), q["id"]

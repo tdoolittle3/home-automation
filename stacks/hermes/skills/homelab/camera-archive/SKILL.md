@@ -1,7 +1,7 @@
 ---
 name: camera-archive
-description: Answer questions about what or who the security cameras saw — people, vehicles (garbage truck, delivery van, mail truck, school bus), animals, by day or description — using the mcp_vision_* tools, which hold the full detection archive. Home Assistant's frigate sensors are the wrong source for these questions, and so is this archive for aircraft (planes come from the radio-logs skill, not the cameras).
-version: 1.4.0
+description: Answer questions about what or who the security cameras saw — people, vehicles (garbage truck, delivery van, mail truck, school bus), animals, by day or description — using the mcp__vision__* tools, which hold the full detection archive. Home Assistant's frigate sensors are the wrong source for these questions, and so is this archive for aircraft (planes come from the radio-logs skill, not the cameras).
+version: 1.4.1
 author: homelab
 license: MIT
 platforms: [linux]
@@ -26,9 +26,9 @@ metadata:
   (garbage truck, delivery van, mail truck, school bus), clusters recurring
   individuals, and **writes a one-to-two-sentence description of every event**
   ("A person in a red top is walking several black dogs on leashes down the
-  driveway"). The `mcp_vision_*` tools query it.
+  driveway"). The `mcp__vision__*` tools query it.
 
-So: answer from `mcp_vision_*`. Frigate's events are *inputs* to it — results
+So: answer from `mcp__vision__*`. Frigate's events are *inputs* to it — results
 with `source: frigate` started as a Frigate event, `source: sweep` are finds
 Frigate never flagged. Both are real. Never use HA's frigate sensors for
 "what/who/when" questions; they only say what's in frame right now.
@@ -47,18 +47,18 @@ your answer.
 
 | Question shape | Tool and call |
 |---|---|
-| "What happened this morning?" / "Describe yesterday" / "Anything last night?" | `mcp_vision_timeline` since='this morning' / 'yesterday' / 'last night' |
-| "Did someone drop off a package?" / "Anyone with a dog?" | `mcp_vision_search` query='carrying a box' / 'dog' — read `caption_matches` first |
-| "Did the garbage truck come Wednesday morning?" | `mcp_vision_recent_events` tag='garbage truck', since='wednesday morning' |
-| "When did the mail truck last come?" | `mcp_vision_tags` (last_seen per kind), then `recent_events` tag='mail truck' for detail |
-| "Who was by the driveway today?" | `mcp_vision_recent_events` label='person', camera='driveway', since='today' |
-| "Any people at night?" (a specific label) | `mcp_vision_recent_events` label='person', since='last night' |
-| "Was there a red pickup this week?" (not a tag) | `mcp_vision_search` query='red pickup truck', since='7d' |
-| "Person walking a dog?" | `mcp_vision_frames_with` labels=['person','dog'] |
-| "Is that the same person as yesterday?" | `mcp_vision_entities` label='person' |
+| "What happened this morning?" / "Describe yesterday" / "Anything last night?" | `mcp__vision__timeline` since='this morning' / 'yesterday' / 'last night' |
+| "Did someone drop off a package?" / "Anyone with a dog?" | `mcp__vision__search` query='carrying a box' / 'dog' — read `caption_matches` first |
+| "Did the garbage truck come Wednesday morning?" | `mcp__vision__recent_events` tag='garbage truck', since='wednesday morning' |
+| "When did the mail truck last come?" | `mcp__vision__tags` (last_seen per kind), then `recent_events` tag='mail truck' for detail |
+| "Who was by the driveway today?" | `mcp__vision__recent_events` label='person', camera='driveway', since='today' |
+| "Any people at night?" (a specific label) | `mcp__vision__recent_events` label='person', since='last night' |
+| "Was there a red pickup this week?" (not a tag) | `mcp__vision__search` query='red pickup truck', since='7d' |
+| "Person walking a dog?" | `mcp__vision__frames_with` labels=['person','dog'] |
+| "Is that the same person as yesterday?" | `mcp__vision__entities` label='person' |
 
 Order of preference for "did X come/happen": a **tag** if X is one (check
-`mcp_vision_tags`) → a **label** (person, car, truck, dog, cat…) →
+`mcp__vision__tags`) → a **label** (person, car, truck, dog, cat…) →
 `search` with a description. A tag hit is precise; `search` is a fuzzy
 similarity ranking and will always return *something* — only trust scores
 around 0.28+ and say it's a visual-similarity match.
