@@ -102,6 +102,10 @@ root of a port, not under a sub-path.
   unchanged as `main`, worlds don't see each other's assets or events, folders copied in by hand, moves and
   copies with mesh data and garbage collection running in both worlds, name clashes and missing landmarks,
   restoring from `world.json` and from the graveyard.
+- **Admin pages:** the sign-in cookie, the gallery's preview caching and archived previews are in
+  `test/worlds.test.mjs`. The pages themselves were driven with Playwright in headless Edge at 390 px
+  (touch), 320 px dark and 1280 px, against a local server and the real `preview/render.mjs`: every action,
+  a wrong token, a live change from another client, and the 3D client in two worlds.
 - **Spec v2 in the browser (manual, done for the spec-v2 PR):** the six
   examples POSTed to a local server and walked in headless Edge: zero
   console errors; maze walls block the player (inside and outside), the

@@ -33,6 +33,8 @@ model to read and correct).
 | `POST /api/assets/:name/transfer` | token | move, copy or rename, within a world or to another ([Moving](worlds.md#moving-copying-renaming)) |
 | `GET /api/removed` | – | everything removed and not brought back, from world.json and the graveyard |
 | `GET /api/graveyard` | – | `{total, entries: [{id, name, destroyed, archived, reason, restored_to?}]}`, newest 100 first |
+| `GET /api/graveyard/:id/preview?size=512` | – | PNG of an archived asset |
+| `GET /api/session` · `POST` · `DELETE` | – | browser [sign-in](admin.md#signing-in) for the admin pages. Programs use the bearer token |
 | `POST /api/graveyard/:id/transfer` | token | bring back one archived asset, here or in another world |
 | `GET /api/preview/:name?size=512` | – | PNG of a stored asset ([Preview thumbnails](#preview-thumbnails)) |
 | `POST /api/preview?size=512` | token | PNG of an **unsaved** spec — check it before placing it |
@@ -203,7 +205,8 @@ whatever `build.js` builds, so new part types need no change here.
 built-in WebSocket), loads `http://world:8770/preview.html` once, and calls
 `window.renderPreview(spec)` for each request. WebGL runs on SwiftShader (CPU),
 since there's no GPU in the container. The world server proxies to it
-(`PREVIEW_URL`), caches the last 32 PNGs by spec content, and answers 503 with
+(`PREVIEW_URL`), caches up to 24 MB of PNGs by spec content (stored assets
+also get an `ETag`, so a browser re-asking costs a 304), and answers 503 with
 a clear message when it's down or unset. Renders are serialized; more than 4
 waiting → 429.
 
