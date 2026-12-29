@@ -1,0 +1,65 @@
+{
+  "name": "Beagleton",
+  "scene": {
+    "preset": "mountain_valley"
+  },
+  "spawn": {
+    "at": [
+      0,
+      2,
+      62
+    ],
+    "yaw": 0
+  },
+  "landmarks": {
+    "town_square": {
+      "at": [
+        0,
+        0
+      ],
+      "radius": 7,
+      "kind": "plaza"
+    },
+    "pond": {
+      "at": [
+        -28,
+        48
+      ],
+      "radius": 7,
+      "kind": "pond"
+    }
+  },
+  "town": {
+    "spirit": "Beagleton is a small, simple mountain town in western Colorado in early winter, with snowy peaks and a dirt main street. It grows slowly, one thing at a time, and each addition has a reason in the life of the town.",
+    "palette": {"timber": "#8a6242", "dark_timber": "#5a4030", "weathered": "#a89a84", "whitewash": "#e6dfd0", "brick_red": "#8c3b2e", "sage": "#7d8a6a", "mustard": "#c39a4a", "slate_roof": "#4e535b", "tin_roof": "#8d979c", "snow": "#f2f5f8", "glass": "#5f7f92", "iron": "#33363b", "stone": "#8b867e"},
+    "floor": {"x": 45, "z": 75, "corner": 30},
+    "max_size": [14, 14, 18],
+    "streets": [
+      {"name": "Main Street", "from": [0, 66], "to": [0, -52], "width": 12},
+      {"name": "Cross Street", "from": [-38, 0], "to": [38, 0], "width": 9}
+    ],
+    "lots": [
+      {"id": "main_w3", "where": "Main Street, west side, by the square", "at": [-14, -14], "size": [12, 12, 10], "facing": "east"},
+      {"id": "main_e3", "where": "Main Street, east side, by the square", "at": [14, -14], "size": [12, 12, 9], "facing": "west"},
+      {"id": "main_w4", "where": "Main Street, west side, by the square", "at": [-14, 14], "size": [12, 12, 12], "facing": "east"},
+      {"id": "main_e4", "where": "Main Street, east side, by the square", "at": [14, 14], "size": [11, 11, 8], "facing": "west"},
+      {"id": "main_w2", "where": "Main Street, west side", "at": [-14, -28], "size": [11, 11, 9], "facing": "east"},
+      {"id": "main_e2", "where": "Main Street, east side", "at": [14, -28], "size": [9, 10, 8], "facing": "west"},
+      {"id": "main_w5", "where": "Main Street, west side", "at": [-14, 28], "size": [11, 12, 8], "facing": "east"},
+      {"id": "main_e5", "where": "Main Street, east side", "at": [14, 28], "size": [10, 10, 8], "facing": "west"},
+      {"id": "main_w1", "where": "Main Street, west side, near its end", "at": [-14, -42], "size": [10, 10, 8], "facing": "east"},
+      {"id": "main_e1", "where": "Main Street, east side, near its end", "at": [14, -42], "size": [11, 11, 9], "facing": "west"},
+      {"id": "main_w6", "where": "Main Street, west side, by the pond", "at": [-14, 42], "size": [11, 11, 7], "facing": "east"},
+      {"id": "main_e6", "where": "Main Street, east side, at the way into town", "at": [14, 42], "size": [12, 12, 9], "facing": "west"},
+      {"id": "main_end", "where": "the end of Main Street, under the big peak: everyone looks at it", "at": [0, -60], "size": [11, 15, 17], "facing": "south"},
+      {"id": "cross_1", "where": "Cross Street, west", "at": [-29, -12], "size": [10, 10, 10], "facing": "south"},
+      {"id": "cross_2", "where": "Cross Street, east", "at": [29, -12], "size": [10, 10, 9], "facing": "south"},
+      {"id": "cross_3", "where": "Cross Street, west", "at": [-29, 12], "size": [9, 9, 7], "facing": "north"},
+      {"id": "cross_4", "where": "Cross Street, east", "at": [29, 12], "size": [9, 9, 7], "facing": "north"},
+      {"id": "back_1", "where": "behind Main Street, west, a small tall plot", "at": [-31, -33], "size": [7, 7, 13], "facing": "east"},
+      {"id": "back_2", "where": "behind Main Street, east, roomy", "at": [31, 30], "size": [13, 13, 11], "facing": "west"},
+      {"id": "back_3", "where": "behind Main Street, east, roomy", "at": [31, -31], "size": [13, 12, 9], "facing": "west"}
+    ]
+  },
+  "assets": []
+}
