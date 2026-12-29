@@ -157,6 +157,25 @@ export function valleyGrid() {
   return { positions, indices };
 }
 
+// Height of the drawn surface (the facets, not the smooth function under
+// them), so things on a slope stand on it. Looks only at the cells around the
+// spot; grid points are nudged by less than a cell.
+export function gridHeight({ positions: p, indices }, x, z) {
+  const n = VALLEY.size / VALLEY.cell;
+  const ci = Math.floor((x + VALLEY.size / 2) / VALLEY.cell);
+  const cj = Math.floor((z + VALLEY.size / 2) / VALLEY.cell);
+  for (let j = Math.max(0, cj - 1); j <= Math.min(n - 1, cj + 1); j++)
+    for (let i = Math.max(0, ci - 1); i <= Math.min(n - 1, ci + 1); i++)
+      for (let k = (j * n + i) * 6, end = k + 6; k < end; k += 3) {
+        const [a, b, c] = [indices[k] * 3, indices[k + 1] * 3, indices[k + 2] * 3];
+        const d = (p[b + 2] - p[c + 2]) * (p[a] - p[c]) + (p[c] - p[b]) * (p[a + 2] - p[c + 2]);
+        const u = ((p[b + 2] - p[c + 2]) * (x - p[c]) + (p[c] - p[b]) * (z - p[c + 2])) / d;
+        const v = ((p[c + 2] - p[a + 2]) * (x - p[c]) + (p[a] - p[c]) * (z - p[c + 2])) / d;
+        if (u >= -1e-6 && v >= -1e-6 && u + v <= 1 + 1e-6) return u * p[a + 1] + v * p[b + 1] + (1 - u - v) * p[c + 1];
+      }
+  return valleyHeight(x, z);
+}
+
 // The triangles that need their own collider: everything that rises above the
 // floor, plus what lies beyond the 400 m physics slab. The flat rest is left
 // to the slab, because two coincident surfaces make feet jitter.
@@ -170,7 +189,7 @@ export function valleySlopes({ positions, indices }) {
   return { positions, indices: new Uint32Array(out) };
 }
 
-// Pines on the lower slopes: [{x, y, z, s (height m), r (turn), c (shade 0..1)}].
+// Pines on the lower slopes: [{x, y, z, r (turn), and 0..1: s (height), c (shade), pick (kind)}].
 // Backdrop only. `max` thins them evenly for phones.
 export function valleyTrees(max = 900) {
   const out = [];
@@ -187,8 +206,8 @@ export function valleyTrees(max = 900) {
       if (slope > 1.15) continue;
       if (noise2(x / 34, z / 34, 6) < 0.36) continue; // clearings
       out.push({
-        x, y: y - 1, z, // sunk a little: the facets cut below the exact height
-        s: 5.5 + 5 * hash2(gx, gz, 23), r: hash2(gx, gz, 24) * 6.283, c: hash2(gx, gz, 25), k: hash2(gx, gz, 26),
+        x, y, z,
+        s: hash2(gx, gz, 23), pick: hash2(gx, gz, 27), r: hash2(gx, gz, 24) * 6.283, c: hash2(gx, gz, 25), k: hash2(gx, gz, 26),
       });
     }
   out.sort((a, b) => a.k - b.k);

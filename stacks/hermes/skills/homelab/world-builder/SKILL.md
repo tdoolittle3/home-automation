@@ -78,13 +78,17 @@ what sets yours apart (its telling parts, their size and place).
 ### The town (Beagleton)
 
 A small town in its own world that YOU grow. Nobody lists what to build.
-1. `mcp__worldsmith__town_plan()`: the spirit of the place, its colours,
-   what stands there, free plots. Then decide what the town needs next.
+1. `mcp__worldsmith__town_plan()`: the spirit of the place, its story so
+   far, colours, what stands there, free plots. Then decide what happens
+   next in the town, and what that adds. Pick up an open thread or start one.
 2. Something for a plot: `draw_object(name, parts, intent, subject,
    lot="<plot>", place=true)`; it is placed and turned for you. Anything
    else: `world="Beagleton"`, anywhere on the valley floor.
 3. Colours by their names from the plan. When it says too big, send the
    same parts with the `scale` it gives.
+4. Once it is PLACED: `mcp__worldsmith__town_journal(asset, title, story,
+   summary, people, threads)`. That is the town's memory: keep names and
+   facts consistent with it. Never use your own memory for the town.
 
 ## Vibe curves
 

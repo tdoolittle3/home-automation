@@ -3,9 +3,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {
-  VALLEY, sceneOf, groundHeight, valleyHeight, valleyFloorDistance, valleyGrid, valleySlopes, valleyTrees, onSkiRun,
+  VALLEY, sceneOf, groundHeight, valleyHeight, valleyFloorDistance, valleyGrid, gridHeight, valleySlopes, valleyTrees, onSkiRun,
 } from '../public/terrain.js';
 import { resolveWorld } from '../public/spec.js';
+import { PINES } from '../public/trees.js';
 
 test('sceneOf: default, known, unknown', () => {
   assert.deepEqual(sceneOf({}), { preset: 'meadow', error: null });
@@ -38,6 +39,14 @@ test('grid: finite, facing up, never below the floor, cheap', () => {
   assert.ok(s.indices.length > 0 && s.indices.length < g.indices.length, 'the flat floor is left to the slab');
 });
 
+test('gridHeight: the corners are exact, the floor is 0, slopes stay near the smooth shape', () => {
+  const g = valleyGrid();
+  for (let i = 0; i < g.positions.length; i += 3 * 97)
+    assert.ok(Math.abs(gridHeight(g, g.positions[i], g.positions[i + 2]) - g.positions[i + 1]) < 1e-3, `grid point ${i / 3}`);
+  assert.equal(gridHeight(g, 3, 4), 0);
+  for (const t of valleyTrees(300)) assert.ok(Math.abs(gridHeight(g, t.x, t.z) - t.y) < 6, `${t.x},${t.z}`);
+});
+
 test('pines: off the floor, off the runs, below the treeline, thinned by max', () => {
   const t = valleyTrees(5000);
   assert.ok(t.length > 500, `${t.length} pines`);
@@ -50,6 +59,14 @@ test('pines: off the floor, off the runs, below the treeline, thinned by max', (
 });
 
 const beagleton = () => JSON.parse(fs.readFileSync(new URL('../examples/worlds/beagleton.json', import.meta.url), 'utf8'));
+
+test('the pines are sound: shares add up, faces index real vertices, cheap enough for a phone', () => {
+  assert.ok(Math.abs(PINES.reduce((n, p) => n + p.share, 0) - 1) < 1e-9);
+  for (const p of PINES)
+    for (const q of p.parts) for (const f of q.faces) assert.ok(f.length === 3 && f.every((i) => q.vertices[i]), p.name);
+  const each = PINES.reduce((n, p) => n + p.share * p.parts.reduce((m, q) => m + q.faces.length, 0), 0);
+  assert.ok(each * 600 < 80000, `${each * 600} triangles on a phone`);
+});
 
 test('the example town resolves cleanly', () => {
   const w = beagleton();

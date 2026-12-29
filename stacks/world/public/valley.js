@@ -2,11 +2,12 @@
 // daylight, faceted mountains with snow above the treeline, pines and two ski
 // runs. Shape comes from terrain.js; this file only draws it.
 //
-// Cost: one terrain mesh (~9-10k triangles), one instanced draw of pines, one
-// sky shader. Nothing here casts shadows; the ground receives them.
+// Cost: one terrain mesh (~9-10k triangles), one instanced draw per kind of
+// pine (trees.js), one sky shader. Nothing here casts shadows; the ground receives them.
 
 import * as THREE from 'three';
-import { valleyGrid, valleyTrees, onSkiRun, noise2, hash2 } from './terrain.js';
+import { valleyGrid, gridHeight, valleyTrees, onSkiRun, noise2, hash2 } from './terrain.js';
+import { PINES } from './trees.js';
 
 const HORIZON = new THREE.Color('#cfe0ee');
 export const VALLEY_LOOK = {
@@ -155,57 +156,55 @@ function makeTerrain(grid) {
   return mesh;
 }
 
-// A 1 m tall pine: trunk plus three six-sided skirts, frosted toward the top.
-function pineGeometry() {
+// One of the agent's pines (trees.js) as a 1 m tall geometry, flat colours
+// per part.
+function pineGeometry(pine) {
   const pos = [];
   const col = [];
-  const put = (p, c) => {
-    pos.push(...p);
-    col.push(c.r, c.g, c.b);
-  };
-  const ring = (sides, r0, y0, r1, y1, c0, c1) => {
-    const at = (k, r, y) => [Math.sin((k / sides) * 2 * Math.PI) * r, y, Math.cos((k / sides) * 2 * Math.PI) * r];
-    for (let i = 0; i < sides; i++) {
-      put(at(i, r0, y0), c0);
-      put(at(i + 1, r0, y0), c0);
-      put(at(i + 1, r1, y1), c1);
-      if (r1 > 0) {
-        put(at(i, r0, y0), c0);
-        put(at(i + 1, r1, y1), c1);
-        put(at(i, r1, y1), c1);
+  let top = 0;
+  for (const part of pine.parts) {
+    const c = new THREE.Color(part.color);
+    for (const face of part.faces)
+      for (const v of face) {
+        const p = part.vertices[v];
+        pos.push(...p);
+        col.push(c.r, c.g, c.b);
+        top = Math.max(top, p[1]);
       }
-    }
-  };
-  const bark = new THREE.Color('#5b4636');
-  const green = new THREE.Color('#2f5a41');
-  const frost = new THREE.Color('#dfeaf0');
-  ring(4, 0.03, 0, 0.03, 0.22, bark, bark);
-  ring(6, 0.22, 0.17, 0, 0.6, green, green);
-  ring(6, 0.17, 0.42, 0, 0.82, green, green.clone().lerp(frost, 0.5));
-  ring(6, 0.115, 0.66, 0, 1, green.clone().lerp(frost, 0.25), frost);
+  }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.scale(1 / top, 1 / top, 1 / top);
   g.computeVertexNormals();
   return g;
 }
 
-function makeForest(count) {
+function makeForest(count, grid) {
+  const group = new THREE.Group();
+  group.name = 'forest';
+  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0 });
   const trees = valleyTrees(count);
-  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0, side: THREE.DoubleSide });
-  const mesh = new THREE.InstancedMesh(pineGeometry(), mat, trees.length);
   const o = new THREE.Object3D();
   const shade = new THREE.Color();
-  trees.forEach((t, i) => {
-    o.position.set(t.x, t.y, t.z);
-    o.rotation.set(0, t.r, 0);
-    o.scale.setScalar(t.s);
-    o.updateMatrix();
-    mesh.setMatrixAt(i, o.matrix);
-    mesh.setColorAt(i, shade.setScalar(0.8 + 0.4 * t.c));
-  });
-  mesh.name = 'forest';
-  return mesh;
+  let from = 0;
+  for (const pine of PINES) {
+    // t.pick is random per tree, so the kinds are mixed all over the slopes
+    const mine = trees.filter((t) => t.pick >= from && t.pick < from + pine.share);
+    from += pine.share;
+    const mesh = new THREE.InstancedMesh(pineGeometry(pine), mat, mine.length);
+    mine.forEach((t, i) => {
+      o.position.set(t.x, gridHeight(grid, t.x, t.z) - 0.15, t.z); // roots: no gap on the downhill side
+      o.rotation.set(0, t.r, 0);
+      o.scale.setScalar(pine.height[0] + (pine.height[1] - pine.height[0]) * t.s);
+      o.updateMatrix();
+      mesh.setMatrixAt(i, o.matrix);
+      mesh.setColorAt(i, shade.setScalar(0.85 + 0.35 * t.c));
+    });
+    mesh.name = `forest:${pine.name}`;
+    group.add(mesh);
+  }
+  return group;
 }
 
 // -> { group, grid (terrain.js valleyGrid, for the collider), update(t, camera) }
@@ -214,7 +213,7 @@ export function createValley({ touchDevice }) {
   const sky = makeSky();
   const group = new THREE.Group();
   group.name = 'mountain_valley';
-  group.add(sky, makeTerrain(grid), makeForest(touchDevice ? 600 : 1100));
+  group.add(sky, makeTerrain(grid), makeForest(touchDevice ? 600 : 1100, grid));
   return {
     group,
     grid,

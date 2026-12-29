@@ -54,6 +54,7 @@ import os
 import ipaddress
 import math
 import re
+import shutil
 import socket
 import stat
 import threading
@@ -2904,22 +2905,169 @@ def _size_words(size):
 
 @server.tool()
 def town_plan() -> str:
-    """The town: its spirit, its colours, what stands there already and which
-    plots are free. Call it before building anything in the town. What to
-    build is your decision."""
+    """The town: its spirit, its story so far, its colours, what stands there
+    and which plots are free. Call it before building anything in the town.
+    What to build is your decision."""
     town, err = _town_doc()
     if err:
         return f"FAILED: {err['error']}"
     taken, loose = _on_lots(town)
-    lines = [town.get("spirit") or town["name"],
+    lines = [town.get("spirit") or town["name"], "", *_story_so_far(),
              "", "colours (use these names, 3 to 5 of them): " + ", ".join(f"{k} {v}" for k, v in (town.get("palette") or {}).items()),
              "", "STANDING: " + (", ".join([f"{n} (plot {i})" for i, ns in taken.items() for n in ns] + loose) or "nothing yet"),
              "", "FREE PLOTS (an offer: place and facing are worked out for you):"]
     lines += [f"- {x['id']}: {x['where']}; at most {_size_words(x['size'])}" for x in town.get("lots") or [] if not taken[x["id"]]] or ["- none"]
     lines += ["", 'next: decide what the town needs, then draw_object(name="<yours>", lot="<plot>", parts=..., intent=..., subject=..., '
               'place=true): on a plot its front (+x) turns to the street by itself. Anything else (a wagon, a fence, a tree) goes '
-              f'anywhere on the valley floor: world="{TOWN}" with near / offset, or neither for a free spot.']
+              f'anywhere on the valley floor: world="{TOWN}" with near / offset, or neither for a free spot. Once it is PLACED, town_journal.']
     return "\n".join(lines)
+
+
+# The town's memory (docs/world/town.md "The journal"): what happened, who
+# lives there, what is still open. It is the town's own, not the agent's
+# general memory: town_plan reads it back before every build, so the story
+# carries on. Plain JSON plus a page, next to the previews (served on the
+# tailnet). An entry needs something that really stands in the town.
+
+JOURNAL_LIMITS = {"title": 80, "story": 900, "summary": 1200, "who": 160, "thread": 200}
+JOURNAL_PEOPLE = 40
+JOURNAL_THREADS = 6
+_journal_lock = threading.Lock()
+
+
+def _journal_dir():
+    return os.path.join(PREVIEW_DIR, TOWN)
+
+
+def _journal():
+    try:
+        with open(os.path.join(_journal_dir(), "journal.json"), encoding="utf-8") as f:
+            j = json.load(f)
+    except FileNotFoundError:
+        j = {}
+    return {"summary": "", "people": [], "threads": [], "entries": [], **j}
+
+
+def _clip(text, limit):
+    """At most `limit` characters, cut at the end of a sentence if there is one."""
+    text = " ".join(str(text or "").split())
+    if len(text) <= limit:
+        return text
+    cut = text[:limit]
+    end = max(cut.rfind(x) for x in (". ", "! ", "? "))
+    return cut[:end + 1] if end > limit // 2 else cut.rstrip() + "..."
+
+
+def _story_so_far():
+    """The journal as town_plan shows it."""
+    try:
+        j = _journal()
+    except (OSError, ValueError) as e:
+        return [f"THE STORY SO FAR: the journal can't be read ({e}); don't write to it"]
+    if not j["entries"]:
+        return ["THE STORY SO FAR: nothing has happened yet. What you add is the first thing in the town."]
+    lines = [f"THE STORY SO FAR: {j['summary']}"]
+    if j["people"]:
+        lines.append("PEOPLE: " + "; ".join(f"{p['name']}, {p['who']}" for p in j["people"]))
+    if j["threads"]:
+        lines.append("STILL OPEN: " + " | ".join(j["threads"]))
+    return lines + ["LATEST: " + " | ".join(f"{e['at'][:10]} {e['title']} ({e['asset']}): {e['story']}" for e in j["entries"][-3:])]
+
+
+@server.tool()
+def town_journal(asset: str, title: str, story: str, summary: str, people: list | str | None = None,
+                 threads: list | str | None = None) -> str:
+    """Write down what you just added to the town, once it is placed: this is
+    the town's memory, and town_plan shows it before the next build. asset =
+    its name. title = a few words. story = 2 to 4 sentences: what happened and
+    why this stands here now. summary = the whole story of the town so far,
+    rewritten in up to 8 sentences. people = [{"name", "who"}], only new or
+    changed ones. threads = up to 6 things still open, the full list: drop
+    what is settled."""
+    town, err = _town_doc()
+    if err:
+        return f"FAILED: {err['error']}"
+    with _in_world(TOWN):
+        _, rects, _ = _layout()
+    name = str(asset or "").strip()
+    if name not in (rects or {}):
+        return (f'FAILED: nothing called "{name}" stands in {town["name"]}, so nothing was written. '
+                f'Standing: {", ".join(rects or {}) or "nothing"}')
+    people, perr = _json_arg(people or [], "people")
+    threads, terr = _json_arg(threads or [], "threads")
+    if perr or terr or not isinstance(people, list) or not isinstance(threads, list):
+        return f'FAILED: {perr or terr or "people and threads are lists"}'
+    if not all(isinstance(p, dict) and p.get("name") for p in people):
+        return 'FAILED: people must be [{"name": "...", "who": "..."}]'
+    entry = {"asset": name, "at": _now_iso(), "title": _clip(title, JOURNAL_LIMITS["title"]),
+             "story": _clip(story, JOURNAL_LIMITS["story"])}
+    new_summary = _clip(summary, JOURNAL_LIMITS["summary"])
+    if not (entry["title"] and entry["story"] and new_summary):
+        return "FAILED: title, story and summary are all needed"
+    with _journal_lock:
+        try:
+            j = _journal()
+            os.makedirs(_journal_dir(), exist_ok=True)
+            shot = _gallery_get(name).get("image")
+            if shot and os.path.exists(os.path.join(PREVIEW_DIR, shot)):  # its own copy: previews get pruned
+                entry["image"] = f"{name}-{hashlib.sha256(shot.encode()).hexdigest()[:8]}.png"
+                shutil.copyfile(os.path.join(PREVIEW_DIR, shot), os.path.join(_journal_dir(), entry["image"]))
+            last = j["entries"][-1] if j["entries"] else {}
+            if last.get("asset") == name and last.get("at", "")[:10] == entry["at"][:10]:
+                j["entries"].pop()  # said again, better: one entry per build
+            j["entries"].append(entry)
+            j["summary"] = new_summary
+            who = {p["name"]: p for p in j["people"]}
+            for p in people:
+                n = _clip(p["name"], 60)
+                who[n] = {"name": n, "who": _clip(p.get("who"), JOURNAL_LIMITS["who"])}
+            j["people"] = list(who.values())[-JOURNAL_PEOPLE:]
+            j["threads"] = [t for t in (_clip(t, JOURNAL_LIMITS["thread"]) for t in threads) if t][:JOURNAL_THREADS]
+            _write_json(os.path.join(_journal_dir(), "journal.json"), j)
+            tmp = os.path.join(_journal_dir(), "index.html.tmp")
+            with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+                f.write(render_journal(j, town["name"]))
+            os.replace(tmp, os.path.join(_journal_dir(), "index.html"))
+        except (OSError, ValueError) as e:
+            return f"FAILED: the journal could not be written: {e}"
+    return (f'WRITTEN: "{entry["title"]}", entry {len(j["entries"])} of the town journal. {PREVIEW_PUBLIC_URL}/{TOWN}/\n'
+            "next: tell the user in a line or two what happened in the town")
+
+
+def render_journal(j, name):
+    """The journal as a page for a phone. Everything the model wrote is escaped."""
+    e = html.escape
+    cards = []
+    for x in reversed(j["entries"]):
+        day = datetime.fromisoformat(x["at"])
+        img = f'<img loading="lazy" src="{e(x["image"])}" alt="{e(x["asset"])}">' if x.get("image") else ""
+        cards.append(f'<article>{img}<div class="t"><time>{day:%B} {day.day}, {day.year}</time><h2>{e(x["title"])}</h2>'
+                     f'<p>{e(x["story"])}</p></div></article>')
+    people = "".join(f'<li><b>{e(p["name"])}</b> {e(p["who"])}</li>' for p in j["people"])
+    threads = "".join(f"<li>{e(t)}</li>" for t in j["threads"])
+    return f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{e(name)}: the town journal</title>
+<style>
+:root {{ color-scheme: light dark; --bg: #f3efe7; --card: #fffdf8; --ink: #2b2621; --soft: #7a6f62; --line: #ddd3c2; }}
+@media (prefers-color-scheme: dark) {{ :root {{ --bg: #1d1a17; --card: #28241f; --ink: #ece5d9; --soft: #a79b8a; --line: #3d372f; }} }}
+body {{ margin: 0; padding: 20px 16px 48px; background: var(--bg); color: var(--ink); font: 17px/1.55 Georgia, serif; }}
+main {{ max-width: 640px; margin: 0 auto; }}
+h1 {{ font-size: 30px; margin: 0 0 8px; }} h2 {{ font-size: 21px; margin: 2px 0 6px; }} h3 {{ font-size: 17px; margin: 22px 0 4px; }}
+a {{ color: inherit; }} p {{ margin: 0 0 10px; }} ul {{ margin: 0; padding-left: 20px; }}
+time {{ color: var(--soft); font-size: 14px; }}
+article {{ background: var(--card); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; margin: 18px 0; }}
+article img {{ display: block; width: 100%; height: auto; }} .t {{ padding: 12px 16px 6px; }}
+</style></head><body><main>
+<h1>{e(name)}</h1>
+<p>{e(j["summary"])}</p>
+<p><a href="{e(WORLD_PUBLIC_URL)}/?world={e(TOWN)}">Walk through the town</a></p>
+{f"<h3>Who lives here</h3><ul>{people}</ul>" if people else ""}
+{f"<h3>Still open</h3><ul>{threads}</ul>" if threads else ""}
+{"".join(cards)}
+</main></body></html>
+"""
 
 
 def _town_fit(limit, scale, where):
@@ -2972,6 +3120,8 @@ def _draw_in_town(name, parts, lot_id="", intent="", palette=None, plan="", scal
                      subject=subject, fit=_town_fit(limit, _scale_of(scale), where) if limit else None, **kw)
     if lot_id and d.get("next") and not d.get("placed"):
         d["next"] = d["next"].replace("the same name ", f'the same lot="{lot_id}" and name ')
+    if d.get("placed"):
+        d["next"] = f'write it down: town_journal(asset="{d["name"]}", ...); then ' + d["next"]
     return d
 
 
