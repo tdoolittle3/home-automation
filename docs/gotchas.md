@@ -100,6 +100,10 @@ Every item here cost real debugging time. Read the relevant ones before changing
 
 ## Monitoring
 
+- **Never publish a container port on a specific LAN IP** (`"192.168.0.13:9090:9090"`). After a
+  reboot Docker starts before DHCP has assigned the address, and the container ends up "running"
+  with no network. Prometheus recorded nothing from 2026-12-26 to 12-28 this way. Use `"9090:9090"`.
+  To spot one, `docker inspect <name> --format '{{json .NetworkSettings.Networks}}'` prints `{}`.
 - **A monitor defined in `kuma-monitors.yml` is not a monitor that exists.** The YAML is the
   intended set; it only becomes real when [kuma-provision.py](../stacks/net/kuma-provision.py) is
   run against the live instance. Things sat in that file unapplied for weeks without anyone

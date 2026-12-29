@@ -20,6 +20,11 @@ import { createControls } from './controls.js';
 import { createAmbience, landmarkMesh } from './ambience.js';
 import { sceneOf, groundHeight, valleySlopes } from './terrain.js';
 
+// Which world: /?world=<id>, or the default one without it. Every API route
+// exists under /api/worlds/<id>/ too (docs/world/worlds.md).
+const WORLD = new URLSearchParams(location.search).get('world');
+const API = WORLD ? `/api/worlds/${encodeURIComponent(WORLD)}` : '/api';
+
 const STEP = 1 / 60;
 const WALK_SPEED = 4.5;
 const SPRINT_SPEED = 8;
@@ -399,7 +404,7 @@ async function fetchBlobs(w) {
   for (const spec of w.assets || []) if (spec && !spec.destroyed) for (const h of blobRefs(spec)) if (!blobs.has(h)) want.add(h);
   await Promise.all(
     [...want].map((h) =>
-      fetch(`/api/blobs/${h}`)
+      fetch(`${API}/blobs/${h}`)
         .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`blob ${h.slice(0, 12)}: HTTP ${r.status}`))))
         .then((j) => blobs.set(h, j))
         .catch((e) => console.error(e)), // the asset then fails validation and is reported, not built
@@ -408,9 +413,9 @@ async function fetchBlobs(w) {
 }
 
 async function loadWorld() {
-  const res = await fetch('/api/world', { cache: 'no-store' });
+  const res = await fetch(`${API}/world`, { cache: 'no-store' });
   const doc = await res.json();
-  if (!doc.world) throw new Error(doc.loadError || 'no world');
+  if (!doc.world) throw new Error(doc.loadError || doc.error || 'no world');
   await fetchBlobs(doc.world);
   // First pass without vertex arrays: enough for the diff keys. Only assets
   // that actually (re)build get their geometry generated (full() below).
@@ -629,7 +634,7 @@ function flushHits() {
     // Gone locally (exploded / removed since the hit): nothing to report.
     if (!live.assets.some((e) => e.name === name)) continue;
     hitsSent += hits;
-    fetch(`/api/assets/${encodeURIComponent(name)}/hit`, {
+    fetch(`${API}/assets/${encodeURIComponent(name)}/hit`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ hits, client: CLIENT_ID }),
@@ -887,7 +892,7 @@ function setStatus() {
 }
 
 function connectEvents() {
-  const es = new EventSource('/api/events');
+  const es = new EventSource(`${API}/events`);
   es.addEventListener('open', () => {
     connected = true;
     setStatus();
