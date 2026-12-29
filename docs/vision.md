@@ -281,7 +281,7 @@ The archive is queryable by the Hermes agent ([docs/hermes.md](hermes.md)): `vis
 ([server](../snibbly/vision/mcp_server.py),
 [unit](../snibbly/etc/systemd/system/vision-mcp.service)) serves read-only MCP tools over
 streamable HTTP on `:8097`, same venv and config as the worker. Hermes's native MCP client
-registers them at startup as `mcp_vision_*`, so from Telegram you can ask "did anyone walk a
+registers them at startup as `mcp__vision__*`, so from Telegram you can ask "did anyone walk a
 dog past the driveway today?" and get event links back.
 
 Six tools, each matched to what the data actually supports. Every `since` accepts a named

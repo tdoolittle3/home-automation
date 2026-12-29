@@ -31,6 +31,7 @@ flowchart LR
 | Page | What it covers |
 |---|---|
 | [Write API, shooting, previews](world/api.md) | Change the world from a program; shooting, restore and clean-up; thumbnails |
+| [Scenes](world/scenes.md) | What surrounds the assets: the twilight meadow or the mountain valley |
 | [Several worlds](world/worlds.md) | More than one world, removed assets, moving assets between worlds |
 | [Asset spec](world/spec.md) | The JSON format of an asset, its limits, blob storage |
 | [Worldsmith](world/worldsmith.md) | Hermes's build tools, previews and critique, moving things |

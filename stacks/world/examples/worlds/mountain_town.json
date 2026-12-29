@@ -1,0 +1,10 @@
+{
+  "name": "mountain_town",
+  "scene": { "preset": "mountain_valley" },
+  "spawn": { "at": [0, 2, 62], "yaw": 0 },
+  "landmarks": {
+    "town_square": { "at": [0, 0], "radius": 7, "kind": "plaza" },
+    "pond": { "at": [-28, 48], "radius": 8, "kind": "pond" }
+  },
+  "assets": []
+}

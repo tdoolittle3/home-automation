@@ -1,5 +1,9 @@
 # Hermes Agent — the homelab "Operator" harness
 
+**The agent's name is Pradeep**, set in the first line of
+[`SOUL.md`](../stacks/hermes/SOUL.md). "Hermes" is the software it runs on and "Operator" is
+its main profile. The Telegram bot's display name is separate: change it in BotFather (`/setname`).
+
 Hermes Agent ([NousResearch/hermes-agent](https://github.com/NousResearch/hermes-agent),
 MIT) turns the local LLM from a chat box into an **agent**: it loops
 call-tool → observe-result → decide-next-step, so it can actually *do* things —
@@ -204,8 +208,16 @@ check it out in the `~/src/hermes-agent` clone, rebuild the image, `up -d`, then
   for lowest/closest plane it named the wrong aircraft) — aggregation wants a
   helper script, not eyeballing — the radio-logs skill now carries a ready-to-run
   summary snippet (lowest/closest/fastest), verified to give correct answers.
+- **Service status** (a read-only script): the `homelab-status` skill answers "is
+  everything up?", "did the internet drop last night?" and "why is Immich failing?".
+  Its [`homelab_status.py`](../stacks/hermes/skills/homelab/homelab-status/scripts/homelab_status.py)
+  reads Uptime Kuma's monitors and the machine metrics from Prometheus, and error lines
+  from Loki ([monitoring.md](monitoring.md)). Both are open read APIs on the LAN, so the
+  agent holds no new credential and can change nothing. When a source does not answer it
+  prints `NO DATA` instead of implying all is well. No setup beyond the deploy:
+  `data/skills` is already mounted in the sandbox.
 - **Vision search** (MCP, LIVE 2026-11-09): the camera archive on snibbly answers
-  natural-language queries — `vision-mcp` on `:8097` exposes `mcp_vision_search` /
+  natural-language queries — `vision-mcp` on `:8097` exposes `mcp__vision__search` /
   `recent_events` / `frames_with` / `entities` via Hermes's native MCP client
   (the `mcp_servers:` block in config.yaml.example). Read-only by construction;
   see [docs/vision.md](vision.md) "Agent search" for deploy + validation.
@@ -348,8 +360,8 @@ check it out in the `~/src/hermes-agent` clone, rebuild the image, `up -d`, then
   2026-11 code-mode transcript). So SKILL.md, SOUL.md and worldsmith's
   server instructions now give `tool_call(calls=[{"name":
   "mcp__worldsmith__build_from_code", ...}])` and name `tool_search` as the
-  fallback. The camera-archive skill and SOUL.md's vision / portfolio rows
-  still say `mcp_vision_*` / `mcp_portfolio-advisor_*` (not changed here).
+  fallback. Hyphens in a server name become
+  underscores: `portfolio-advisor` → `mcp__portfolio_advisor__*`.
   MCP tool calls time out after 300 s by default (`mcp_servers.<name>.timeout`
   overrides); build_from_code's worst case (60 s run + render + 90 s
   critique) fits.
@@ -480,6 +492,24 @@ Mechanics worth knowing:
 - Jobs live in `data/cron/jobs.json`; `hermes cron list` / `/cron list` to
   audit what the agent has scheduled for itself.
 
+## Morning briefing
+
+[`scripts/morning_briefing.py`](../stacks/hermes/scripts/morning_briefing.py) sends one Telegram
+message a day: weather, last night on the cameras, open doors and low batteries, and what is or
+was down. It is a plain script. The model only condenses the camera descriptions, and if its
+summary cites a time that is not in them, the latest events are listed instead. A source that does
+not answer costs its own line, not the briefing.
+
+It runs on whatever model is loaded, so it does not cause a swap. Converge does not install files
+in `data/scripts/`, so set it up once, and repeat the `cp` when a script changes:
+
+```bash
+cd /opt/stacks/hermes && cp scripts/morning_briefing.py scripts/hermes_eval.py scripts/hermes_eval_questions.json data/scripts/
+docker exec -u 1000 hermes python3 /opt/data/scripts/morning_briefing.py   # prints it, sends nothing
+docker exec -u 1000 hermes hermes cron create "45 6 * * *" --script morning_briefing.py \
+  --no-agent --name morning-briefing --deliver telegram --timezone America/Denver
+```
+
 ## Nightly eval — is the agent getting better or worse?
 
 Every change to tools, skills, SOUL.md or the model can quietly break an answer
@@ -530,7 +560,8 @@ every night and grades the answers against ground truth fetched at eval time.
   `radio-logs/scripts/adsb_summary.py N` (last N minutes, midnight-safe).
 - **Questions cover:** camera history (tags, captions, named days, an honest "no"),
   role knowledge (vision worker vs Frigate), routing (garage state → HA,
-  aircraft → radio logs, never the cameras), and the world builder: "what
+  aircraft → radio logs, never the cameras, service status → the `homelab-status`
+  script), its name, and the world builder: "what
   landmarks are in the 3D world?" (worldsmith, names a real landmark) and
   "make something that feels like a slow, calm current … eval_vibe, just make
   it and place it" (must call `draw_curves`; ground truth = the asset is in
