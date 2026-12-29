@@ -24,6 +24,8 @@ LOKI = os.environ.get("LOKI_URL", "http://192.168.0.13:3100")
 STATUS = {0: "DOWN", 1: "up", 2: "pending", 3: "maintenance"}  # Uptime Kuma's codes
 ERRORS = "(?i)(error|fatal|panic|exception|traceback|out of memory)"
 STEP = 60  # Prometheus scrapes Kuma once a minute
+DISK_USED = ('100 * (1 - node_filesystem_avail_bytes{mountpoint="/"}'
+             ' / node_filesystem_size_bytes{mountpoint="/"})')
 
 
 def get(base, path, **params):
@@ -69,8 +71,7 @@ def host_lines():
     stats = [
         ("CPU", "{:.0f}%", '100 * (1 - avg by (host) (rate(node_cpu_seconds_total{mode="idle"}[5m])))'),
         ("RAM", "{:.0f}%", "100 * (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)"),
-        ("disk used", "{:.0f}%", '100 * (1 - node_filesystem_avail_bytes{mountpoint="/"}'
-                                 ' / node_filesystem_size_bytes{mountpoint="/"})'),
+        ("disk used", "{:.0f}%", DISK_USED),
         ("disk free", "{:.0f} GB", 'node_filesystem_avail_bytes{mountpoint="/"} / 1e9'),
         # CPU sensors only: snibbly's board chip has an unconnected input that reads ~100
         ("CPU temp", "{:.0f} C", 'max by (host) (node_hwmon_temp_celsius{chip=~".*coretemp.*"})'),
@@ -139,32 +140,37 @@ def spans(values, start, end, step=STEP):
     return down, gaps
 
 
-def history(name="", hours=24.0, now=None):
+def outages(name="", hours=24.0, now=None):
+    """({monitor: [(from, to) down]}, gaps, every monitor name) for monitors matching name."""
     end = int(now or time.time())
     start = end - int(hours * 3600)
     step = max(STEP, int(hours * 3600 / 10000))  # Prometheus caps a query at 11k points
     rows = get(PROM, "/api/v1/query_range", query='monitor_status{monitor_type!="group"}',
                start=start, end=end, step=step)
-    if not rows:
-        return [f"NO DATA: nothing was recorded in the last {hours:g} h"]
     merged = {}  # a monitor whose URL or type was edited comes back as several series
     for r in rows:
         if name.lower() in r["metric"]["monitor_name"].lower():
             merged.setdefault(r["metric"]["monitor_name"], {}).update(
                 {int(float(t)): v for t, v in r["values"]})
-    if not merged:
-        return [f"No monitor matches {name!r}. Monitors: "
-                + ", ".join(sorted({r["metric"]["monitor_name"] for r in rows}))]
     # gaps over all matches together: a monitor added yesterday is not an outage
     _, gaps = spans([(t, 1) for t in sorted(set().union(*merged.values()))], start, end, step)
-    out, quiet = [f"Last {hours:g} h, since {clock(start)} house time"], []
-    for n in sorted(merged):
-        down, _ = spans(sorted(merged[n].items()), start, end, step)
-        if not down:
-            quiet.append(n)
-        for a, b in down:
-            until = "now" if end - b <= 5 * step else clock(b)
-            out.append(f"  {n}: DOWN {clock(a)} to {until} (about {ago(max(b - a, step))})")
+    return ({n: spans(sorted(v.items()), start, end, step)[0] for n, v in merged.items()}, gaps,
+            sorted({r["metric"]["monitor_name"] for r in rows}))
+
+
+def history(name="", hours=24.0, now=None):
+    end = int(now or time.time())
+    found, gaps, names = outages(name, hours, end)
+    if not names:
+        return [f"NO DATA: nothing was recorded in the last {hours:g} h"]
+    if not found:
+        return [f"No monitor matches {name!r}. Monitors: " + ", ".join(names)]
+    out = [f"Last {hours:g} h, since {clock(end - int(hours * 3600))} house time"]
+    for n in sorted(found):
+        for a, b in found[n]:
+            until = "now" if end - b <= 5 * STEP else clock(b)
+            out.append(f"  {n}: DOWN {clock(a)} to {until} (about {ago(max(b - a, STEP))})")
+    quiet = sorted(n for n in found if not found[n])
     if quiet:
         out.append("  no downtime recorded: " + ", ".join(quiet))
     out += [f"  gap, nothing recorded: {clock(a)} to {clock(b)}" for a, b in gaps]

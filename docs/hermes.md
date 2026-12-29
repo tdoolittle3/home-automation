@@ -492,6 +492,24 @@ Mechanics worth knowing:
 - Jobs live in `data/cron/jobs.json`; `hermes cron list` / `/cron list` to
   audit what the agent has scheduled for itself.
 
+## Morning briefing
+
+[`scripts/morning_briefing.py`](../stacks/hermes/scripts/morning_briefing.py) sends one Telegram
+message a day: weather, last night on the cameras, open doors and low batteries, and what is or
+was down. It is a plain script. The model only condenses the camera descriptions, and if its
+summary cites a time that is not in them, the latest events are listed instead. A source that does
+not answer costs its own line, not the briefing.
+
+It runs on whatever model is loaded, so it does not cause a swap. Converge does not install files
+in `data/scripts/`, so set it up once, and repeat the `cp` when a script changes:
+
+```bash
+cd /opt/stacks/hermes && cp scripts/morning_briefing.py scripts/hermes_eval.py scripts/hermes_eval_questions.json data/scripts/
+docker exec -u 1000 hermes python3 /opt/data/scripts/morning_briefing.py   # prints it, sends nothing
+docker exec -u 1000 hermes hermes cron create "45 6 * * *" --script morning_briefing.py \
+  --no-agent --name morning-briefing --deliver telegram --timezone America/Denver
+```
+
 ## Nightly eval — is the agent getting better or worse?
 
 Every change to tools, skills, SOUL.md or the model can quietly break an answer
