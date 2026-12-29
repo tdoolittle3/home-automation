@@ -23,6 +23,9 @@ import { createAmbience, landmarkMesh } from './ambience.js';
 // exists under /api/worlds/<id>/ too (docs/world/worlds.md).
 const WORLD = new URLSearchParams(location.search).get('world');
 const API = WORLD ? `/api/worlds/${encodeURIComponent(WORLD)}` : '/api';
+const manage = document.getElementById('manage');
+if (WORLD) manage.href = `/admin/?world=${encodeURIComponent(WORLD)}`;
+manage.addEventListener('click', (e) => e.stopPropagation()); // the card around it starts the walk
 
 const STEP = 1 / 60;
 const WALK_SPEED = 4.5;

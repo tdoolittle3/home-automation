@@ -45,6 +45,7 @@ html, body {
 #start h1 { margin: 0 0 8px; font-size: 22px; }
 #start p { margin: 6px 0; opacity: 0.9; }
 #start-loading { font-size: 12px; opacity: 0.7; }
+#manage { display: inline-block; padding: 8px 12px; color: #9fd3f0; }
 
 /* ---- touch ---- */
 #touch { position: fixed; inset: 0; pointer-events: none; }
