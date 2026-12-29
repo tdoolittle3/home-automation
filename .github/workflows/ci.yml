@@ -92,6 +92,7 @@ jobs:
         # snibbly/etc/litellm: the "current" model resolver hook (pure logic,
         # no litellm) and its agreement with the litellm + llama-swap configs
         # host/storage-metrics: recording tiers against an in-memory database
+        # stacks/monitor/serve-probe: up/down verdicts against local servers
         # stacks/net: tv-fleet.py against a fake adb (stdlib + pytest only)
         # stacks/imagesmith/imagesmith: generate_image against a fake renderer
         # stacks/world/worldsmith: the agent's world-building MCP tools against
@@ -106,4 +107,4 @@ jobs:
         # stacks/world/examples/gen: the reference recipes moved out of the
         # agent's reach; showcase specs regenerate byte for byte
         # ansible/roles/os_updates: the patch window against a fake box
-        run: python -m pytest ansible/roles/os_updates/files/ snibbly/vision/ snibbly/blackbox/ snibbly/etc/litellm/ snibbly/langfuse-trim/ host/storage-metrics/ stacks/hermes/scripts/ stacks/net/ stacks/world/worldsmith/ stacks/imagesmith/imagesmith/ stacks/world/runner/ stacks/world/examples/gen/ -v
+        run: python -m pytest ansible/roles/os_updates/files/ snibbly/vision/ snibbly/blackbox/ snibbly/etc/litellm/ snibbly/langfuse-trim/ host/storage-metrics/ stacks/monitor/serve-probe/ stacks/hermes/scripts/ stacks/net/ stacks/world/worldsmith/ stacks/imagesmith/imagesmith/ stacks/world/runner/ stacks/world/examples/gen/ -v

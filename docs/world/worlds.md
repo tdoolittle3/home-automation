@@ -3,7 +3,7 @@
 One server holds several worlds. Each has its own assets, landmarks, removed assets and live updates,
 and assets can be moved or copied between them.
 
-Part of [the world docs](../world.md).
+Part of [the world docs](../world.md). To do all of this on a phone, use the [admin pages](admin.md).
 
 ## Picking a world
 
@@ -53,7 +53,7 @@ destroyed one. `DELETE /api/assets/:name` still removes for good.
 | `as` | its name | name in the target world |
 | `placement` | unchanged | a new [placement](spec.md#asset-spec) |
 | `auto` | `false` | solve problems with the suggestions below instead of answering 409 |
-| `dry_run` | `false` | answer what would happen, write nothing |
+| `dry_run` | `false` | answer what would happen, write nothing (needs no token) |
 
 Two things can be in the way. Without `auto` they come back as `409 {problems: [...]}`:
 

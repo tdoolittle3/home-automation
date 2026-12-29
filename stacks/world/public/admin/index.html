@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="color-scheme" content="light dark" />
+  <meta name="theme-color" content="#f4f6f4" media="(prefers-color-scheme: light)" />
+  <meta name="theme-color" content="#141a18" media="(prefers-color-scheme: dark)" />
+  <link rel="icon" href="../icon.svg" type="image/svg+xml" />
+  <title>Worlds</title>
+  <link rel="stylesheet" href="admin.css" />
+</head>
+<body>
+  <header>
+    <div class="bar">
+      <button id="switch" class="switch" type="button" aria-haspopup="dialog">
+        <span id="world-name">Loading…</span>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
+      </button>
+      <a id="walk" class="btn" href="/">Walk</a>
+    </div>
+    <div class="tabs" role="tablist">
+      <button id="tab-here" role="tab" type="button" aria-controls="grid">In world <span id="n-here"></span></button>
+      <button id="tab-removed" role="tab" type="button" aria-controls="grid">Removed <span id="n-removed"></span></button>
+    </div>
+    <div class="tools">
+      <input id="search" type="search" placeholder="Search assets" aria-label="Search assets" autocomplete="off" autocapitalize="off" spellcheck="false" />
+      <button id="select" class="btn" type="button">Select</button>
+    </div>
+  </header>
+
+  <main>
+    <p id="notice" class="notice" hidden></p>
+    <ul id="grid" class="grid" role="tabpanel"></ul>
+    <p id="empty" class="empty" hidden></p>
+  </main>
+
+  <div id="bulk" class="bulk" hidden>
+    <span id="bulk-count"></span>
+    <div id="bulk-actions" class="row"></div>
+  </div>
+  <div id="toast" class="toast" role="status" hidden></div>
+  <!-- One sheet, refilled for each job. <dialog> gives focus handling, Esc and
+       (on Android) the back button for free. -->
+  <dialog id="sheet"></dialog>
+
+  <script type="module" src="admin.js"></script>
+</body>
+</html>
