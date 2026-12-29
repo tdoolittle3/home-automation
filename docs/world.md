@@ -31,6 +31,7 @@ flowchart LR
 | Page | What it covers |
 |---|---|
 | [Write API, shooting, previews](world/api.md) | Change the world from a program; shooting, restore and clean-up; thumbnails |
+| [Several worlds](world/worlds.md) | More than one world, removed assets, moving assets between worlds |
 | [Asset spec](world/spec.md) | The JSON format of an asset, its limits, blob storage |
 | [Worldsmith](world/worldsmith.md) | Hermes's build tools, previews and critique, moving things |
 | [Object mode](world/objects.md) | How Hermes makes things: a cottage, a tractor |
@@ -76,7 +77,8 @@ Two ways, and they mix freely:
 
 - **Through the API** ([Write API](world/api.md#write-api)): validated, atomic, needs the
   token. This is what programs use, including worldsmith (Hermes).
-- **By hand:** the world is `/opt/stacks/world/data/world.json`. Edit it on
+- **By hand:** the default world is `/opt/stacks/world/data/world.json`
+  ([others](world/worlds.md#on-disk) are in `data/worlds/<id>/`). Edit it on
   the box and every open client rebuilds within about a second (the server
   watches the file). A broken JSON save keeps the last good world running
   and shows the parse error in the HUD; API writes are refused (409) until
@@ -143,6 +145,7 @@ Code comments cite this file by section name, such as `docs/world.md "Shooting"`
 [Shooting](world/api.md#shooting), "visible / collider" in [Blob meshes](world/code-mode.md#blob-meshes)):
 
 - **[Write API, shooting, previews](world/api.md):** [Write API](world/api.md#write-api) · [Shooting](world/api.md#shooting) · [Preview thumbnails](world/api.md#preview-thumbnails)
+- **[Several worlds](world/worlds.md):** [Picking a world](world/worlds.md#picking-a-world) · [Managing worlds](world/worlds.md#managing-worlds) · [Removed assets](world/worlds.md#removed-assets) · [Moving, copying, renaming](world/worlds.md#moving-copying-renaming) · [On disk](world/worlds.md#on-disk)
 - **[Asset spec](world/spec.md):** [Asset spec](world/spec.md#asset-spec) · [Spec v2: generated geometry](world/spec.md#spec-v2-generated-geometry) · [mesh](world/spec.md#mesh) · [extrude](world/spec.md#extrude) · [lathe](world/spec.md#lathe) · [tube](world/spec.md#tube) · [instances](world/spec.md#instances) · [repeat](world/spec.md#repeat) · [Budgets](world/spec.md#budgets) · [Storage: blobs](world/spec.md#storage-blobs) · [Physics and shooting](world/spec.md#physics-and-shooting) · [Performance](world/spec.md#performance) · [Examples and generators](world/spec.md#examples-and-generators)
 - **[Worldsmith](world/worldsmith.md):** [Hermes: worldsmith](world/worldsmith.md#hermes-worldsmith) · [Where things go](world/worldsmith.md#where-things-go)
 - **[Object mode](world/objects.md):** [Object mode: draw_object](world/objects.md#object-mode-draw_object) · [Object mode: reads-as check](world/objects.md#object-mode-reads-as-check) · [Probe (2026-12-19, qwen4-35b direct, not via Hermes)](world/objects.md#probe-2026-12-19-qwen4-35b-direct-not-via-hermes)

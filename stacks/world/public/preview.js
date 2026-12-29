@@ -258,10 +258,11 @@ window.renderSheet = renderSheet;
 window.previewViews = Object.keys(VIEWS);
 window.previewReady = true;
 
-// Hand-driven: preview.html?name=<asset>[&size=640][&view=top | &views=front,top]
+// Hand-driven: preview.html?name=<asset>[&world=<id>][&size=640][&view=top | &views=front,top]
 const q = new URLSearchParams(location.search);
 if (q.get('name')) {
-  fetch(`/api/assets/${encodeURIComponent(q.get('name'))}?inline=1`) // blob data inline: this page has no blob store
+  const api = q.get('world') ? `/api/worlds/${encodeURIComponent(q.get('world'))}` : '/api';
+  fetch(`${api}/assets/${encodeURIComponent(q.get('name'))}?inline=1`) // blob data inline: this page has no blob store
     .then((r) => r.json())
     .then((j) => {
       if (!j.ok) throw new Error(j.error || 'not found');
