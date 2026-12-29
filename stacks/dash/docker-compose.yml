@@ -10,6 +10,8 @@ services:
     restart: unless-stopped
     # HA_TOKEN, the Jellyfin API key and MESH_NTFY_TOKEN live here, mode 600,
     # gitignored.
+    # HERMES_BASE_URL and HERMES_API_KEY too: the chat's Hermes mode, off when
+    # unset (docs/hermes.md "The dashboard profile").
     # See the home-dashboard repo's .env.example for every variable.
     env_file: .env
     ports:

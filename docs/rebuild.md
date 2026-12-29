@@ -260,6 +260,7 @@ Recreate these by hand on a fresh deploy. Nothing here is recoverable from this 
 | `/opt/stacks/home/homeassistant/.camcreds` | curl digest config for camera control, mode 600 |
 | `/opt/stacks/dash/.env` | `HA_TOKEN` (a long-lived access token) and `JELLYFIN_API_KEY`, mode 600 |
 | `/opt/stacks/hermes/data/.env` | litellm key, the limited HA user's token, Telegram bot token + allowed user id, mode 600 — see [.env.example](../stacks/hermes/.env.example) and [hermes.md](hermes.md) |
+| `/opt/stacks/hermes/data/profiles/dashboard/.env` | the dashboard chat's own API key, plus copies of the litellm key and HA token, mode 600 — see [hermes.md](hermes.md#the-dashboard-profile-hermes-in-the-home-dashboard) |
 | `/opt/stacks/immich/.env` | `DB_PASSWORD=` a generated random string, mode 600 — see [.env.example](../stacks/immich/.env.example) |
 | `/opt/stacks/world/.env` | `WORLD_TOKEN` (write API; empty = writes disabled) and `VLM_API_KEY` (snibbly LiteLLM key, optional) — see [.env.example](../stacks/world/.env.example) |
 | `/opt/stacks/imagesmith/.env` | `LLAMA_API_KEY`, snibbly's llama-swap key — see [.env.example](../stacks/imagesmith/.env.example) |
