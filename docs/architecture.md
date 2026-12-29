@@ -249,7 +249,7 @@ stacks/          -> deploys to /opt/stacks on the server
   radiolog/      JSONL logs of mesh, ISM and aircraft traffic (docs/radiolog.md)
   sdr/           RTL-SDR: ADS-B decoding, tar1090 map, adsb.fi/adsb.lol feeding, rtl_433
   stt/           whisper.cpp speech-to-text server for the assistant's mic (docs/stt.md)
-  tts/           Kokoro text-to-speech, voice am_michael (docs/tts.md)
+  tts/           Kokoro text-to-speech, voice hm_omega (docs/tts.md)
   vaultwarden/   the password vault (docs/vaultwarden.md)
   world/         the 3D world, its renderer and Hermes's build tools (docs/world.md)
 host/etc/        -> deploys to /etc on the server
