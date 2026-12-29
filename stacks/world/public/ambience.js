@@ -6,8 +6,12 @@
 // Everything here is cheap on purpose: one sky shader, one ground material,
 // one Points draw — no post-processing. All of it is visual only; physics
 // still walks on the flat slab main.js creates.
+//
+// That is the default "meadow" scene. A world document can pick another one
+// (docs/world/scenes.md): setScene swaps sky, light, fog and ground in place.
 
 import * as THREE from 'three';
+import { createValley, VALLEY_LOOK } from './valley.js';
 
 // The haze (fog) colour is exactly the sky's colour at the horizon (base
 // colour plus its glow), so distant ground and sculptures dissolve into the
@@ -236,17 +240,25 @@ const LANDMARK_MATERIALS = {
     color: '#eadbf3', emissive: '#d9b8ff', emissiveIntensity: 0.1, roughness: 0.55, metalness: 0,
   }),
 };
+// In the valley: ice and packed dirt, no glow.
+const VALLEY_LANDMARKS = {
+  pond: () => new THREE.MeshStandardMaterial({ color: '#a9d3e6', roughness: 0.18, metalness: 0 }),
+  plaza: () => new THREE.MeshStandardMaterial({ color: '#9c8160', roughness: 1, metalness: 0 }),
+  path: () => new THREE.MeshStandardMaterial({ color: '#a48a68', roughness: 1, metalness: 0 }),
+};
 const RING_COLOR = { pond: '#9ff7ff', plaza: '#d8ccff' };
 const landmarkMats = new Map();
 const ringMats = new Map();
 
-export function landmarkMesh(kind, radius) {
-  const make = LANDMARK_MATERIALS[kind];
+export function landmarkMesh(kind, radius, preset = 'meadow') {
+  const valley = preset === 'mountain_valley';
+  const make = (valley ? VALLEY_LANDMARKS : LANDMARK_MATERIALS)[kind];
   if (!make) return null;
-  if (!landmarkMats.has(kind)) landmarkMats.set(kind, make());
-  const mesh = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, 0.04, 40), landmarkMats.get(kind));
+  const key = `${preset}:${kind}`;
+  if (!landmarkMats.has(key)) landmarkMats.set(key, make());
+  const mesh = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, 0.04, 40), landmarkMats.get(key));
   mesh.receiveShadow = true;
-  if (RING_COLOR[kind]) {
+  if (RING_COLOR[kind] && !valley) {
     // A thin glowing rim just above the disc.
     if (!ringMats.has(kind)) {
       ringMats.set(kind, new THREE.MeshBasicMaterial({
@@ -262,8 +274,9 @@ export function landmarkMesh(kind, radius) {
 }
 
 // Installs sky, haze, lights and ground into the scene. Returns the sun (main
-// moves its shadow frustum with the player) and update(t, camera) for the
-// per-frame animation uniforms.
+// moves its shadow frustum with the player), update(t, camera) for the
+// per-frame animation uniforms, and setScene(preset, camera), which returns
+// the terrain grid to collide with (null = flat).
 export function createAmbience(scene, { touchDevice, pixelRatio }) {
   const uniforms = {
     uTime: { value: 0 },
@@ -280,7 +293,8 @@ export function createAmbience(scene, { touchDevice, pixelRatio }) {
 
   // Cool, soft light: pale periwinkle sky, lilac bounce from the pearl ground,
   // and a moonlit white key that still casts crisp shadows for the sculptures.
-  scene.add(new THREE.HemisphereLight('#d9defc', '#b59fd9', 1.15));
+  const hemi = new THREE.HemisphereLight('#d9defc', '#b59fd9', 1.15);
+  scene.add(hemi);
   const sun = new THREE.DirectionalLight('#f3efff', 1.9);
   sun.castShadow = true;
   sun.shadow.mapSize.set(touchDevice ? 1024 : 2048, touchDevice ? 1024 : 2048);
@@ -288,13 +302,45 @@ export function createAmbience(scene, { touchDevice, pixelRatio }) {
   sun.shadow.bias = -0.0005;
   scene.add(sun, sun.target);
 
-  scene.add(makeGround(uniforms));
+  const ground = makeGround(uniforms);
+  scene.add(ground);
   const motes = makeMotes(touchDevice ? 90 : 220, uniforms);
   scene.add(motes);
 
+  const MEADOW_LOOK = {
+    fog: { color: HAZE, near: 40, far: 175 },
+    hemi: { sky: '#d9defc', ground: '#b59fd9', intensity: 1.15 },
+    sun: { color: '#f3efff', intensity: 1.9 },
+    cameraFar: 400,
+  };
+  let valley = null; // built the first time a world asks for it, then kept
+
   return {
     sun,
+    setScene(preset, camera) {
+      const inValley = preset === 'mountain_valley';
+      if (inValley && !valley) {
+        valley = createValley({ touchDevice });
+        scene.add(valley.group);
+      }
+      if (valley) valley.group.visible = inValley;
+      for (const o of [sky, ground, motes]) o.visible = !inValley;
+      const look = inValley ? VALLEY_LOOK : MEADOW_LOOK;
+      scene.background = look.fog.color;
+      scene.fog.color.copy(look.fog.color);
+      scene.fog.near = look.fog.near;
+      scene.fog.far = look.fog.far;
+      hemi.color.set(look.hemi.sky);
+      hemi.groundColor.set(look.hemi.ground);
+      hemi.intensity = look.hemi.intensity;
+      sun.color.set(look.sun.color);
+      sun.intensity = look.sun.intensity;
+      camera.far = look.cameraFar;
+      camera.updateProjectionMatrix();
+      return inValley ? valley.grid : null;
+    },
     update(t, camera) {
+      if (valley?.group.visible) valley.update(t, camera);
       uniforms.uTime.value = t;
       sky.material.uniforms.uTime.value = t;
       sky.position.copy(camera.position);
