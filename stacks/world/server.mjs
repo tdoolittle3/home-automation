@@ -3,8 +3,9 @@
 // Zero npm dependencies on purpose (node:http + node:fs only). It:
 //   - serves the three.js client (public/) and the two vendored libraries
 //     straight out of node_modules (/vendor/three, /vendor/rapier)
-//   - owns the world document, $WORLD_DIR/world.json, seeding it from
-//     world.seed.json on first start
+//   - owns the world documents: $WORLD_DIR/world.json (the world "main",
+//     seeded from world.seed.json on first start) and one more per folder in
+//     $WORLD_DIR/worlds/<id>/ (docs/world/worlds.md)
 //   - validates the world with the same spec.js the browser uses and reports
 //     per-asset errors (a bad asset is skipped, never fatal)
 //   - pushes "world changed" to every open client over Server-Sent Events, so
@@ -39,14 +40,21 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT ?? 8770);
 const HOST = process.env.HOST || '0.0.0.0';
 const WORLD_DIR = path.resolve(process.env.WORLD_DIR || path.join(HERE, 'data'));
-const WORLD_FILE = path.join(WORLD_DIR, 'world.json');
+// Every world but "main" is a folder in here: worlds/<id>/world.json, blobs/,
+// graveyard.jsonl. "main" stays where the only world always was, straight in
+// WORLD_DIR, so there is nothing to migrate and an older server still runs on
+// this data directory (docs/world/worlds.md "On disk").
+const WORLDS_DIR = path.join(WORLD_DIR, 'worlds');
+const REMOVED_DIR = path.join(WORLDS_DIR, '.removed'); // deleted worlds, whole folders
+const MAIN = 'main';
+const WORLD_ID = /^[a-z0-9][a-z0-9_-]{0,39}$/; // no dots: ".removed" and temp folders are never worlds
+const MAX_WORLDS = 30;
 const SEED_FILE = path.join(HERE, 'world.seed.json');
 // Writes need `Authorization: Bearer $WORLD_TOKEN`. Unset = writes disabled
 // (reads stay open): a fresh deploy without .env can't be edited by anyone.
 const TOKEN = process.env.WORLD_TOKEN || '';
 // The headless renderer (preview/render.mjs). Unset = previews disabled.
 const PREVIEW_URL = (process.env.PREVIEW_URL || '').replace(/\/+$/, '');
-const GRAVEYARD_FILE = path.join(WORLD_DIR, 'graveyard.jsonl');
 
 // Shooting (docs/world.md "Shooting"). Every timing is an env var so the
 // tests can run regen and GC in milliseconds instead of minutes and days.
@@ -68,7 +76,6 @@ const GC_INTERVAL_MS = Math.max(100, num(process.env.WORLD_GC_INTERVAL_S, 3600) 
 // re-sent to every client on each change, GC'd by size) stays small, and a
 // client fetches each blob once, ever.
 const MAX_BODY = num(process.env.WORLD_MAX_BODY_BYTES, 4 * 1024 * 1024);
-const BLOB_DIR = path.join(WORLD_DIR, 'blobs');
 const BLOB_INLINE_MAX = 1024;
 const BLOB_GRACE_MS = num(process.env.WORLD_BLOB_GRACE_S, 3600) * 1000; // an unreferenced blob this young survives GC
 const BLOB_CACHE_MAX = 32 * 1024 * 1024; // parsed blobs kept in memory, by JSON bytes
@@ -111,23 +118,63 @@ class HttpError extends Error {
 
 // ---- world state ----------------------------------------------------------
 
-// raw = the exact text last loaded or written. It is how the watcher tells a
-// real change from an echo of our own write (see loadWorld).
-let state = { version: 0, world: null, assets: [], errors: [], destroyed: [], loadError: null, raw: null };
-// name -> { hp, max, last (ms), destroying }. Memory only, on purpose: hits
+// One of these per world; almost every function below takes it as `w`.
+//
+// state.raw = the exact text last loaded or written. It is how the watcher
+// tells a real change from an echo of our own write (see loadWorld).
+//
+// hp: name -> { hp, max, last (ms), destroying }. Memory only, on purpose: hits
 // are a game, not data — a restart heals everything, and a hit never costs
 // a disk write (see the hit handler).
-const hp = new Map();
+//
+// queue: one per world, for everything that reads-modifies-writes world.json
+// or reloads it: API writes AND watcher reloads. Serializing both is what makes
+// the self-write echo harmless — by the time the watcher's reload runs,
+// state.raw already holds the text we wrote, so it is a no-op instead of a
+// second bump.
+//
+// Each world has its OWN blobs directory although blobs are content-addressed
+// and could be shared: a world is then one self-contained folder (copy it in,
+// back it up), its blob GC only has to look at its own world.json, and an
+// older server's GC can't delete another world's data.
+function makeWorld(id, dir) {
+  const w = {
+    id,
+    dir,
+    file: path.join(dir, 'world.json'),
+    graveyard: path.join(dir, 'graveyard.jsonl'),
+    blobDir: path.join(dir, 'blobs'),
+    state: { version: 0, world: null, assets: [], errors: [], destroyed: [], loadError: null, raw: null },
+    hp: new Map(),
+    queue: Promise.resolve(),
+    clients: new Set(), // open SSE responses
+    pinned: new Map(), // see pinBlob
+    graves: null, // parsed graveyard index, see graveyardIndex
+    watcher: null,
+    gone: false, // deleted: queued work must not write into the moved folder
+  };
+  w.validateOpts = { blobs: (h) => getBlob(w, h) };
+  w.specOpts = { ...w.validateOpts, geometry: false }; // the server needs counts and bounds, not vertex arrays
+  return w;
+}
 
-// One queue for everything that reads-modifies-writes world.json or reloads
-// it: API writes AND watcher reloads. Serializing both is what makes the
-// self-write echo harmless — by the time the watcher's reload runs, state.raw
-// already holds the text we wrote, so it is a no-op instead of a second bump.
-let queue = Promise.resolve();
-function serialized(fn) {
-  const run = queue.then(fn);
-  queue = run.catch(() => {});
+const worlds = new Map(); // id -> world; "main" is always there and first
+const main = makeWorld(MAIN, WORLD_DIR);
+worlds.set(MAIN, main);
+
+function serialized(w, fn) {
+  const run = w.queue.then(fn);
+  w.queue = run.catch(() => {});
   return run;
+}
+
+// Both queues at once, for a move between worlds. Always taken in id order,
+// so two opposite moves can't each hold one and wait for the other. `fn` runs
+// INSIDE the queues: it must use mutateNow, never mutateWorld.
+function serializedPair(a, b, fn) {
+  if (a === b) return serialized(a, fn);
+  const [x, y] = a.id < b.id ? [a, b] : [b, a];
+  return serialized(x, () => serialized(y, fn));
 }
 
 // ---- blobs -----------------------------------------------------------------
@@ -140,44 +187,46 @@ function serialized(fn) {
 // they keep spec.js's validate/resolve synchronous, and after the first read
 // a blob comes from the in-memory cache.
 
-const blobCache = new Map(); // hash -> { data, bytes }
+// Keyed by world AND hash: a blob another world has must not make a spec valid
+// in a world whose own folder lacks it.
+const blobCache = new Map(); // "<world id>/<hash>" -> { data, bytes }
 let blobCacheBytes = 0;
-const blobFile = (h) => path.join(BLOB_DIR, `${h}.json`);
+const blobFile = (w, h) => path.join(w.blobDir, `${h}.json`);
 
-function getBlob(hash) {
+
+function getBlob(w, hash) {
   if (typeof hash !== 'string' || !BLOB_HASH.test(hash)) return undefined;
-  const hit = blobCache.get(hash);
+  const key = `${w.id}/${hash}`;
+  const hit = blobCache.get(key);
   if (hit) {
-    blobCache.delete(hash);
-    blobCache.set(hash, hit);
+    blobCache.delete(key);
+    blobCache.set(key, hit);
     return hit.data;
   }
   let data;
   let text;
   try {
-    text = fs.readFileSync(blobFile(hash), 'utf8');
+    text = fs.readFileSync(blobFile(w, hash), 'utf8');
     data = JSON.parse(text);
   } catch {
     return undefined;
   }
-  blobCache.set(hash, { data, bytes: text.length });
+  blobCache.set(key, { data, bytes: text.length });
   blobCacheBytes += text.length;
-  for (const [h, e] of blobCache) {
-    if (blobCacheBytes <= BLOB_CACHE_MAX || h === hash) break;
-    blobCache.delete(h);
+  for (const [k, e] of blobCache) {
+    if (blobCacheBytes <= BLOB_CACHE_MAX || k === key) break;
+    blobCache.delete(k);
     blobCacheBytes -= e.bytes;
   }
   return data;
 }
 
-function forgetBlob(hash) {
-  const e = blobCache.get(hash);
+function forgetBlob(w, hash) {
+  const key = `${w.id}/${hash}`;
+  const e = blobCache.get(key);
   if (e) blobCacheBytes -= e.bytes;
-  blobCache.delete(hash);
+  blobCache.delete(key);
 }
-
-const SPEC_OPTS = { blobs: getBlob, geometry: false }; // the server needs counts and bounds, not vertex arrays
-const VALIDATE_OPTS = { blobs: getBlob };
 
 // Bulk fields in BULK_KEYS order: the same data always gives the same text,
 // so the same hash.
@@ -199,18 +248,18 @@ function blobBodyError(obj) {
 // Atomic like world.json: temp file in the same dir, fsync, rename. An
 // existing blob is never rewritten (same hash = same bytes), only touched,
 // so the GC grace period restarts for data that was just sent again.
-async function putBlob(obj) {
+async function putBlob(w, obj) {
   const text = blobText(obj);
   const hash = crypto.createHash('sha256').update(text).digest('hex');
-  const file = blobFile(hash);
+  const file = blobFile(w, hash);
   const bytes = Buffer.byteLength(text);
   try {
     const t = new Date();
     await fsp.utimes(file, t, t);
     return { hash, bytes, created: false };
   } catch {}
-  await fsp.mkdir(BLOB_DIR, { recursive: true });
-  const tmp = path.join(BLOB_DIR, `.${hash}.${process.pid}.tmp`);
+  await fsp.mkdir(w.blobDir, { recursive: true });
+  const tmp = path.join(w.blobDir, `.${hash}.${process.pid}.tmp`);
   const fh = await fsp.open(tmp, 'w');
   try {
     await fh.writeFile(text, 'utf8');
@@ -225,13 +274,13 @@ async function putBlob(obj) {
 // Blobs written for a spec whose world.json write hasn't landed yet: blob GC
 // must not collect them in between (only possible with a grace period
 // shorter than a write, i.e. in tests, but cheap to rule out).
-const pinned = new Map(); // hash -> count
-const pinBlob = (h) => pinned.set(h, (pinned.get(h) || 0) + 1);
-function unpinBlobs(hashes) {
+// w.pinned: hash -> count
+const pinBlob = (w, h) => w.pinned.set(h, (w.pinned.get(h) || 0) + 1);
+function unpinBlobs(w, hashes) {
   for (const h of hashes) {
-    const n = (pinned.get(h) || 1) - 1;
-    if (n > 0) pinned.set(h, n);
-    else pinned.delete(h);
+    const n = (w.pinned.get(h) || 1) - 1;
+    if (n > 0) w.pinned.set(h, n);
+    else w.pinned.delete(h);
   }
 }
 
@@ -239,7 +288,7 @@ function unpinBlobs(hashes) {
 // into world.json is the small spec plus `blob` refs. Parts that already
 // reference a blob are left alone. Returns a new spec. Every blob it writes
 // is pinned and its hash pushed to `pins`: unpinBlobs(pins) after the write.
-async function externalize(spec, pins = []) {
+async function externalize(w, spec, pins = []) {
   if (!spec || typeof spec !== 'object' || !Array.isArray(spec.parts)) return spec;
   const parts = [];
   for (const p of spec.parts) {
@@ -254,9 +303,9 @@ async function externalize(spec, pins = []) {
       continue;
     }
     const hash = crypto.createHash('sha256').update(blobText(bulk)).digest('hex');
-    pinBlob(hash);
+    pinBlob(w, hash);
     pins.push(hash);
-    await putBlob(bulk);
+    await putBlob(w, bulk);
     const rest = {};
     for (const [k, v] of Object.entries(p)) if (!(k in bulk)) rest[k] = v;
     rest.blob = hash;
@@ -265,50 +314,52 @@ async function externalize(spec, pins = []) {
   return { ...spec, parts };
 }
 
-const inline = (spec) => inlineBlobs(spec, VALIDATE_OPTS);
+const inline = (w, spec) => inlineBlobs(spec, w.validateOpts);
 
+// First start: "main" begins as the seed world.
 async function ensureWorldFile() {
+  const w = main;
   await fsp.mkdir(WORLD_DIR, { recursive: true });
   try {
-    await fsp.access(WORLD_FILE);
+    await fsp.access(w.file);
   } catch {
-    await fsp.copyFile(SEED_FILE, WORLD_FILE);
-    console.log(`seeded ${WORLD_FILE} from world.seed.json`);
+    await fsp.copyFile(SEED_FILE, w.file);
+    console.log(`seeded ${w.file} from world.seed.json`);
   }
 }
 
-function applyWorld(world, raw) {
-  const { assets, errors, destroyed } = resolveWorld(world, SPEC_OPTS);
-  state = { version: state.version + 1, world, assets, errors, destroyed, loadError: null, raw };
+function applyWorld(w, world, raw) {
+  const { assets, errors, destroyed } = resolveWorld(world, w.specOpts);
+  w.state = { version: w.state.version + 1, world, assets, errors, destroyed, loadError: null, raw };
   // Damage only means something for assets that still stand: a deleted,
   // destroyed or renamed asset loses its HP entry (a restored one starts full).
   const standing = new Set(assets.map((a) => a.name));
-  for (const name of hp.keys()) if (!standing.has(name)) hp.delete(name);
-  console.log(`world v${state.version}: ${assets.length} assets, ${destroyed.length} destroyed, ${errors.length} errors`);
+  for (const name of w.hp.keys()) if (!standing.has(name)) w.hp.delete(name);
+  console.log(`${w.id} v${w.state.version}: ${assets.length} assets, ${destroyed.length} destroyed, ${errors.length} errors`);
   for (const e of errors) console.log(`  ! ${e}`);
 }
 
 // Re-read world.json. Returns true when the world actually changed (version
 // bumped, clients should reload). Identical text is a no-op, which absorbs
 // fs.watch's duplicate events and the echo of our own atomic writes.
-async function loadWorld() {
+async function loadWorld(w) {
   let raw;
   let world;
   try {
-    raw = await fsp.readFile(WORLD_FILE, 'utf8');
-    if (raw === state.raw) {
-      state.loadError = null;
+    raw = await fsp.readFile(w.file, 'utf8');
+    if (raw === w.state.raw) {
+      w.state.loadError = null;
       return false;
     }
     world = JSON.parse(raw);
   } catch (e) {
     // Keep serving the last good world; a half-saved file shouldn't blank
     // everyone's screen. Clients see loadError in the HUD.
-    state = { ...state, loadError: `world.json: ${e.message}` };
-    console.error(state.loadError);
+    w.state = { ...w.state, loadError: `world.json: ${e.message}` };
+    console.error(w.state.loadError);
     return false;
   }
-  applyWorld(world, raw);
+  applyWorld(w, world, raw);
   return true;
 }
 
@@ -322,9 +373,9 @@ async function loadWorld() {
 // would otherwise just make the asset vanish. They go out only after the
 // rename, so nobody explodes an asset whose write then failed.
 const worldText = (world) => JSON.stringify(world, null, 2) + '\n';
-async function writeWorld(world, events = []) {
+async function writeWorld(w, world, events = []) {
   const raw = worldText(world);
-  const tmp = path.join(WORLD_DIR, `.world.json.${process.pid}.tmp`);
+  const tmp = path.join(w.dir, `.world.json.${process.pid}.tmp`);
   const fh = await fsp.open(tmp, 'w');
   try {
     await fh.writeFile(raw, 'utf8');
@@ -332,10 +383,10 @@ async function writeWorld(world, events = []) {
   } finally {
     await fh.close();
   }
-  await fsp.rename(tmp, WORLD_FILE);
-  applyWorld(world, raw);
-  for (const [type, data] of events) emit(type, { ...data, version: state.version });
-  broadcast();
+  await fsp.rename(tmp, w.file);
+  applyWorld(w, world, raw);
+  for (const [type, data] of events) emit(w, type, { ...data, version: w.state.version });
+  broadcast(w);
 }
 
 // Read-modify-write under the queue. `mutate(world)` gets a deep copy of the
@@ -343,65 +394,75 @@ async function writeWorld(world, events = []) {
 //
 // `mutate` may return {noWrite: true, ...} to answer without writing (a
 // no-op that is only knowable after re-reading the file).
-function mutateWorld(mutate, events = []) {
-  return serialized(async () => {
-    // Pick up a hand edit the watcher hasn't processed yet (it debounces).
-    if (await loadWorld()) broadcast();
-    if (state.loadError)
-      throw new HttpError(409, `${state.loadError} — world.json on the box does not parse; fix or restore it before writing through the API`);
-    const world = structuredClone(state.world);
-    if (!Array.isArray(world.assets)) world.assets = [];
-    const result = mutate(world);
-    if (result && result.noWrite) {
-      delete result.noWrite;
-      return { ok: true, ...result, version: state.version };
-    }
-    await writeWorld(world, events);
-    return { ok: true, ...result, version: state.version };
-  });
+function mutateWorld(w, mutate, events = []) {
+  return serialized(w, () => mutateNow(w, mutate, events));
 }
 
-function publicState() {
+// Re-read the file (a hand edit the watcher hasn't processed yet: it
+// debounces) and refuse to go on when there is nothing safe to write over.
+async function freshen(w) {
+  if (w.gone) throw new HttpError(404, `no world "${w.id}"`);
+  if (await loadWorld(w)) broadcast(w);
+  if (w.state.loadError)
+    throw new HttpError(409, `${w.state.loadError} — ${w === main ? '' : `worlds/${w.id}/`}world.json on the box does not parse; fix or restore it before writing through the API`);
+}
+
+// The body of mutateWorld, for callers that already hold the world's queue.
+async function mutateNow(w, mutate, events = []) {
+  await freshen(w);
+  const world = structuredClone(w.state.world);
+  if (!Array.isArray(world.assets)) world.assets = [];
+  const result = mutate(world);
+  if (result && result.noWrite) {
+    delete result.noWrite;
+    return { ok: true, ...result, version: w.state.version };
+  }
+  await writeWorld(w, world, events);
+  return { ok: true, ...result, version: w.state.version };
+}
+
+function publicState(w) {
   return {
-    version: state.version,
-    world: state.world,
-    errors: state.errors,
-    loadError: state.loadError,
+    id: w.id,
+    version: w.state.version,
+    world: w.state.world,
+    errors: w.state.errors,
+    loadError: w.state.loadError,
   };
 }
 
 // ---- live updates (SSE) ---------------------------------------------------
 
-const clients = new Set();
-
-function emit(type, data) {
+function emit(w, type, data) {
   const text = `event: ${type}\ndata: ${JSON.stringify(data)}\n\n`;
-  for (const res of clients) res.write(text);
+  for (const res of w.clients) res.write(text);
 }
 
 // "world" = the document changed; clients refetch and diff. Shooting adds
 // "hit" ({name, hp, max, by}; never bumps the version) and "destroy"
 // ({name, by, version}; sent just before the world event of that write).
-function broadcast() {
-  emit('world', { version: state.version });
+function broadcast(w) {
+  emit(w, 'world', { version: w.state.version });
 }
 
 // Watch the directory, not the file: editors and `mv`-style atomic writes
 // (ours included) replace the inode, which a file watch silently stops
 // following.
-function watchWorld() {
+function watchWorld(w) {
   let timer = null;
-  fs.watch(WORLD_DIR, (_evt, name) => {
+  w.watcher = fs.watch(w.dir, (_evt, name) => {
     if (name && name !== 'world.json') return; // our temp files, editor swap files
     clearTimeout(timer);
     timer = setTimeout(() => {
-      serialized(loadWorld).then((changed) => changed && broadcast(), (e) => console.error(e));
+      if (w.gone) return;
+      serialized(w, () => loadWorld(w)).then((changed) => changed && broadcast(w), (e) => console.error(e));
     }, 150);
   });
+  w.watcher.on('error', (e) => console.error(`watching ${w.dir}: ${e.message}`)); // e.g. the folder was moved away by hand
 }
 
 setInterval(() => {
-  for (const res of clients) res.write(': keepalive\n\n');
+  for (const w of worlds.values()) for (const res of w.clients) res.write(': keepalive\n\n');
 }, 25000).unref();
 
 // ---- API helpers ----------------------------------------------------------
@@ -412,7 +473,7 @@ const NAME = /^[a-z0-9_-]{1,40}$/;
 const rnd = (v, f) => Math.sign(v) * Math.round(Math.abs(v) * f) / f || 0;
 const r2 = (v) => rnd(v, 100);
 const r1 = (v) => rnd(v, 10);
-const landmarksOf = () => (state.world && state.world.landmarks) || {};
+const landmarksOf = (w) => (w.state.world && w.state.world.landmarks) || {};
 
 function readBody(req, limit = MAX_BODY) {
   return new Promise((resolve, reject) => {
@@ -464,9 +525,9 @@ function requireToken(req) {
 }
 
 // Validate a spec as it would be stored. Returns {errors, resolved}.
-function check(spec) {
-  const errors = validateSpec(spec, landmarksOf(), VALIDATE_OPTS);
-  return { errors, resolved: errors.length ? null : resolveSpec(spec, landmarksOf(), SPEC_OPTS) };
+function check(w, spec) {
+  const errors = validateSpec(spec, landmarksOf(w), w.validateOpts);
+  return { errors, resolved: errors.length ? null : resolveSpec(spec, landmarksOf(w), w.specOpts) };
 }
 
 // World-wide soft caps (WORLD_MAX): would the standing world, with `name`
@@ -474,10 +535,10 @@ function check(spec) {
 // write that adds to an exceeded total is refused. Replacing an asset with
 // one that is no bigger (moving it: same parts, new placement) adds
 // nothing, so it passes even in a world that is over a cap.
-function worldBudgetErrors(name, resolved) {
+function worldBudgetErrors(w, name, resolved) {
   const sum = { triangles: 0, instances: 0, drawn: 0 };
   let was = null;
-  for (const a of state.assets) {
+  for (const a of w.state.assets) {
     if (a.name === name) was = a.stats;
     else for (const k in sum) sum[k] += a.stats[k];
   }
@@ -493,11 +554,11 @@ function worldBudgetErrors(name, resolved) {
 }
 
 // Validate + world budget, for writes. Throws the 400 with fix-it errors.
-function checkWrite(spec) {
-  const { errors, resolved } = check(spec);
+function checkWrite(w, spec) {
+  const { errors, resolved } = check(w, spec);
   if (errors.length) throw invalid(errors);
   if (spec.destroyed) return resolved; // not built, so it uses no budget (removing must always work)
-  const over = worldBudgetErrors(spec.name, resolved);
+  const over = worldBudgetErrors(w, spec.name, resolved);
   if (over.length) throw invalid(over);
   return resolved;
 }
@@ -529,8 +590,8 @@ function findAsset(world, name) {
 }
 
 // GET /api/describe — the world as a model should see it, kept small.
-function describe() {
-  const w = state.world || {};
+function describe(w) {
+  const doc = w.state.world || {};
   const ext = { min: [Infinity, Infinity], max: [-Infinity, -Infinity] };
   const grow = (x0, z0, x1, z1) => {
     ext.min[0] = Math.min(ext.min[0], x0);
@@ -538,31 +599,31 @@ function describe() {
     ext.max[0] = Math.max(ext.max[0], x1);
     ext.max[1] = Math.max(ext.max[1], z1);
   };
-  const landmarks = Object.entries(w.landmarks || {}).map(([name, lm]) => {
+  const landmarks = Object.entries(doc.landmarks || {}).map(([name, lm]) => {
     const rad = lm.radius || 0;
     if (Array.isArray(lm.at)) grow(lm.at[0] - rad, lm.at[1] - rad, lm.at[0] + rad, lm.at[1] + rad);
     return { name, kind: lm.kind || null, at: lm.at, radius: lm.radius ?? null };
   });
   // created_by is a top-level spec field resolveSpec doesn't carry, so look
   // it up in the document (worldsmith uses it to tell its own builds apart).
-  const by = new Map((w.assets || []).filter((a) => a && a.created_by).map((a) => [a.name, a.created_by]));
-  const assets = state.assets.map((a) => {
+  const by = new Map((doc.assets || []).filter((a) => a && a.created_by).map((a) => [a.name, a.created_by]));
+  const assets = w.state.assets.map((a) => {
     const s = summarize(a);
     grow(s.bbox.min[0], s.bbox.min[2], s.bbox.max[0], s.bbox.max[2]);
     return { name: a.name, role: a.role, ...(by.has(a.name) ? { created_by: by.get(a.name) } : {}), ...s };
   });
   const fin = (v) => (Number.isFinite(v) ? r1(v) : 0);
   const totals = { triangles: 0, instances: 0, drawn_triangles: 0 };
-  for (const a of state.assets) {
+  for (const a of w.state.assets) {
     totals.triangles += a.stats.triangles;
     totals.instances += a.stats.instances;
     totals.drawn_triangles += a.stats.drawn;
   }
   return {
-    name: w.name || null,
-    version: state.version,
+    name: doc.name || null,
+    version: w.state.version,
     axes: '+Y up, +Z front, +X right, metres; asset origin = footprint centre at ground level',
-    spawn: w.spawn || null,
+    spawn: doc.spawn || null,
     extents: { min: ext.min.map(fin), max: ext.max.map(fin) }, // [x, z] of everything placed
     limits: {
       placement: LIMITS.world,
@@ -579,8 +640,8 @@ function describe() {
     assets,
     // Shot to pieces: still in world.json, not built. POST
     // /api/assets/:name/restore brings one back.
-    destroyed: state.destroyed.map((d) => ({ name: d.name, role: d.role, at: d.at, by: d.by })),
-    invalid: state.errors, // assets in world.json that fail validation (skipped)
+    destroyed: w.state.destroyed.map((d) => ({ name: d.name, role: d.role, at: d.at, by: d.by })),
+    invalid: w.state.errors, // assets in world.json that fail validation (skipped)
   };
 }
 
@@ -622,14 +683,14 @@ function takeTokens(client, want, now) {
 
 // Current HP of a standing asset, regenerating lazily: no hits for
 // HP_REGEN_MS = back to full (no timers, nothing to broadcast).
-function hpOf(name, now) {
+function hpOf(w, name, now) {
   // From the resolved asset: its volume already counts generated meshes and
   // instance copies (spec.js), and re-resolving on every hit would be waste.
-  const resolved = state.assets.find((a) => a.name === name);
+  const resolved = w.state.assets.find((a) => a.name === name);
   const max = hpForVolume(resolved ? resolved.stats.volume : 0);
-  let e = hp.get(name);
+  let e = w.hp.get(name);
   if (e && !e.destroying && now - e.last >= HP_REGEN_MS) {
-    hp.delete(name);
+    w.hp.delete(name);
     e = null;
   }
   if (!e) return { hp: max, max, last: 0, destroying: false };
@@ -638,7 +699,7 @@ function hpOf(name, now) {
   return e;
 }
 
-async function hit(name, req) {
+async function hit(w, name, req) {
   if (!SHOOTING) throw new HttpError(403, 'shooting is disabled on this server (WORLD_SHOOTING=off)');
   const text = await readBody(req, HIT_BODY);
   let body = {};
@@ -654,26 +715,27 @@ async function hit(name, req) {
   if (!Number.isFinite(hits) || hits < 1) throw new HttpError(400, 'hits must be a whole number ≥ 1');
   const client = typeof body.client === 'string' && /^[a-z0-9]{1,12}$/.test(body.client) ? body.client : 'player';
 
-  if (!state.world || !state.assets.some((a) => a.name === name)) {
-    if (state.destroyed.some((d) => d.name === name)) throw new HttpError(410, `asset "${name}" is already destroyed`);
+  if (!w.state.world || !w.state.assets.some((a) => a.name === name)) {
+    if (w.state.destroyed.some((d) => d.name === name)) throw new HttpError(410, `asset "${name}" is already destroyed`);
     throw new HttpError(404, `no standing asset "${name}"`);
   }
   const now = Date.now();
-  const e = hpOf(name, now);
+  const e = hpOf(w, name, now);
   if (e.destroying) throw new HttpError(410, `asset "${name}" is being destroyed`);
   const applied = takeTokens(client, Math.min(hits, MAX_HITS_PER_REQUEST), now);
   if (applied === 0) throw new HttpError(429, 'too many hits; slow down', { hp: e.hp, max: e.max });
 
   e.hp = Math.max(0, e.hp - applied);
   e.last = now;
-  hp.set(name, e);
-  emit('hit', { name, hp: e.hp, max: e.max, by: client });
+  w.hp.set(name, e);
+  emit(w, 'hit', { name, hp: e.hp, max: e.max, by: client });
   if (e.hp > 0) return { ok: true, name, applied, hp: e.hp, max: e.max, destroyed: false };
 
   // 0 HP: soft-delete through the normal serialized, atomic write path.
   e.destroying = true;
   try {
     const out = await mutateWorld(
+      w,
       (world) => {
         const i = findAsset(world, name);
         if (i < 0 || world.assets[i].destroyed) return { noWrite: true };
@@ -691,33 +753,35 @@ async function hit(name, req) {
 }
 
 // Restore = clear `destroyed`, or bring the newest graveyard copy back.
-async function restore(name) {
+async function restore(w, name) {
   // Graveyard copies carry their blobs inline (blob GC may have deleted the
   // files since); store the big parts as blobs again before the write.
-  const grave = state.world && findAsset(state.world, name) < 0 ? graveyardFind(name) : null;
+  const entry = w.state.world && findAsset(w.state.world, name) < 0 ? graveyardEntry(w, name) : null;
+  const grave = entry ? graveyardSpec(w, entry) : null;
   const pins = [];
-  const fromGrave = grave ? await externalize(grave, pins) : null;
-  const out = await mutateWorld((world) => {
+  const fromGrave = grave ? await externalize(w, grave, pins) : null;
+  const out = await mutateWorld(w, (world) => {
     const i = findAsset(world, name);
     let spec;
     if (i >= 0) {
       if (!world.assets[i].destroyed) return { noWrite: true, name, restored: false, note: 'not destroyed; HP reset to full' };
       spec = { ...world.assets[i] };
       delete spec.destroyed;
-      const { errors } = check(spec);
+      const { errors } = check(w, spec);
       if (errors.length) throw invalid(errors);
       world.assets[i] = spec;
       return { name, restored: true, from: 'world' };
     }
-    spec = fromGrave ? structuredClone(fromGrave) : graveyardFind(name);
+    spec = fromGrave ? structuredClone(fromGrave) : graveyardFind(w, name);
     if (!spec) throw new HttpError(404, `no asset "${name}" in world.json or the graveyard`);
     delete spec.destroyed;
-    const { errors } = check(spec);
+    const { errors } = check(w, spec);
     if (errors.length) throw invalid(errors);
     world.assets.push(spec);
     return { name, restored: true, from: 'graveyard' };
-  }).finally(() => unpinBlobs(pins));
-  hp.delete(name);
+  }).finally(() => unpinBlobs(w, pins));
+  w.hp.delete(name);
+  if (entry && out.from === 'graveyard') await graveyardMark(w, entry, w.id);
   return out;
 }
 
@@ -729,29 +793,93 @@ async function restore(name) {
 // The graveyard append is fsynced BEFORE world.json is replaced, so a crash
 // in between leaves a duplicate in the archive, never a lost asset.
 
-let graveyardCache = null; // parsed lines; dropped on every append
-
-function graveyardRead() {
-  if (graveyardCache) return graveyardCache;
-  let text = '';
+// The index holds everything but the specs: an archived spec carries its mesh
+// data inline and can be a megabyte, so specs are read back one at a time.
+//
+// An entry that was brought back stays in the file; a mark line
+// {"restored", "id", "to"} after it says so. `restored` is only bookkeeping
+// for the removed list: POST /api/assets/:name/restore still finds the entry.
+// Lines without a spec are skipped by older servers, so marks are harmless.
+function graveyardIndex(w) {
+  let st;
   try {
-    text = fs.readFileSync(GRAVEYARD_FILE, 'utf8');
-  } catch {}
-  const lines = [];
-  for (const line of text.split('\n')) {
-    if (!line.trim()) continue;
-    try {
-      const j = JSON.parse(line);
-      if (j && j.spec && typeof j.spec.name === 'string') lines.push(j);
-    } catch {} // a torn last line (crash mid-append) is skipped, not fatal
+    st = fs.statSync(w.graveyard);
+  } catch {
+    return []; // no graveyard yet (or deleted by hand to clear it)
   }
-  return (graveyardCache = lines);
+  const stamp = `${st.size}/${st.mtimeMs}`;
+  if (w.graves && w.graves.stamp === stamp) return w.graves.list;
+  const buf = fs.readFileSync(w.graveyard);
+  const list = [];
+  const byId = new Map();
+  const back = new Map(); // "<name>|<destroyed.at>" -> world id it went to
+  // The same removal can be in the file twice (crash between the archive and
+  // the world.json write), so marks count for the removal, not for the line.
+  const removal = (e) => `${e.name}|${e.destroyed ? e.destroyed.at : e.id}`;
+  for (let start = 0; start < buf.length; ) {
+    let end = buf.indexOf(10, start);
+    if (end < 0) end = buf.length;
+    const line = buf.subarray(start, end);
+    try {
+      const j = JSON.parse(line.toString('utf8'));
+      if (j && j.spec && typeof j.spec.name === 'string') {
+        const { name, role, created_by, destroyed } = j.spec;
+        const id = crypto.createHash('sha1').update(line).digest('hex').slice(0, 16);
+        const e = { id, name, role: role || null, created_by: created_by || null, destroyed: destroyed || null, archived: j.archived, reason: j.reason, start, bytes: line.length };
+        list.push(e);
+        byId.set(id, e);
+      } else if (j && j.restored && byId.has(j.id)) back.set(removal(byId.get(j.id)), j.to || w.id);
+    } catch {} // a torn last line (crash mid-append) is skipped, not fatal
+    start = end + 1;
+  }
+  for (const e of list) {
+    e.removal = removal(e);
+    e.restored = back.get(e.removal) || null;
+  }
+  w.graves = { stamp, list };
+  return list;
 }
 
-function graveyardFind(name) {
-  const found = graveyardRead().findLast((l) => l.spec.name === name);
-  return found ? structuredClone(found.spec) : null;
+function graveyardSpec(w, entry) {
+  try {
+    const buf = Buffer.alloc(entry.bytes);
+    const fd = fs.openSync(w.graveyard, 'r');
+    try {
+      fs.readSync(fd, buf, 0, entry.bytes, entry.start);
+    } finally {
+      fs.closeSync(fd);
+    }
+    return JSON.parse(buf.toString('utf8')).spec;
+  } catch {
+    return null;
+  }
 }
+
+const graveyardEntry = (w, name) => graveyardIndex(w).findLast((e) => e.name === name) || null;
+function graveyardFind(w, name) {
+  const e = graveyardEntry(w, name);
+  return e && graveyardSpec(w, e);
+}
+
+// Append whole lines, fsynced. A torn last line gets its newline first, or it
+// would swallow the line that follows it.
+async function graveyardAppend(w, text) {
+  const fh = await fsp.open(w.graveyard, 'a+');
+  try {
+    const { size } = await fh.stat();
+    if (size) {
+      const last = Buffer.alloc(1);
+      await fh.read(last, 0, 1, size - 1);
+      if (last[0] !== 10) text = `\n${text}`;
+    }
+    await fh.writeFile(text, 'utf8');
+    await fh.sync();
+  } finally {
+    await fh.close();
+  }
+}
+
+const graveyardMark = (w, entry, to) => graveyardAppend(w, JSON.stringify({ restored: new Date().toISOString(), id: entry.id, to }) + '\n');
 
 // Which destroyed assets to archive: index -> 'age' | 'size'.
 function gcPlan(world, now) {
@@ -769,35 +897,34 @@ function gcPlan(world, now) {
   return out;
 }
 
-function runGc() {
-  return serialized(async () => {
-    if (await loadWorld()) broadcast();
-    if (state.loadError || !state.world || !Array.isArray(state.world.assets)) return 0;
-    const n = await gcAssets();
-    await gcBlobs();
-    return n;
-  });
+async function runGc() {
+  for (const w of [...worlds.values()]) {
+    try {
+      await serialized(w, async () => {
+        if (w.gone) return;
+        if (await loadWorld(w)) broadcast(w);
+        if (w.state.loadError || !w.state.world || !Array.isArray(w.state.world.assets)) return;
+        await gcAssets(w);
+        await gcBlobs(w);
+      });
+    } catch (e) {
+      console.error(`gc of ${w.id} failed:`, e); // the other worlds still get theirs
+    }
+  }
 }
 
-async function gcAssets() {
-  const world = structuredClone(state.world);
+async function gcAssets(w) {
+  const world = structuredClone(w.state.world);
   const out = gcPlan(world, Date.now());
   if (!out.size) return 0;
   const archived = new Date().toISOString();
   // Archived specs carry their blob data inline: the graveyard is a
   // self-contained archive, and blob GC never has to look into it.
-  const lines = [...out].map(([i, reason]) => JSON.stringify({ archived, reason, spec: inline(world.assets[i]) }) + '\n').join('');
-  const fh = await fsp.open(GRAVEYARD_FILE, 'a');
-  try {
-    await fh.writeFile(lines, 'utf8');
-    await fh.sync();
-  } finally {
-    await fh.close();
-  }
-  graveyardCache = null;
+  const lines = [...out].map(([i, reason]) => JSON.stringify({ archived, reason, spec: inline(w, world.assets[i]) }) + '\n').join('');
+  await graveyardAppend(w, lines);
   world.assets = world.assets.filter((_, i) => !out.has(i));
-  await writeWorld(world);
-  console.log(`gc: ${out.size} destroyed asset(s) -> graveyard.jsonl`);
+  await writeWorld(w, world);
+  console.log(`gc: ${w.id}: ${out.size} destroyed asset(s) -> graveyard.jsonl`);
   return out.size;
 }
 
@@ -805,30 +932,30 @@ async function gcAssets() {
 // still be restored in place), older than WORLD_BLOB_GRACE_S so a blob
 // uploaded for an asset that hasn't been written yet survives. Also stray
 // temp files from a crash mid-write. Runs inside the GC's serialized slot.
-async function gcBlobs() {
+async function gcBlobs(w) {
   let names;
   try {
-    names = await fsp.readdir(BLOB_DIR);
+    names = await fsp.readdir(w.blobDir);
   } catch {
     return 0; // no blobs dir yet
   }
-  const used = new Set(state.world.assets.flatMap((a) => blobRefs(a)));
+  const used = new Set(w.state.world.assets.flatMap((a) => blobRefs(a)));
   const now = Date.now();
   let n = 0;
   for (const f of names) {
     const m = /^([0-9a-f]{64})\.json$/.exec(f);
-    if (m && (used.has(m[1]) || pinned.has(m[1]))) continue;
+    if (m && (used.has(m[1]) || w.pinned.has(m[1]))) continue;
     if (!m && !f.endsWith('.tmp')) continue;
-    const file = path.join(BLOB_DIR, f);
+    const file = path.join(w.blobDir, f);
     try {
       const st = await fsp.stat(file);
       if (now - st.mtimeMs < BLOB_GRACE_MS) continue;
       await fsp.unlink(file);
-      if (m) forgetBlob(m[1]);
+      if (m) forgetBlob(w, m[1]);
       n++;
     } catch {}
   }
-  if (n) console.log(`gc: ${n} unreferenced blob file(s) removed`);
+  if (n) console.log(`gc: ${w.id}: ${n} unreferenced blob file(s) removed`);
   return n;
 }
 
@@ -855,6 +982,289 @@ function queueGc() {
     } while (gcAgain);
   })().finally(() => (gcPending = null));
   return gcPending;
+}
+
+// ---- removed assets and moving between worlds -------------------------------
+// docs/world/worlds.md
+
+// Everything that was removed from a world and not brought back: destroyed
+// assets still in world.json, then the graveyard. Newest first.
+function removedList(w) {
+  const all = ((w.state.world && w.state.world.assets) || []).filter((a) => a && typeof a === 'object');
+  const names = new Set(all.map((a) => a.name)); // destroyed ones hold their name too
+  const out = [];
+  const seen = new Set();
+  for (const a of all) {
+    if (!a.destroyed) continue;
+    seen.add(`${a.name}|${a.destroyed.at}`);
+    out.push({ where: 'world', name: a.name, role: a.role || null, created_by: a.created_by || null, at: a.destroyed.at, by: a.destroyed.by || null, name_taken: false });
+  }
+  for (const e of [...graveyardIndex(w)].reverse()) {
+    if (e.restored || seen.has(e.removal)) continue;
+    seen.add(e.removal);
+    out.push({
+      where: 'graveyard', id: e.id, name: e.name, role: e.role, created_by: e.created_by,
+      at: e.destroyed ? e.destroyed.at : e.archived, by: (e.destroyed && e.destroyed.by) || null, name_taken: names.has(e.name),
+    });
+  }
+  return out.sort((a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0));
+}
+
+// Soft removal without shooting: the asset stays in world.json, restorable,
+// and goes to the graveyard later like any destroyed one.
+async function softRemove(w, name) {
+  const out = await mutateWorld(w, (world) => {
+    const i = findAsset(world, name);
+    if (i < 0) throw new HttpError(404, `no asset "${name}"`);
+    if (world.assets[i].destroyed) return { noWrite: true, name, removed: false, note: 'already removed' };
+    world.assets[i].destroyed = { at: new Date().toISOString(), by: 'admin' };
+    return { name, removed: true };
+  });
+  queueGc();
+  return out;
+}
+
+function freeName(world, name) {
+  for (let n = 2; ; n++) {
+    const tail = `_${n}`;
+    const s = name.slice(0, 40 - tail.length) + tail;
+    if (findAsset(world, s) < 0) return s;
+  }
+}
+
+// The same spot as `placement` in world `w`, without a landmark. A landmark
+// that is gone from `w` as well leaves only the offset.
+function absolutePlacement(w, placement) {
+  const lm = landmarksOf(w);
+  const known = placement.near === undefined || Object.hasOwn(lm, placement.near);
+  const p = known ? placement : { at: [0, 0], offset: placement.offset };
+  const [x, y, z] = resolveSpec({ placement: p, parts: [{ id: 'o', shape: 'box', size: [1, 1, 1] }] }, lm).origin;
+  const fit = (v) => Math.max(-LIMITS.world, Math.min(LIMITS.world, rnd(v, 1000)));
+  return {
+    at: [fit(x), fit(z)],
+    ...(y ? { offset: [0, rnd(y, 1000), 0] } : {}),
+    ...(placement.rotate_y !== undefined ? { rotate_y: placement.rotate_y } : {}),
+  };
+}
+
+const TRANSFER_KEYS = ['to', 'mode', 'as', 'placement', 'auto', 'dry_run'];
+
+// Move or copy one asset: standing, destroyed or archived (`pick` = {name} or
+// {grave: id}), to another world or the same one (= rename, duplicate or
+// restore). It always arrives standing.
+//
+// Two things can be in the way: the name is taken there, or the landmark it
+// stands near doesn't exist there. Without `auto` that is a 409 listing the
+// problems, each with a ready suggestion; with `auto` the suggestions are used.
+//
+// The target is written before the source is changed, both inside both
+// queues: a crash in between leaves the asset in two worlds, never in none.
+async function transfer(src, pick, body) {
+  const bad = Object.keys(body).filter((k) => !TRANSFER_KEYS.includes(k));
+  if (bad.length) throw new HttpError(400, `unknown field ${bad.join(', ')} (known: ${TRANSFER_KEYS.join(', ')})`);
+  const { to = src.id, mode = 'move', as, placement, auto = false, dry_run = false } = body;
+  if (!['move', 'copy'].includes(mode)) throw new HttpError(400, 'mode must be "move" or "copy"');
+  if (as !== undefined && (typeof as !== 'string' || !NAME.test(as))) throw new HttpError(400, 'as (the new name): lowercase letters/digits/_/- only, max 40 chars');
+  if (placement !== undefined && (!placement || typeof placement !== 'object' || Array.isArray(placement))) throw new HttpError(400, 'placement must be an object like {"at": [x, z]} or {"near": "<landmark>"}');
+  const dst = await findWorld(to);
+
+  const pins = [];
+  return serializedPair(src, dst, async () => {
+    await freshen(src);
+    await freshen(dst);
+    let entry = null;
+    let index = -1;
+    let found;
+    if (pick.grave) {
+      entry = graveyardIndex(src).find((e) => e.id === pick.grave) || null;
+      found = entry && graveyardSpec(src, entry);
+      if (!found) throw new HttpError(404, `no graveyard entry "${pick.grave}" in world "${src.id}"`);
+    } else {
+      index = findAsset(src.state.world, pick.name);
+      if (index < 0) throw new HttpError(404, `no asset "${pick.name}" in world "${src.id}"`);
+      found = inline(src, src.state.world.assets[index]);
+    }
+    let spec = structuredClone(found);
+    delete spec.destroyed;
+
+    const inPlace = src === dst && mode === 'move' && !pick.grave; // rename, or restore where it was
+    const problems = [];
+    spec.name = as ?? spec.name;
+    const holder = findAsset(dst.state.world, spec.name);
+    if (holder >= 0 && !(inPlace && holder === index)) {
+      const suggestion = freeName(dst.state.world, spec.name);
+      problems.push({ kind: 'name_taken', name: spec.name, suggestion: { as: suggestion } });
+      if (auto) spec.name = suggestion;
+    }
+    if (placement !== undefined) spec.placement = placement;
+    const near = spec.placement && spec.placement.near;
+    if (near !== undefined && !Object.hasOwn(landmarksOf(dst), near)) {
+      // A placement given in the request is meant for the target world, so
+      // there is no position in the source world to fall back to.
+      const suggestion = absolutePlacement(placement === undefined ? src : dst, spec.placement);
+      problems.push({ kind: 'missing_landmark', landmark: near, have: Object.keys(landmarksOf(dst)), suggestion: { placement: suggestion } });
+      if (auto) spec.placement = suggestion;
+    }
+    const plan = { name: spec.name, from: src.id, to: dst.id, mode, placement: spec.placement, problems };
+    if (dry_run) return { ok: true, dry_run: true, ...plan };
+    if (problems.length && !auto) {
+      const said = problems.map((p) => (p.kind === 'name_taken' ? `the name "${p.name}" is taken` : `there is no landmark "${p.landmark}"`));
+      throw new HttpError(409, `in world "${dst.id}" ${said.join(' and ')}: send "as" / "placement", or "auto": true to use the suggestions`, { problems });
+    }
+
+    // Meshes travel inline and become blobs of the target world. In place the
+    // stored form is kept: its blobs are already there.
+    if (inPlace) spec = { ...spec, parts: structuredClone(src.state.world.assets[index].parts) };
+    else {
+      const { errors } = check(dst, spec);
+      if (errors.length) throw invalid(errors);
+      spec = await externalize(dst, spec, pins);
+    }
+    // Restoring and renaming are not new load; everything else has to fit.
+    const restoring = src === dst && mode === 'move';
+    const out = await mutateNow(dst, (world) => {
+      if (restoring) {
+        const { errors } = check(dst, spec);
+        if (errors.length) throw invalid(errors);
+      } else checkWrite(dst, spec);
+      if (inPlace) world.assets[index] = spec;
+      else world.assets.push(spec);
+      return {};
+    });
+    dst.hp.delete(spec.name);
+    if (mode === 'move' && !inPlace) {
+      if (entry) await graveyardMark(src, entry, dst.id);
+      else
+        await mutateNow(src, (world) => {
+          const i = findAsset(world, pick.name);
+          if (i < 0) return { noWrite: true };
+          world.assets.splice(i, 1);
+          return {};
+        });
+    }
+    return { ok: true, ...plan, version: out.version };
+  }).finally(() => unpinBlobs(dst, pins));
+}
+
+// ---- worlds -----------------------------------------------------------------
+
+// Creating, deleting and discovering worlds, one at a time.
+let worldsQueue = Promise.resolve();
+function worldsSerialized(fn) {
+  const run = worldsQueue.then(fn);
+  worldsQueue = run.catch(() => {});
+  return run;
+}
+
+async function openWorld(id) {
+  const w = makeWorld(id, path.join(WORLDS_DIR, id));
+  worlds.set(id, w);
+  await serialized(w, () => loadWorld(w));
+  watchWorld(w);
+  return w;
+}
+
+// Pick up world folders put there by hand (an archive copied in over ssh).
+function scanWorlds() {
+  return worldsSerialized(async () => {
+    const dirs = await fsp.readdir(WORLDS_DIR, { withFileTypes: true }).catch(() => []);
+    for (const d of dirs.sort((a, b) => (a.name < b.name ? -1 : 1))) {
+      if (!d.isDirectory() || !WORLD_ID.test(d.name) || worlds.has(d.name)) continue;
+      if (!fs.existsSync(path.join(WORLDS_DIR, d.name, 'world.json'))) continue; // still being copied
+      try {
+        await openWorld(d.name);
+      } catch (e) {
+        console.error(`world ${d.name}: ${e.message}`);
+      }
+    }
+  });
+}
+
+async function findWorld(id) {
+  if (typeof id === 'string' && !worlds.has(id) && WORLD_ID.test(id)) await scanWorlds();
+  const w = typeof id === 'string' ? worlds.get(id) : null;
+  if (!w || w.gone) throw new HttpError(404, `no world ${JSON.stringify(id)} (GET /api/worlds lists them)`);
+  return w;
+}
+
+function worldInfo(w) {
+  const all = (w.state.world && w.state.world.assets) || [];
+  return {
+    id: w.id,
+    name: (w.state.world && typeof w.state.world.name === 'string' && w.state.world.name) || w.id,
+    default: w === main, // what URLs without a world mean
+    version: w.state.version,
+    assets: all.filter((a) => a && !a.destroyed).length,
+    removed: removedList(w).length,
+    invalid: w.state.errors.length,
+    landmarks: Object.keys(landmarksOf(w)),
+    loadError: w.state.loadError,
+  };
+}
+
+function worldName(v) {
+  const name = typeof v === 'string' ? v.trim() : '';
+  if (!name || name.length > 60 || /[\u0000-\u001f]/.test(name)) throw new HttpError(400, 'name: 1 to 60 characters');
+  return name;
+}
+
+// POST /api/worlds {name, id?, like?}. `like` = a world to take the ground
+// from: every top-level field (landmarks, spawn, scene settings, ...) except
+// the assets. Without it the world is an empty field.
+async function createWorld(body) {
+  const name = worldName(body.name);
+  const like = body.like === undefined || body.like === null ? null : await findWorld(body.like);
+  if (like && !like.state.world) throw new HttpError(409, `world "${like.id}" does not load: ${like.state.loadError}`);
+  if (body.id !== undefined && (typeof body.id !== 'string' || !WORLD_ID.test(body.id)))
+    throw new HttpError(400, 'id: lowercase letters/digits/_/-, starting with a letter or digit, max 40 chars');
+  await scanWorlds(); // so a folder put there by hand counts as taken
+  return worldsSerialized(async () => {
+    if (worlds.size >= MAX_WORLDS) throw new HttpError(409, `there are already ${worlds.size} worlds (max ${MAX_WORLDS})`);
+    const taken = (id) => worlds.has(id) || fs.existsSync(path.join(WORLDS_DIR, id));
+    let id = body.id;
+    if (id !== undefined) {
+      if (taken(id)) throw new HttpError(409, `world "${id}" already exists`);
+    } else {
+      const base = name.normalize('NFKD').toLowerCase().replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 36).replace(/-+$/, '') || 'world';
+      id = base;
+      for (let n = 2; taken(id); n++) id = `${base}-${n}`;
+    }
+    const { assets: _drop, ...ground } = like ? structuredClone(like.state.world) : { spawn: { at: [0, 2, 14], yaw: 0 }, landmarks: {} };
+    // Built under a name that is never a world, then renamed: a scan or a
+    // crash can't see half of it.
+    const tmp = path.join(WORLDS_DIR, `.new-${id}`);
+    await fsp.rm(tmp, { recursive: true, force: true });
+    await fsp.mkdir(tmp, { recursive: true });
+    await fsp.writeFile(path.join(tmp, 'world.json'), worldText({ ...ground, name, assets: [] }));
+    await fsp.rename(tmp, path.join(WORLDS_DIR, id));
+    return worldInfo(await openWorld(id));
+  });
+}
+
+// DELETE /api/worlds/:id moves the folder to worlds/.removed/; nothing is
+// erased, and moving it back brings the world back.
+async function removeWorld(w) {
+  if (w === main) throw new HttpError(400, `"${MAIN}" is the default world and can't be removed`);
+  return worldsSerialized(() =>
+    serialized(w, async () => {
+      if (w.gone) throw new HttpError(404, `no world "${w.id}"`);
+      w.gone = true;
+      if (w.watcher) w.watcher.close();
+      const kept = `${w.id}-${new Date().toISOString().replace(/[:.]/g, '-')}`;
+      try {
+        await fsp.mkdir(REMOVED_DIR, { recursive: true });
+        await fsp.rename(w.dir, path.join(REMOVED_DIR, kept));
+      } catch (e) {
+        w.gone = false;
+        watchWorld(w);
+        throw e;
+      }
+      for (const res of w.clients) res.end();
+      worlds.delete(w.id);
+      console.log(`world ${w.id} removed -> worlds/.removed/${kept}`);
+      return { ok: true, id: w.id, kept: `worlds/.removed/${kept}` };
+    }),
+  );
 }
 
 // ---- previews -------------------------------------------------------------
@@ -949,15 +1359,48 @@ async function serveStatic(req, res, pathname) {
 // invalid one goes through untouched, so the write fails with the usual
 // 400/409 and nothing is stored for it. Blobs written are pinned (see
 // externalize) until the caller's write is done.
-async function prepare(spec, pins) {
-  return check(spec).errors.length ? spec : externalize(spec, pins);
+async function prepare(w, spec, pins) {
+  return check(w, spec).errors.length ? spec : externalize(w, spec, pins);
 }
 
-async function api(req, res, pathname, searchParams) {
+// /api/worlds... manages worlds; /api/worlds/<id>/<route> is /api/<route> of
+// that world, for every route in api(); /api/<route> alone means "main".
+async function route(req, res, pathname, searchParams) {
+  if (pathname === '/api/worlds') {
+    allow(req, ['GET', 'POST']);
+    if (req.method !== 'POST') {
+      await scanWorlds();
+      return send(res, 200, { default: MAIN, worlds: [...worlds.values()].map(worldInfo) });
+    }
+    requireToken(req);
+    return send(res, 201, { ok: true, world: await createWorld(await readJson(req)) });
+  }
+  const m = /^\/api\/worlds\/([^/]+)(\/.+)?$/.exec(pathname);
+  if (!m) return api(main, req, res, pathname, searchParams);
+  const w = await findWorld(decodeURIComponent(m[1]));
+  if (m[2]) return api(w, req, res, `/api${m[2]}`, searchParams);
+
+  allow(req, ['GET', 'PATCH', 'DELETE']);
+  if (req.method === 'GET' || req.method === 'HEAD') return send(res, 200, worldInfo(w));
+  requireToken(req);
+  if (req.method === 'DELETE') return send(res, 200, await removeWorld(w));
+  // Only the display name: the id is the folder and part of people's URLs.
+  const body = await readJson(req);
+  const other = Object.keys(body).filter((k) => k !== 'name');
+  if (other.length) throw new HttpError(400, `only "name" can be changed here (not ${other.join(', ')})`);
+  const name = worldName(body.name);
+  await mutateWorld(w, (world) => {
+    world.name = name;
+    return {};
+  });
+  return send(res, 200, { ok: true, world: worldInfo(w) });
+}
+
+async function api(w, req, res, pathname, searchParams) {
   let m;
   if (pathname === '/api/world') {
     allow(req, ['GET']);
-    return send(res, 200, publicState());
+    return send(res, 200, publicState(w));
   }
 
   if (pathname === '/api/events') {
@@ -969,22 +1412,22 @@ async function api(req, res, pathname, searchParams) {
       // Tells nginx-style proxies not to buffer the stream.
       'X-Accel-Buffering': 'no',
     });
-    res.write(`event: world\ndata: ${JSON.stringify({ version: state.version })}\n\n`);
-    clients.add(res);
-    req.on('close', () => clients.delete(res));
+    res.write(`event: world\ndata: ${JSON.stringify({ version: w.state.version })}\n\n`);
+    w.clients.add(res);
+    req.on('close', () => w.clients.delete(res));
     return;
   }
 
   if (pathname === '/api/describe') {
     allow(req, ['GET']);
-    return send(res, 200, describe());
+    return send(res, 200, describe(w));
   }
 
   if (pathname === '/api/validate') {
     allow(req, ['POST']);
     const spec = await readJson(req);
-    const { errors, resolved } = check(spec);
-    const exists = !!(state.world && findAsset(state.world, spec.name) >= 0);
+    const { errors, resolved } = check(w, spec);
+    const exists = !!(w.state.world && findAsset(w.state.world, spec.name) >= 0);
     return send(res, 200, { ok: errors.length === 0, errors, exists, summary: resolved ? summarize(resolved) : null });
   }
 
@@ -993,26 +1436,26 @@ async function api(req, res, pathname, searchParams) {
     if (req.method !== 'POST') {
       // `assets` = everything in world.json that isn't destroyed (including
       // ones that fail validation); `destroyed` = soft-deleted, restorable.
-      const all = (state.world && state.world.assets) || [];
+      const all = (w.state.world && w.state.world.assets) || [];
       return send(res, 200, {
-        version: state.version,
+        version: w.state.version,
         assets: all.filter((a) => !(a && a.destroyed)).map((a) => a && a.name),
         destroyed: all.filter((a) => a && a.destroyed).map((a) => a.name),
       });
     }
     requireToken(req);
     const pins = [];
-    const spec = await prepare(await readJson(req), pins);
-    const out = await mutateWorld((world) => {
+    const spec = await prepare(w, await readJson(req), pins);
+    const out = await mutateWorld(w, (world) => {
       const j = typeof spec.name === 'string' ? findAsset(world, spec.name) : -1;
       if (j >= 0 && world.assets[j] && world.assets[j].destroyed)
         throw new HttpError(409, `asset "${spec.name}" exists but is destroyed: POST /api/assets/${spec.name}/restore, PUT a new spec over it, or DELETE it first`);
       if (j >= 0)
         throw new HttpError(409, `asset "${spec.name}" already exists: PUT /api/assets/${spec.name} to replace it, or pick another name`);
-      const resolved = checkWrite(spec);
+      const resolved = checkWrite(w, spec);
       world.assets.push(spec);
       return { name: spec.name, summary: summarize(resolved) };
-    }).finally(() => unpinBlobs(pins));
+    }).finally(() => unpinBlobs(w, pins));
     return send(res, 201, out);
   }
 
@@ -1030,7 +1473,7 @@ async function api(req, res, pathname, searchParams) {
     }
     const err = blobBodyError(obj);
     if (err) throw new HttpError(400, err);
-    const out = await putBlob(obj);
+    const out = await putBlob(w, obj);
     return send(res, out.created ? 201 : 200, { ok: true, ...out, use: `"blob": "${out.hash}" on a part` });
   }
 
@@ -1039,7 +1482,7 @@ async function api(req, res, pathname, searchParams) {
     allow(req, ['GET']);
     const hash = m[1];
     if (!BLOB_HASH.test(hash)) throw new HttpError(400, 'blob id is a 64-character lowercase sha256 hex string');
-    const file = blobFile(hash);
+    const file = blobFile(w, hash);
     let st;
     try {
       st = await fsp.stat(file);
@@ -1062,22 +1505,36 @@ async function api(req, res, pathname, searchParams) {
 
   if (pathname === '/api/graveyard') {
     allow(req, ['GET']);
-    const all = graveyardRead();
+    const all = graveyardIndex(w);
     const entries = all
       .slice(-100)
       .reverse()
-      .map((l) => ({ name: l.spec.name, destroyed: l.spec.destroyed || null, archived: l.archived, reason: l.reason }));
+      .map((e) => ({ id: e.id, name: e.name, destroyed: e.destroyed, archived: e.archived, reason: e.reason, ...(e.restored ? { restored_to: e.restored } : {}) }));
     return send(res, 200, { total: all.length, entries });
   }
 
-  m = /^\/api\/assets\/([^/]+)\/(hit|restore)$/.exec(pathname);
+  if (pathname === '/api/removed') {
+    allow(req, ['GET']);
+    return send(res, 200, { version: w.state.version, removed: removedList(w) });
+  }
+
+  m = /^\/api\/graveyard\/([0-9a-f]{16})\/transfer$/.exec(pathname);
+  if (m) {
+    allow(req, ['POST']);
+    requireToken(req);
+    return send(res, 200, await transfer(w, { grave: m[1] }, await readJson(req)));
+  }
+
+  m = /^\/api\/assets\/([^/]+)\/(hit|restore|remove|transfer)$/.exec(pathname);
   if (m) {
     const name = decodeURIComponent(m[1]);
     allow(req, ['POST']);
     if (!NAME.test(name)) throw new HttpError(400, 'asset name: lowercase letters/digits/_/- only, max 40 chars');
-    if (m[2] === 'hit') return send(res, 200, await hit(name, req));
+    if (m[2] === 'hit') return send(res, 200, await hit(w, name, req));
     requireToken(req);
-    return send(res, 200, await restore(name));
+    if (m[2] === 'remove') return send(res, 200, await softRemove(w, name));
+    if (m[2] === 'transfer') return send(res, 200, await transfer(w, { name }, await readJson(req)));
+    return send(res, 200, await restore(w, name));
   }
 
   m = /^\/api\/assets\/([^/]+)$/.exec(pathname);
@@ -1087,29 +1544,29 @@ async function api(req, res, pathname, searchParams) {
     if (!NAME.test(name)) throw new HttpError(400, 'asset name: lowercase letters/digits/_/- only, max 40 chars');
 
     if (req.method === 'GET' || req.method === 'HEAD') {
-      const i = state.world ? findAsset(state.world, name) : -1;
+      const i = w.state.world ? findAsset(w.state.world, name) : -1;
       if (i < 0) {
-        if (graveyardFind(name))
+        if (graveyardFind(w, name))
           throw new HttpError(404, `asset "${name}" was destroyed and archived to the graveyard: POST /api/assets/${name}/restore brings it back`);
         throw new HttpError(404, `no asset "${name}" (GET /api/describe lists them)`);
       }
-      const spec = state.world.assets[i];
-      const { errors, resolved } = check(spec);
+      const spec = w.state.world.assets[i];
+      const { errors, resolved } = check(w, spec);
       const extra = {};
       if (spec && spec.destroyed) extra.destroyed = spec.destroyed;
-      else if (resolved && hp.has(name)) {
-        const e = hpOf(name, Date.now());
+      else if (resolved && w.hp.has(name)) {
+        const e = hpOf(w, name, Date.now());
         extra.hp = { hp: e.hp, max: e.max };
       }
       // ?inline=1: blob refs replaced by their data (to edit and PUT back,
       // or to read the geometry); the stored form keeps the refs.
-      const shown = searchParams.get('inline') ? inline(spec) : spec;
-      return send(res, 200, { ok: true, spec: shown, errors, summary: resolved ? summarize(resolved) : null, ...extra, version: state.version });
+      const shown = searchParams.get('inline') ? inline(w, spec) : spec;
+      return send(res, 200, { ok: true, spec: shown, errors, summary: resolved ? summarize(resolved) : null, ...extra, version: w.state.version });
     }
 
     requireToken(req);
     if (req.method === 'DELETE') {
-      const out = await mutateWorld((world) => {
+      const out = await mutateWorld(w, (world) => {
         const i = findAsset(world, name);
         if (i < 0) throw new HttpError(404, `no asset "${name}"`);
         world.assets.splice(i, 1);
@@ -1126,14 +1583,14 @@ async function api(req, res, pathname, searchParams) {
     if (body.name !== name)
       throw new HttpError(400, `body name "${body.name}" differs from the URL's "${name}": PUT replaces in place; to rename, POST the new name and DELETE the old one`);
     const pins = [];
-    const spec = await prepare(body, pins);
-    const out = await mutateWorld((world) => {
+    const spec = await prepare(w, body, pins);
+    const out = await mutateWorld(w, (world) => {
       const i = findAsset(world, name);
       if (i < 0) throw new HttpError(404, `no asset "${name}": POST /api/assets to create it`);
-      const resolved = checkWrite(spec);
+      const resolved = checkWrite(w, spec);
       world.assets[i] = spec;
       return { name, summary: summarize(resolved) };
-    }).finally(() => unpinBlobs(pins));
+    }).finally(() => unpinBlobs(w, pins));
     return send(res, 200, out);
   }
 
@@ -1143,9 +1600,9 @@ async function api(req, res, pathname, searchParams) {
     allow(req, ['POST']);
     requireToken(req);
     const spec = await readJson(req);
-    const { errors } = check(spec);
+    const { errors } = check(w, spec);
     if (errors.length) throw invalid(errors);
-    const { png, info } = await renderPreview(inline(spec), previewSize(searchParams));
+    const { png, info } = await renderPreview(inline(w, spec), previewSize(searchParams));
     return send(res, 200, png, 'image/png', { 'X-Preview-Info': info });
   }
 
@@ -1153,13 +1610,13 @@ async function api(req, res, pathname, searchParams) {
   if (m) {
     allow(req, ['GET']);
     const name = decodeURIComponent(m[1]);
-    const i = state.world ? findAsset(state.world, name) : -1;
+    const i = w.state.world ? findAsset(w.state.world, name) : -1;
     if (i < 0) throw new HttpError(404, `no asset "${name}"`);
-    const spec = state.world.assets[i];
-    const { errors } = check(spec);
+    const spec = w.state.world.assets[i];
+    const { errors } = check(w, spec);
     if (errors.length) throw invalid(errors);
     // The renderer page has no blob store: it gets the data inline.
-    const { png, info } = await renderPreview(inline(spec), previewSize(searchParams));
+    const { png, info } = await renderPreview(inline(w, spec), previewSize(searchParams));
     return send(res, 200, png, 'image/png', { 'X-Preview-Info': info });
   }
 
@@ -1170,19 +1627,20 @@ const server = http.createServer(async (req, res) => {
   const { pathname, searchParams } = new URL(req.url, 'http://x');
   try {
     if (pathname === '/healthz') {
-      return send(res, state.world ? 200 : 503, {
-        ok: !!state.world,
-        version: state.version,
-        assets: state.assets.length,
-        errors: state.errors.length,
-        clients: clients.size,
+      return send(res, main.state.world ? 200 : 503, {
+        ok: !!main.state.world,
+        version: main.state.version,
+        assets: main.state.assets.length,
+        errors: main.state.errors.length,
+        clients: [...worlds.values()].reduce((n, w) => n + w.clients.size, 0),
+        worlds: worlds.size,
         writes: TOKEN ? 'enabled' : 'disabled (WORLD_TOKEN unset)',
         preview: PREVIEW_URL || 'disabled (PREVIEW_URL unset)',
         shooting: SHOOTING ? 'on' : 'off (WORLD_SHOOTING)',
-        destroyed: state.destroyed.length,
+        destroyed: main.state.destroyed.length,
       });
     }
-    if (pathname.startsWith('/api/')) return await api(req, res, pathname, searchParams);
+    if (pathname.startsWith('/api/')) return await route(req, res, pathname, searchParams);
     if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, { error: 'method not allowed' }, undefined, { Allow: 'GET, HEAD' });
     return serveStatic(req, res, pathname);
   } catch (e) {
@@ -1200,10 +1658,11 @@ const server = http.createServer(async (req, res) => {
 });
 
 await ensureWorldFile();
-await serialized(loadWorld);
+await serialized(main, () => loadWorld(main));
+await scanWorlds();
 await queueGc();
 setInterval(queueGc, GC_INTERVAL_MS).unref();
-watchWorld();
+watchWorld(main);
 server.listen(PORT, HOST, () => {
   // The real port (PORT=0 picks a free one; the tests rely on this line).
   console.log(`world listening on http://${HOST}:${server.address().port} (world dir ${WORLD_DIR})`);
@@ -1212,7 +1671,7 @@ server.listen(PORT, HOST, () => {
 
 for (const sig of ['SIGTERM', 'SIGINT']) {
   process.on(sig, () => {
-    for (const res of clients) res.end();
+    for (const w of worlds.values()) for (const res of w.clients) res.end();
     server.close(() => process.exit(0));
     setTimeout(() => process.exit(0), 2000).unref();
   });
