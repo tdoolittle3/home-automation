@@ -5,6 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import http from 'node:http';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -221,6 +222,7 @@ test('moving between worlds: mesh data goes along, GC in either world keeps what
     assert.equal((await call('POST', '/api/assets', { ...sheet('wave'), created_by: 'hermes' })).status, 201);
     const [file] = blobs(dir);
     assert.equal((await call('POST', '/api/assets/wave/transfer', { to: 'b' }, null)).status, 401);
+    assert.equal((await call('POST', '/api/assets/wave/transfer', { to: 'b', dry_run: true }, null)).status, 200, 'a dry run only reads');
 
     let r = await call('POST', '/api/assets/wave/transfer', { to: 'b', mode: 'copy' });
     assert.deepEqual([r.status, r.name, r.from, r.to, r.problems], [200, 'wave', 'main', 'b', []]);
@@ -346,4 +348,89 @@ test('world budget applies where an asset arrives; opposite moves at the same ti
     assert.deepEqual(all.map((x) => x.status), [200, 200, 200, 200]);
     assert.deepEqual([names(dir, 'world.json').sort(), names(dir, 'worlds/b/world.json').sort()], [['n1', 'n2', 'r1'], ['m1', 'm2', 'r2']]);
   });
+});
+
+// ---- admin pages (docs/world/admin.md) ----------------------------------------
+
+test('admin sign-in: the token buys an HttpOnly cookie that only works with the admin header', async () => {
+  await withServer({ 'world.json': text(world([crate('a')])) }, {}, async (call, dir, s) => {
+    const page = await fetch(`${s.base}/admin?world=b`, { redirect: 'manual' });
+    assert.deepEqual([page.status, page.headers.get('location')], [302, '/admin/?world=b']);
+    assert.match(await (await fetch(`${s.base}/admin/`)).text(), /admin\.js/);
+
+    assert.deepEqual(await call('GET', '/api/session', undefined, null), { status: 200, signed_in: false, writes: true });
+    assert.equal((await call('POST', '/api/session', { token: 'nope' }, null)).status, 401);
+    let r = await fetch(`${s.base}/api/session`, { method: 'POST', body: JSON.stringify({ token: ` ${TOKEN}\n` }), headers: { 'X-Forwarded-Proto': 'https' } });
+    assert.equal(r.status, 200);
+    const set = r.headers.get('set-cookie');
+    assert.match(set, /; HttpOnly; SameSite=Strict; Secure$/);
+    assert.ok(!set.includes(TOKEN), 'the token itself is not in the cookie');
+    const cookie = set.split(';')[0];
+
+    const remove = async (headers) => (await fetch(`${s.base}/api/assets/a/remove`, { method: 'POST', headers })).status;
+    assert.equal(await remove({ Cookie: cookie }), 401, 'a page on another port of this host cannot add the header');
+    const [name, value] = cookie.split('=');
+    const [exp, mac] = value.split('.');
+    for (const bad of [`${Number(exp) + 1}.${mac}`, `${exp}.${'0'.repeat(64)}`, `1.${mac}`, ''])
+      assert.equal(await remove({ Cookie: `${name}=${bad}`, 'X-World-Admin': '1' }), 401, `cookie ${bad}`);
+    assert.equal(await remove({ Cookie: `x=1; ${cookie}`, 'X-World-Admin': '1' }), 200);
+    r = await fetch(`${s.base}/api/session`, { method: 'DELETE' });
+    assert.match(r.headers.get('set-cookie'), /^world_session=; .*Max-Age=0/);
+
+    // changing the token signs everyone out
+    const other = await run(dir, { WORLD_TOKEN: 'another-token' });
+    try {
+      assert.equal((await fetch(`${other.base}/api/assets/a/restore`, { method: 'POST', headers: { Cookie: cookie, 'X-World-Admin': '1' } })).status, 401);
+    } finally {
+      other.proc.kill();
+    }
+    for (let i = 0; i < 9; i++) await call('POST', '/api/session', { token: 'nope' }, null);
+    assert.equal((await call('POST', '/api/session', { token: TOKEN }, null)).status, 429, 'guessing is slowed down');
+  });
+  await withServer(EMPTY, { WORLD_TOKEN: '' }, async (call) => {
+    assert.equal((await call('POST', '/api/session', { token: '' }, null)).status, 503);
+    assert.equal((await call('GET', '/api/session', undefined, null)).writes, false);
+  });
+});
+
+test('previews for the gallery: archived assets too, one render per picture, 304 when unchanged', async () => {
+  const asked = [];
+  const renderer = http.createServer(async (req, res) => {
+    let body = '';
+    for await (const c of req) body += c;
+    asked.push(JSON.parse(body).spec);
+    await sleep(50);
+    res.writeHead(200, { 'Content-Type': 'image/png' }).end('png');
+  });
+  await new Promise((r) => renderer.listen(0, '127.0.0.1', r));
+  const files = {
+    'world.json': text(world([crate('a'), dead(crate('b', { near: 'gone' }))])),
+    'graveyard.jsonl': JSON.stringify({ archived: '2026-12-01T00:00:00.000Z', reason: 'age', spec: dead(sheet('old', 20, { near: 'gone' }), '2026-11-20T00:00:00.000Z') }) + '\n',
+  };
+  try {
+    await withServer(files, { PREVIEW_URL: `http://127.0.0.1:${renderer.address().port}` }, async (call, dir, s) => {
+      const pic = (url, headers) => fetch(s.base + url, { headers });
+      const [x, y] = await Promise.all([pic('/api/preview/a?size=384'), pic('/api/preview/a?size=384')]);
+      assert.deepEqual([x.status, y.status, asked.length], [200, 200, 1]);
+      const etag = x.headers.get('etag');
+      assert.equal((await pic('/api/preview/a?size=384', { 'If-None-Match': etag })).status, 304);
+      // moving it does not change the picture, repainting it does
+      const put = (spec) => call('PUT', '/api/assets/a', spec);
+      await put(crate('a', { at: [9, 9] }));
+      assert.equal((await pic('/api/preview/a?size=384', { 'If-None-Match': etag })).status, 304);
+      const red = crate('a');
+      red.parts[0].color = '#ff0000';
+      await put(red);
+      assert.equal((await pic('/api/preview/a?size=384', { 'If-None-Match': etag })).status, 200);
+      assert.equal(asked.length, 2);
+      // removed assets have pictures even when their landmark is gone
+      assert.equal((await pic('/api/preview/b')).status, 200);
+      const { id } = (await call('GET', '/api/removed')).removed.find((r) => r.name === 'old');
+      assert.equal((await pic(`/api/graveyard/${id}/preview`)).status, 200);
+      assert.equal(asked.at(-1).parts[0].vertices.length, 441);
+      assert.equal((await pic(`/api/graveyard/${'0'.repeat(16)}/preview`)).status, 404);
+    });
+  } finally {
+    renderer.close();
+  }
 });
