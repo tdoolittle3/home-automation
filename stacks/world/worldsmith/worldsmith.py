@@ -42,8 +42,12 @@ httpx2 fork).
 import ast
 import base64
 import collections
+import contextlib
+import contextvars
+import functools
 import hashlib
 import html
+import inspect
 import json
 import logging
 import os
@@ -55,11 +59,12 @@ import stat
 import threading
 import time
 from datetime import datetime, timezone
-from typing import Any
+from typing import Annotated, Any
 
 import httpx
 from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
+from pydantic import Field
 
 import inspiration as INS
 import meaning as MN
@@ -154,6 +159,11 @@ DENY_HOSTS = [h.strip() for h in env("WORLDSMITH_DENY_HOSTS", "worldgen-runner")
 MAX_CREATES_PER_HOUR = int(env("WORLDSMITH_MAX_CREATES_PER_HOUR", "30"))
 # Nightly-eval junk: assets named eval_* that worldsmith built are hard-deleted
 # this long after it first saw them (docs/hermes.md "Nightly eval").
+# The town (docs/world/town.md): the world whose document holds a plan of
+# lots. draw_object(lot=...) builds there; everything else goes to the
+# default world. Empty = no town.
+TOWN = env("WORLDSMITH_TOWN", "").strip()
+
 EVAL_PREFIX = "eval_"
 EVAL_TTL_S = float(env("WORLDSMITH_EVAL_TTL_S", "3600"))
 
@@ -217,7 +227,9 @@ server = MCPServer("worldsmith", instructions=(
     "warnings are gone (or on round 4). Call the tools through tool_call with the exact name "
     "mcp__worldsmith__<tool> (tool_search finds them). describe_world gives landmark names for near=; a "
     "free spot is picked for each build. To move or spread pieces use move_asset / spread_assets, never "
-    "remove + rebuild; remove_asset / restore_asset undo. Never use execute_code, a terminal or files "
+    "remove + rebuild; remove_asset / restore_asset undo. There are several worlds: every tool takes world=; "
+    "if the user didn't say which, list_worlds and ask. Buildings for the town: town_lots, then "
+    "draw_object(lot=...). Never use execute_code, a terminal or files "
     "for the world."))
 
 
@@ -242,8 +254,100 @@ def _err(msg, **extra):
 
 # ---------------------------------------------------------------- world API
 
+# Which world _world() talks to: "" = the default one. Set per tool call, never
+# globally: two calls can run at once.
+_target = contextvars.ContextVar("worldsmith_world", default="")
+WorldArg = Annotated[str, Field(description="which world: a name from list_worlds; empty = the main one")]
+
+
+@contextlib.contextmanager
+def _in_world(world_id):
+    tok = _target.set(world_id)
+    try:
+        yield
+    finally:
+        _target.reset(tok)
+
+
+def _slug(text):
+    return re.sub(r"[^a-z0-9]+", "", str(text or "").lower())
+
+
+def _worlds():
+    """The world server's list of worlds, or (None, error)."""
+    with _in_world(""):
+        status, j, _ = _world("GET", "/api/worlds")
+    if status != 200:
+        return None, _api_error(status, j)
+    return (j or {}).get("worlds") or [], None
+
+
+def _pick_world(world):
+    """The id _world() needs for what the user called a world: its id, its
+    name, or a part of the name only one world has. (id, None) or (None, error)."""
+    want = _slug(world)
+    if not want:
+        return _target.get(), None
+    if want in ("main", "default"):
+        return "", None
+    worlds, err = _worlds()
+    if err:
+        return None, err
+    hits = ([w for w in worlds if want in (_slug(w["id"]), _slug(w.get("name")))]
+            or [w for w in worlds if want in _slug(w.get("name")) or want in _slug(w["id"])])
+    if len(hits) != 1:
+        names = ", ".join(f'"{w["id"]}" ({w.get("name")})' for w in worlds)
+        return None, _err(f'{"no world" if not hits else "more than one world"} matches "{world}"',
+                          next=f"ask the user which one: {names}")
+    return "" if hits[0].get("default") else hits[0]["id"], None
+
+
+def _elsewhere(name):
+    """Ids of the worlds that have an asset of this name."""
+    out = []
+    for w in (_worlds()[0] or []):
+        with _in_world("" if w.get("default") else w["id"]):
+            if _get_spec(name)[0]:
+                out.append(w["id"])
+    return out
+
+
+def _any_world(fn):
+    """Gives a tool a `world` argument and runs it on that world. Without one:
+    the default world, except that the town's own builds ("<town>_<lot>") are
+    looked up in the town."""
+    sig = inspect.signature(fn)
+    by_name = next(iter(sig.parameters), "") == "name" and "place" not in sig.parameters
+
+    @functools.wraps(fn)
+    def call(*args, world="", **kw):
+        wid, err = _pick_world(world)
+        if err:
+            return err if sig.return_annotation is dict else f"FAILED: {err['error']}\nnext: {err.get('next', 'try again')}"
+        name = str(kw.get("name") or (args[0] if args else "")) if by_name else ""
+        if TOWN and not wid and not _slug(world) and name.startswith(f"{TOWN}_"):
+            wid = TOWN
+        with _in_world(wid):
+            out = fn(*args, **kw)
+        if by_name and isinstance(out, dict) and not out.get("ok") and str(out.get("error", "")).startswith("no asset"):
+            if (there := _elsewhere(name)):
+                out["next"] = f'"{name}" is in another world: call again with world="{there[0]}"'
+        return out
+
+    extra = inspect.Parameter("world", inspect.Parameter.KEYWORD_ONLY, default="", annotation=WorldArg)
+    call.__signature__ = sig.replace(parameters=[*sig.parameters.values(), extra])
+    call.__annotations__ = {**fn.__annotations__, "world": WorldArg}
+    return call
+
+
+def _world_url():
+    return WORLD_PUBLIC_URL + (f"/?world={w}" if (w := _target.get()) else "")
+
+
 def _world(method, path, body=None, auth=False, timeout=30.0):
     """(status, json-or-None, response). Network errors -> status 0."""
+    if (w := _target.get()) and path.startswith("/api/"):
+        path = f"/api/worlds/{w}/{path[len('/api/'):]}"
     headers = {}
     if auth:
         headers["Authorization"] = f"Bearer {WORLD_TOKEN}"
@@ -852,6 +956,23 @@ def spec_reference() -> dict:
 
 
 @server.tool()
+def list_worlds() -> dict:
+    """The worlds there are, with how much stands in each. Every tool here
+    takes world="<id or name>". If the user didn't say which world, show them
+    this list and ask."""
+    worlds, err = _worlds()
+    if err:
+        return err
+    return {"ok": True, "worlds": [
+        {"id": w["id"], "name": w.get("name"), "assets": w.get("assets"), "removed": w.get("removed"),
+         "landmarks": w.get("landmarks"), "link": WORLD_PUBLIC_URL + ("" if w.get("default") else f"/?world={w['id']}"),
+         **({"main": True} if w.get("default") else {}),
+         **({"town": "has a plan: town_lots, then draw_object(lot=...)"} if w["id"] == TOWN else {})}
+        for w in worlds]}
+
+
+@server.tool()
+@_any_world
 def describe_world() -> dict:
     """Landmarks (where things can go) and the assets already in the 3D world,
     with positions and sizes. Call this first when building something."""
@@ -875,6 +996,7 @@ def describe_world() -> dict:
 
 
 @server.tool()
+@_any_world
 def list_assets() -> dict:
     """Names of the assets in the world, which ones you built, and which are
     removed/destroyed (restorable)."""
@@ -891,6 +1013,7 @@ SUMMARY_KEYS = ("parts", "triangles", "instances", "drawn_triangles", "body", "a
 
 
 @server.tool()
+@_any_world
 def get_asset(name: str, force: bool = False) -> dict:
     """One asset you built: its spec and the intent it was built from (to
     change it, call draw_curves / build_sdf again with the same name). An
@@ -1066,7 +1189,7 @@ def render_preview(spec: dict[str, Any] | str | None = None, name: str = "",
         ranked, rerr = reads_as(png, info, subject)
         if ranked:
             out["reads_as"] = ranked
-            w = reads_as_warning(ranked, subject)
+            w = reads_as_warning(ranked, subject, BUILDING_LABELS if _target.get() == TOWN != "" else ())
             if w:
                 out["reads_as_warning"] = w
         else:
@@ -1158,7 +1281,7 @@ def place_asset(spec: dict[str, Any] | str) -> dict:
                 _eval_seen.setdefault(spec["name"], time.time())
         gallery_record(j["name"], status="placed")
         return {"ok": True, "name": j["name"], "summary": j.get("summary"),
-                "world": WORLD_PUBLIC_URL,
+                "world": _world_url(),
                 "next": "tell the user it's placed; render_preview(name=...) shows the placed asset"}
     with _lock:  # didn't create anything: give the budget back
         if _creates:
@@ -1204,6 +1327,7 @@ def update_asset(name: str, spec: dict[str, Any] | str, force: bool = False) -> 
 
 
 @server.tool()
+@_any_world
 def remove_asset(name: str, force: bool = False) -> dict:
     """Remove an asset you built from the world. Restorable later with
     restore_asset. force=true only when the user asked to remove that exact
@@ -1231,6 +1355,7 @@ def remove_asset(name: str, force: bool = False) -> dict:
 
 
 @server.tool()
+@_any_world
 def restore_asset(name: str) -> dict:
     """Bring back a removed or shot-to-pieces asset."""
     if (t := _need_token()):
@@ -1325,9 +1450,15 @@ def _auto_placement(name, summary, near):
     landmark, as close to its edge as the other pieces allow. None = keep
     the spec's own placement (world unreadable, unknown landmark, no room)."""
     lms, rects, discs = _layout(exclude=(name,))
-    lm = (lms or {}).get(near)
+    lm = {"at": [0, 0]} if near == "" and lms is not None else (lms or {}).get(near)
     if not lm or not summary:
         return None
+    if TOWN and _target.get() == TOWN:  # keep the empty lots free
+        for lot in (_town_plan()[0] or {}).get("lots") or []:
+            (x, z), (w, d) = lot["at"], lot["size"][:2]
+            if lot.get("facing") in ("east", "west"):
+                w, d = d, w
+            rects[f"lot {lot['id']}"] = [x - w / 2, z - d / 2, x + w / 2, z + d / 2]
     fp, origin = _rect(summary), summary.get("at") or [0, 0, 0]
     hw, hd = (fp[2] - fp[0]) / 2, (fp[3] - fp[1]) / 2
     spot = free_spot(hw, hd, lm["at"], list(rects.values()), discs,
@@ -1336,6 +1467,8 @@ def _auto_placement(name, summary, near):
         return None
     c = _centre(fp)  # the footprint centre is not always the asset origin
     ox, oz = spot[0] - (c[0] - origin[0]), spot[1] - (c[1] - origin[2])
+    if not near:
+        return {"at": [round(ox, 1), round(oz, 1)]}
     return {"near": near, "offset": [round(ox - lm["at"][0], 1), 0, round(oz - lm["at"][1], 1)]}
 
 
@@ -1380,6 +1513,7 @@ MOVE_ASSET_DOC = (
 
 
 @server.tool(description=MOVE_ASSET_DOC)
+@_any_world
 def move_asset(name: str, near: str = "", offset: list | str | None = None, at: list | str | None = None,
                height: float | None = None, rotate_y: float | None = None) -> dict:
     if (t := _need_token()):
@@ -1454,6 +1588,7 @@ SPREAD_ASSETS_DOC = (
 
 
 @server.tool(description=SPREAD_ASSETS_DOC)
+@_any_world
 def spread_assets(names: list | str | None = None, gap: float = PLACE_GAP) -> dict:
     if (t := _need_token()):
         return t
@@ -1826,13 +1961,16 @@ def _fix_next(n, line=None, tool="build_from_code"):
 
 
 def _build(name, code, intent="", brief="", place=False, force=False, views=None, tool="build_from_code",
-           critique=True, place_gate=None, auto_near=None, keep_spot=False, subject=""):
+           critique=True, place_gate=None, auto_near=None, keep_spot=False, subject="", placement=None,
+           fit=None):
     """build_from_code's (and build_sdf's / draw_curves') work; returns a dict
     (the tool turns it into text). `tool` names the call to repeat in fix
     hints. place_gate(run, rounds) -> a reason not to place yet, or None
     (force=true skips it). auto_near = the landmark of a build that gave no
     offset: it is placed on a free spot there ("Where things go");
-    keep_spot = a rebuild of a standing name stays where that one stands."""
+    keep_spot = a rebuild of a standing name stays where that one stands.
+    placement = exactly there (a town lot); fit(size_m) -> why it doesn't fit
+    there, or None: a misfit is never placed, whatever the round or force."""
     t0 = time.monotonic()
     n = _file_name(name)
     if not n:
@@ -1869,6 +2007,10 @@ def _build(name, code, intent="", brief="", place=False, force=False, views=None
     spec, err = _load_file(n)
     if err:
         return {**err, "stage": "spec", "next": _fix_next(n, tool=tool)}
+    if placement:
+        spec["placement"] = placement
+    elif auto_near is not None and auto_near != (spec.get("placement") or {}).get("near"):
+        spec["placement"] = {"near": auto_near} if auto_near else {"at": [0, 0]}  # this world has no plaza
     v = validate_spec(spec)
     if not v.get("ok"):
         out = {"ok": False, "stage": "validate", "error": v.get("error") or "the world server rejected the spec",
@@ -1898,6 +2040,10 @@ def _build(name, code, intent="", brief="", place=False, force=False, views=None
     if src:
         out["generator"] = f"{PREVIEW_PUBLIC_URL}/{src}"
     held = place_gate(run, rounds) if (place and place_gate and not force) else None
+    if fit and (misfit := fit(pre.get("size_m"))):
+        out["fit_warning"] = misfit
+        if place:
+            held = f"NOT placed: {misfit}"
     if held:
         out["held"] = True
         out["next"] = held
@@ -1907,7 +2053,7 @@ def _build(name, code, intent="", brief="", place=False, force=False, views=None
                            f"and call {tool} again with place=true (force=true places it anyway, only "
                            "if the user wants exactly this)")
         else:
-            if auto_near:
+            if auto_near is not None:
                 cur = _get_spec(n)[0] if v.get("name_taken") else None
                 if keep_spot and cur and isinstance(cur.get("placement"), dict):
                     spec["placement"] = cur["placement"]
@@ -1960,7 +2106,8 @@ def build_text(d):
         size = d.get("size_m")
         dims = " x ".join(f"{x:g}" for x in size) + " m" if isinstance(size, list) else "size unknown"
         lines.append(f"BUILT {d['name']}: {d.get('parts')} parts, {dims}; "
-                     f"{'PLACED in the world' if d.get('placed') else 'not placed yet'}"
+                     + (("PLACED in the world" + (f' "{_target.get()}" ({_world_url()})' if _target.get() else ""))
+                        if d.get("placed") else "not placed yet")
                      + (f" at x={d['at'][0]:g}, z={d['at'][1]:g}" if d.get("placed") and d.get("at") else ""))
     else:
         lines.append(f"FAILED at {d.get('stage', '?')}: {d.get('error')}")
@@ -2225,7 +2372,18 @@ def _spot_args(near, offset):
     """_build's placement arguments for a formula tool: an offset is taken as
     given; without one worldsmith picks a free spot by `near` (the plaza
     when none is named), and a rebuild that names no place stays put."""
-    return {} if offset is not None else {"auto_near": near or "plaza", "keep_spot": not near}
+    if offset is not None:
+        return {}
+    return {"auto_near": near or _home_landmark(), "keep_spot": not near}
+
+
+def _home_landmark():
+    """Where a build goes when no place is named: the plaza, or another
+    world's first landmark; "" = that world has none (its middle, then)."""
+    if not _target.get():
+        return "plaza"
+    lms = _layout()[0]
+    return "plaza" if lms is None or "plaza" in lms else next(iter(lms), "")
 
 
 def _build_sdf(name, formula, bounds, intent, brief="", near="", offset=None, render="shader",
@@ -2410,8 +2568,9 @@ def _formula_result(d, n, tool, error_tag, warn_tag, extra_warnings, again):
     if not d.get("ok") and d.get("stage") in ("run", "check"):
         d["recap"] = LANGUAGE_RECAP
     warns = _tagged(out_text, warn_tag) + list(extra_warnings)
-    if d.get("reads_as_warning"):
-        warns.append(d.pop("reads_as_warning"))
+    for k in ("fit_warning", "reads_as_warning"):
+        if d.get(k):
+            warns.append(d.pop(k))
     if warns:
         d["warnings"] = warns
     meter = next(iter(_tagged(out_text, VIBE_METER_TAG)), None)
@@ -2472,6 +2631,7 @@ def formula_text(d):
 
 
 @server.tool(description=DRAW_CURVES_DOC)
+@_any_world
 def draw_curves(name: str, code: str, strands: int, intent: str, density: float | None = None,
                 near: str = "", offset: list | str | None = None, place: bool = False,
                 force: bool = False, size: float | None = None) -> str:
@@ -2495,6 +2655,9 @@ READS_AS_LABELS = (
     "motorcycle", "cat", "dog", "horse", "cow", "pig", "sheep", "rabbit", "bird", "duck", "fish", "dinosaur",
     "dragon", "box", "barrel")
 READS_AS_TOP = 4
+# On a town lot these are close enough: a saloon that reads as "house" is a
+# building like it should be. The town has no better words to compare with.
+BUILDING_LABELS = ("house", "cottage", "barn", "shed")
 
 
 def _norm_label(text):
@@ -2547,11 +2710,12 @@ def reads_as(png, info, subject):
     return [[str(lab), round(float(p), 2)] for lab, p in ranked], None
 
 
-def reads_as_warning(ranked, subject):
-    """A warning when something other than the subject reads best, else None."""
+def reads_as_warning(ranked, subject, also=()):
+    """A warning when something other than the subject (or `also`) reads best,
+    else None."""
     sub = _norm_label(subject)
     top, top_p = ranked[0]
-    if top == sub:
+    if top == sub or top in also:
         return None
     mine = next((p for lab, p in ranked if lab == sub), 0.0)
     return (f'it reads as "{top}" ({top_p:.2f}), not "{sub}" ({mine:.2f}) in the preview: make what tells a {sub} '
@@ -2590,7 +2754,8 @@ DRAW_OBJECT_DOC = (
     "0.1..20 enlarges it (real size = 1). subject = what it is in 1-3 words (\"tractor\"): the preview is "
     "checked for what it READS AS. Floating parts, or a preview that reads as something else, are WARNINGS "
     f"that hold placing until fixed (round {MAX_VIBE_ROUNDS} places it as it is). near / offset / place / "
-    "force as in draw_curves. Returns an image line (MEDIA:...).")
+    "force as in draw_curves. lot = build on that lot of the town (town_lots lists them) instead of name / "
+    "near / offset: it gets the lot's place and the town's colours. Returns an image line (MEDIA:...).")
 
 OBJECT_RECAP = (
     'Object mode recap (skill_view("world-builder") has the full card): every part needs views or ranges '
@@ -2659,8 +2824,105 @@ def object_script(name, parts, palette=None, plan="", scale=1.0, near="plaza", o
                                 wtag=OBJECT_WARNING_TAG, mtag=VIBE_METER_TAG), None
 
 
+# ---------------------------------------------------------------- the town
+# docs/world/town.md. The plan lives in the town's world document ("town":
+# style, palette, streets, lots). The agent picks a lot and designs what
+# stands on it; worldsmith does the rest of the arithmetic: place, facing,
+# whether it fits.
+
+FACING = {"south": 0, "east": 90, "north": 180, "west": 270}  # rotate_y that turns +Z (an asset's front) there
+
+
+def _town_plan():
+    """(plan, {lot id: "built" / "removed"}, None) or (None, None, error)."""
+    if not TOWN:
+        return None, None, _err("there is no town here: call draw_object without lot")
+    with _in_world(TOWN):
+        status, j, _ = _world("GET", "/api/world")
+    if status != 200:
+        return None, None, _api_error(status, j)
+    doc = (j or {}).get("world") or {}
+    plan = doc.get("town")
+    if not isinstance(plan, dict) or not plan.get("lots"):
+        return None, None, _err(f'the world "{TOWN}" has no town plan (docs/world/town.md)')
+    state = {}
+    for a in doc.get("assets") or []:
+        if str(a.get("name", "")).startswith(f"{TOWN}_"):
+            state[a["name"][len(TOWN) + 1:]] = "removed" if a.get("destroyed") else "built"
+    return {**plan, "name": doc.get("name") or TOWN}, state, None
+
+
+def _lot_size(lot):
+    w, d, h = lot["size"]
+    return f"{w:g} m wide (along the street) x {d:g} m deep x {h:g} m high"
+
+
+@server.tool()
+def town_lots() -> str:
+    """The town's plan: its style, its colours, which lots are still empty (in
+    building order) and which are built. Call it before building anything in
+    the town, then draw_object(lot="<id>", ...)."""
+    plan, state, err = _town_plan()
+    if err:
+        return f"FAILED: {err['error']}"
+    empty = [x for x in plan["lots"] if state.get(x["id"]) != "built"]
+    built = [x["id"] for x in plan["lots"] if state.get(x["id"]) == "built"]
+    lines = [f"{plan['name']}: {plan.get('style', '')}",
+             "colours (use these names, 3 to 5 of them): " + ", ".join(f"{k} {v}" for k, v in (plan.get("palette") or {}).items()),
+             "", f"EMPTY lots, first one first ({len(empty)}):"]
+    lines += [f"- {x['id']}: {x['what']}; at most {_lot_size(x)}" for x in empty] or ["- none"]
+    lines += ["", "BUILT: " + (", ".join(built) or "nothing yet"),
+              "", 'next: draw_object(lot="<id>", parts=..., intent=..., plan=..., place=true). The building faces the street '
+              "by itself (its front is +x, as always). Building on a BUILT lot replaces what stands there: only when asked."]
+    return "\n".join(lines)
+
+
+def _lot_fit(lot, scale):
+    """fit() for _build: the preview's [w, h, d] against the lot."""
+    def fit(size):
+        if not (isinstance(size, list) and len(size) == 3 and all(isinstance(v, (int, float)) and v > 0 for v in size)):
+            return None
+        w, h, d = size
+        ratio = min(lot["size"][0] / w, lot["size"][1] / d, lot["size"][2] / h)
+        is_ = f"it is {w:.1f} m wide x {d:.1f} m deep x {h:.1f} m high and the lot takes at most {_lot_size(lot)}"
+        if ratio < 0.98:
+            return f"too big: {is_}. Keep the parts and pass scale={math.floor(scale * ratio * 100) / 100:g}"
+        if ratio > 2:
+            return f"too small: {is_}. Keep the parts and pass scale={math.floor(scale * ratio * 90) / 100:g}"
+        return None
+    return fit
+
+
+def _draw_on_lot(lot_id, parts, intent="", palette=None, plan="", scale=1.0, place=False, force=False, subject=""):
+    town, state, err = _town_plan()
+    if err:
+        return {**err, "stage": "check"}
+    lots = {x["id"]: x for x in town["lots"]}
+    lot = lots.get(str(lot_id).strip().removeprefix(f"{TOWN}_"))
+    if not lot:
+        return _err(f'no lot "{lot_id}" in {town["name"]}', stage="check",
+                    next="pick one: " + ", ".join(k for k in lots if state.get(k) != "built"))
+    palette, perr = _json_arg(palette if palette not in (None, "") else {}, "palette")
+    if perr or not isinstance(palette, dict):
+        return _err(perr or 'palette must be {"name": "#rrggbb", ...}', stage="check")
+    try:
+        k = float(scale or 1.0)
+    except (TypeError, ValueError):
+        k = 1.0  # object_script reports the bad value
+    with _in_world(TOWN):
+        d = _draw_object(f"{TOWN}_{lot['id']}", parts, intent or lot["what"], {**palette, **(town.get("palette") or {})},
+                         plan, scale, "", None, place, force, subject=subject or lot.get("subject") or lot["what"],
+                         placement={"at": lot["at"], "rotate_y": FACING.get(lot.get("facing"), 0)}, fit=_lot_fit(lot, k))
+    if d.get("next"):
+        d["next"] = d["next"].replace(f'the same name "{TOWN}_{lot["id"]}"', f'lot="{lot["id"]}"')
+    if d.get("placed"):
+        d["next"] = (f"show the image line, say the {lot['id'].replace('_', ' ')} now stands in {town['name']}: "
+                     f"{WORLD_PUBLIC_URL}/?world={TOWN}")
+    return d
+
+
 def _draw_object(name, parts, intent="", palette=None, plan="", scale=1.0, near="", offset=None, place=False,
-                 force=False, views=None, subject=""):
+                 force=False, views=None, subject="", placement=None, fit=None):
     n = _file_name(name)
     if not n:
         return _err('name must be the asset name, e.g. "red_cottage" (lowercase a-z 0-9 _ -, max 40)', stage="check")
@@ -2671,7 +2933,7 @@ def _draw_object(name, parts, intent="", palette=None, plan="", scale=1.0, near=
     subject = _norm_label(subject)
     d = _build(n, script, intent, plan, place, force, views or OBJECT_VIEWS, tool="draw_object", critique=False,
                place_gate=_hold_until_clean("draw_object", again, [], OBJECT_WARNING_TAG),
-               subject=subject, **_spot_args(near, offset))
+               subject=subject, placement=placement, fit=fit, **({} if placement else _spot_args(near, offset)))
     d = _formula_result(d, n, "draw_object", OBJECT_ERROR_TAG, OBJECT_WARNING_TAG, [], again)
     if d.get("recap"):
         d["recap"] = OBJECT_RECAP
@@ -2685,9 +2947,14 @@ def _draw_object(name, parts, intent="", palette=None, plan="", scale=1.0, near=
 
 
 @server.tool(description=DRAW_OBJECT_DOC)
-def draw_object(name: str, parts: list | str, intent: str, subject: str = "", palette: dict | str | None = None,
-                plan: str = "", scale: float = 1.0, near: str = "", offset: list | str | None = None,
-                place: bool = False, force: bool = False) -> str:
+@_any_world
+def draw_object(name: str = "", parts: list | str = "", intent: str = "", subject: str = "",
+                palette: dict | str | None = None, plan: str = "", scale: float = 1.0, near: str = "",
+                offset: list | str | None = None, place: bool = False, force: bool = False, lot: str = "") -> str:
+    if str(lot or "").strip():
+        if _target.get() not in ("", TOWN):
+            return f'FAILED: lots are only in "{TOWN}"; in this world leave lot out and give a name'
+        return formula_text(_draw_on_lot(lot, parts, intent, palette, plan, scale, place, force, subject))
     return formula_text(_draw_object(name, parts, intent, palette, plan, scale, near, offset, place, force,
                                      subject=subject))
 
@@ -2805,6 +3072,7 @@ def _grow_fractal(name, code, copies, depth, intent="", levels="all", density=No
 
 
 @server.tool(description=GROW_FRACTAL_DOC)
+@_any_world
 def grow_fractal(name: str, code: str, copies: int, depth: int, intent: str, levels: str = "all",
                  density: float | None = None, near: str = "", offset: list | str | None = None,
                  place: bool = False, force: bool = False, size: float | None = None) -> str:
@@ -2832,6 +3100,7 @@ BUILD_SDF_DOC = (
 
 
 @server.tool(description=BUILD_SDF_DOC)
+@_any_world
 def build_sdf(name: str, formula: str, bounds: list | str, intent: str, brief: str = "", near: str = "",
               offset: list | str | None = None, render: str = "shader", color: str = "#b0b8c8",
               place: bool = False, force: bool = False) -> str:

@@ -47,6 +47,8 @@ class FakeWorld:
         self.reads = []  # /reads_as bodies (image dropped)
         self.reads_top = None  # label that "wins" the reads-as check; None = the subject
         self.sizes = {}  # asset name -> [w, h, d]; 1 m cubes otherwise
+        self.worlds = {}  # other worlds: id -> {"doc": top-level fields, "assets": {}}
+        self.sheet_size = [1, 2, 1]  # the previewed object's [w, h, d]
         self.landmarks = {"plaza": {"at": [0, 0], "radius": 3.5, "kind": "plaza"},
                           "pond": {"at": [12, -8], "radius": 5, "kind": "pond"}}
 
@@ -64,7 +66,7 @@ class FakeWorld:
         resolveSpec): landmark + offset (its edge + 2 m without one), or at."""
         pl = spec.get("placement") or {}
         if "near" in pl:
-            lm = self.landmarks.get(pl["near"], self.landmarks["plaza"])
+            lm = self.landmarks.get(pl["near"]) or self.landmarks["plaza"]
             off = pl.get("offset") or [lm["radius"] + 2, 0, 0]
             at = [lm["at"][0] + off[0], off[1], lm["at"][1] + off[2]]
         else:
@@ -129,12 +131,29 @@ class FakeWorld:
             if self.render_status != 200:
                 return httpx.Response(self.render_status, json={"error": 'unknown view "diagonal"'})
             return httpx.Response(200, content=SHEET, headers={"x-preview-info": json.dumps(
-                {"size": [1, 2, 1], "grid": 0.5, "parts": len(body["spec"]["parts"]),
+                {"size": self.sheet_size, "grid": 0.5, "parts": len(body["spec"]["parts"]),
                  "views": body["views"], "tile": body["size"]})})
         path, method = req.url.path, req.method
         body = json.loads(req.content) if req.content else None
         authed = req.headers.get("authorization") == f"Bearer {TOKEN}"
         self.calls.append((method, path, body))
+        if path == "/api/worlds":
+            rows = [("main", "meadow", self.assets, True)] + [(k, w["doc"]["name"], w["assets"], False) for k, w in self.worlds.items()]
+            return httpx.Response(200, json={"default": "main", "worlds": [
+                {"id": i, "name": n, "default": d, "assets": len(a), "removed": 0, "landmarks": []} for i, n, a, d in rows]})
+        if path.startswith("/api/worlds/"):  # the same routes on another world's assets
+            wid, rest = path[len("/api/worlds/"):].split("/", 1)
+            if wid not in self.worlds:
+                return httpx.Response(404, json={"error": f'no world "{wid}"'})
+            other = self.worlds[wid]
+            if rest == "world":
+                return httpx.Response(200, json={"version": 1, "world": {**other["doc"], "assets": list(other["assets"].values())}})
+            mine, self.assets = self.assets, other["assets"]
+            marks, self.landmarks = self.landmarks, other.get("landmarks", self.landmarks)
+            try:
+                return self.handler(httpx.Request(method, f"http://world:8770/api/{rest}", headers=req.headers, content=req.content))
+            finally:
+                self.assets, self.landmarks = mine, marks
         if path == "/api/world":  # the stored document: blob refs as stored, created_by stamps
             return httpx.Response(200, json={"version": 1, "world": {"assets": list(self.assets.values())}})
         if path == "/api/describe":
@@ -1097,9 +1116,10 @@ def test_tool_surface_is_formula_only():
     import asyncio
     tools = {t.name: t for t in asyncio.run(ws.server.list_tools())}
     assert sorted(tools) == ["build_sdf", "describe_world", "draw_curves", "draw_object", "get_asset", "grow_fractal",
-                             "inspire", "list_assets", "move_asset", "remove_asset", "restore_asset", "spread_assets"]
-    # Hermes reads it with every turn's tool list; object mode (2026-12-22) 1450 -> 1600
-    assert len(ws.server.instructions) < 1600
+                             "inspire", "list_assets", "list_worlds", "move_asset", "remove_asset", "restore_asset", "spread_assets",
+                             "town_lots"]
+    # Hermes reads it with every turn's tool list; object mode (2026-12-22) 1450 -> 1600, several worlds + the town 1600 -> 1850
+    assert len(ws.server.instructions) < 1850
     for must in ("skill_view", "`if` blocks", "ONE `return`", "MEANING", "execute_code", "move_asset",
                  "never remove + rebuild", "draw_object", "side/front/top"):
         assert must in ws.server.instructions, must
@@ -1751,3 +1771,176 @@ def test_draw_object_without_subject_or_service_still_builds(world):
 def test_other_tools_never_run_the_reads_as_check(world):
     ws.draw_curves("vibe_demo", MEANING + VIBE_CODE, 3, intent="calm")
     assert not world.reads
+
+
+# ---------------------------------------------------------------- the town
+
+PLAN = {"style": "a small Western town", "palette": {"timber": "#8a6242", "main": "#123456"},
+        "lots": [{"id": "saloon", "what": "the saloon", "subject": "saloon", "at": [-14, -14], "size": [12, 10, 9], "facing": "east"},
+                 {"id": "church", "what": "the church", "subject": "church", "at": [0, -60], "size": [11, 15, 17], "facing": "south"}]}
+
+
+@pytest.fixture
+def town(world, monkeypatch):
+    monkeypatch.setattr(ws, "TOWN", "beagleton")
+    world.worlds["beagleton"] = {"doc": {"name": "Beagleton", "town": PLAN}, "assets": {}}
+    world.sheet_size = [11, 8, 9]
+    return world
+
+
+def _lot(lot="saloon", **kw):
+    return ws.draw_object(parts=OBJ_PARTS, intent="the saloon", palette=OBJ_PALETTE, lot=lot, **{"place": True, **kw})
+
+
+def test_a_lot_build_stands_in_the_town_and_nowhere_else(town):
+    text = _lot()
+    assert "PLACED in the world" in text and "/?world=beagleton" in text, text
+    a = town.worlds["beagleton"]["assets"]["beagleton_saloon"]
+    assert a["placement"] == {"at": [-14, -14], "rotate_y": 90} and a["created_by"] == "hermes"
+    assert list(town.assets) == ["lamp_post"], "the default world is untouched"
+    assert '"main":"#123456"' in town.runs[-1]["code"], "the town's colours win over the agent's"
+    assert ws._target.get() == ""
+
+
+def test_town_lots_lists_empty_then_built(town):
+    text = ws.town_lots()
+    assert text.index("- saloon: the saloon; at most 12 m wide") < text.index("- church") and "BUILT: nothing yet" in text
+    _lot()
+    text = ws.town_lots()
+    assert "- saloon" not in text and "BUILT: saloon" in text and "timber #8a6242" in text
+    ws.remove_asset("beagleton_saloon")
+    assert "- saloon" in ws.town_lots(), "a removed building frees its lot"
+
+
+@pytest.mark.parametrize("size, word, scale", [([24, 8, 9], "too big", 0.5), ([3, 2, 2], "too small", 3.6)])
+def test_a_misfit_is_never_placed_and_names_the_scale(town, size, word, scale):
+    town.sheet_size = size
+    for _ in range(ws.MAX_VIBE_ROUNDS + 1):
+        text = _lot(force=True)
+        assert f"NOT placed: {word}" in text and f"pass scale={scale:g}" in text, text
+    assert not town.worlds["beagleton"]["assets"]
+
+
+def test_scale_hint_builds_on_the_scale_already_given(town):
+    town.sheet_size = [24, 8, 9]
+    assert "pass scale=1" in _lot(scale=2)
+
+
+def test_on_a_lot_reading_as_another_building_is_fine(town):
+    town.reads_top = "house"
+    assert "PLACED" in _lot()
+    town.reads_top = "truck"
+    assert "NOT placed yet" in _lot("church")
+    assert "NOT placed yet" in ws.draw_object("shop_one", OBJ_PARTS, "x", subject="saloon", palette=OBJ_PALETTE, place=True), \
+        "outside the town nothing changes"
+
+
+def test_town_names_are_removed_and_restored_in_the_town(town):
+    _lot()
+    assert ws.remove_asset("beagleton_saloon")["ok"]
+    assert town.worlds["beagleton"]["assets"]["beagleton_saloon"]["destroyed"]["by"] == "hermes"
+    assert ws.restore_asset("beagleton_saloon")["restored"]
+    assert ws.get_asset("beagleton_saloon")["yours"]
+
+
+def test_unknown_lot_no_town_and_no_name(town, monkeypatch):
+    assert 'no lot "casino"' in _lot("casino") and "saloon, church" in _lot("casino")
+    assert "name must be the asset name" in ws.draw_object(parts=OBJ_PARTS, intent="x")
+    town.worlds.clear()
+    assert "no world" in _lot() and "FAILED" in ws.town_lots()
+    monkeypatch.setattr(ws, "TOWN", "")
+    assert "there is no town here" in _lot()
+
+
+def test_the_real_plan_is_readable(town):
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "examples", "worlds", "beagleton.json")
+    doc = json.load(open(path, encoding="utf-8"))
+    doc.pop("assets")
+    town.worlds["beagleton"]["doc"] = doc
+    text = ws.town_lots()
+    assert text.startswith("Beagleton: ") and len(text) < 3500
+    for x in doc["town"]["lots"]:
+        assert x["facing"] in ws.FACING and f"- {x['id']}: " in text
+
+
+# ---------------------------------------------------------------- several worlds
+
+@pytest.fixture
+def worlds(town):
+    town.worlds["old-world"] = {"doc": {"name": "Old world (Dec 16)"}, "assets": {"blue_knot": {**mailbox("blue_knot"), "created_by": "hermes"}}}
+    town.worlds["bare"] = {"doc": {"name": "Bare"}, "assets": {}, "landmarks": {}}
+    town.worlds["beagleton"]["landmarks"] = {"town_square": {"at": [0, 0], "radius": 7, "kind": "plaza"}}
+    return town
+
+
+def test_every_world_tool_takes_a_world(worlds):
+    import asyncio
+    tools = {t.name: t for t in asyncio.run(ws.server.list_tools())}
+    for name, t in tools.items():
+        props = (getattr(t, "input_schema", None) or t.inputSchema)["properties"]
+        assert ("world" in props) == (name not in ("inspire", "list_worlds", "town_lots")), name
+        if "world" in props:
+            assert "list_worlds" in props["world"]["description"]
+
+
+def test_a_tool_call_over_mcp_reaches_the_named_world(worlds):
+    import asyncio
+    asyncio.run(ws.server.call_tool("remove_asset", {"name": "blue_knot", "world": "Old world (Dec 16)"}))
+    assert worlds.worlds["old-world"]["assets"]["blue_knot"]["destroyed"]
+
+
+def test_list_worlds_has_names_counts_and_links(worlds):
+    rows = {w["id"]: w for w in ws.list_worlds()["worlds"]}
+    assert rows["main"]["main"] and "world=" not in rows["main"]["link"]
+    assert rows["old-world"]["assets"] == 1 and rows["old-world"]["link"].endswith("/?world=old-world")
+    assert "town_lots" in rows["beagleton"]["town"]
+
+
+@pytest.mark.parametrize("said", ["old-world", "Old World", "the old world (dec 16)"[4:], "old"])
+def test_a_world_is_found_by_what_people_call_it(worlds, said):
+    assert ws.list_assets(world=said)["assets"] == ["blue_knot"]
+
+
+def test_unknown_or_ambiguous_world_asks(worlds):
+    r = ws.list_assets(world="moon")
+    assert "no world matches" in r["error"] and "ask the user" in r["next"] and "Old world" in r["next"]
+    worlds.worlds["old-barn"] = {"doc": {"name": "Old barn"}, "assets": {}}
+    assert "more than one" in ws.list_assets(world="old")["error"]
+    assert ws.draw_object("x_one", OBJ_PARTS, "x", world="moon").startswith("FAILED: no world")
+    assert not worlds.runs, "nothing is built when the world is unclear"
+
+
+def test_main_stays_the_default(worlds):
+    for w in ("", "main", "meadow"):
+        assert ws.list_assets(world=w)["assets"] == ["lamp_post"], w
+    assert "PLACED in the world at" in ws.draw_object("in_main", OBJ_PARTS, "x", palette=OBJ_PALETTE, place=True)
+    assert "in_main" in worlds.assets
+
+
+def test_builds_go_to_the_named_world_at_its_own_landmark(worlds):
+    text = ws.draw_object("wagon", OBJ_PARTS, "a wagon", palette=OBJ_PALETTE, place=True, world="Beagleton")
+    assert 'PLACED in the world "beagleton"' in text and "/?world=beagleton" in text, text
+    a = worlds.worlds["beagleton"]["assets"]["wagon"]
+    assert a["placement"]["near"] == "town_square" and "wagon" not in worlds.assets
+    ws.draw_object("wagon", OBJ_PARTS, "a wagon", palette=OBJ_PALETTE, place=True, world="bare")
+    assert worlds.worlds["bare"]["assets"]["wagon"]["placement"]["at"], "a world without landmarks: near its middle"
+    assert ws._target.get() == ""
+
+
+def test_loose_things_in_the_town_keep_off_the_lots(worlds):
+    worlds.worlds["beagleton"]["doc"]["town"] = {**PLAN, "lots": [
+        {"id": "big", "what": "x", "at": [14, 0], "size": [20, 12, 9], "facing": "west"}]}
+    ws.draw_object("wagon", OBJ_PARTS, "a wagon", palette=OBJ_PALETTE, place=True, world="beagleton")
+    x, _, z = worlds.worlds["beagleton"]["assets"]["wagon"]["placement"]["offset"]
+    assert not (8 < x < 20 and -10 < z < 10), (x, z)
+
+
+def test_a_missing_asset_says_which_world_has_it(worlds):
+    r = ws.remove_asset("blue_knot")
+    assert not r["ok"] and 'world="old-world"' in r["next"]
+    assert ws.remove_asset("blue_knot", world="old")["ok"]
+
+
+def test_a_lot_in_another_world_is_refused(worlds):
+    assert "lots are only in" in _lot(world="old-world")
+    assert "PLACED" in _lot(world="Beagleton")

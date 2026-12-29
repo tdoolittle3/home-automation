@@ -49,8 +49,44 @@ test('pines: off the floor, off the runs, below the treeline, thinned by max', (
   assert.equal(valleyTrees(100).length, 100);
 });
 
+const beagleton = () => JSON.parse(fs.readFileSync(new URL('../examples/worlds/beagleton.json', import.meta.url), 'utf8'));
+
 test('the example town resolves cleanly', () => {
-  const w = JSON.parse(fs.readFileSync(new URL('../examples/worlds/mountain_town.json', import.meta.url), 'utf8'));
+  const w = beagleton();
   assert.deepEqual(resolveWorld(w).errors, []);
   assert.equal(sceneOf(w).preset, 'mountain_valley');
+});
+
+test('town plan: lots are on the flat floor and clear of streets, landmarks and each other', () => {
+  const w = beagleton();
+  const { lots, streets, palette } = w.town;
+  // [x0, z0, x1, z1]; frontage runs along x for north / south, along z for east / west
+  const rect = (l) => {
+    const [a, b] = l.facing === 'east' || l.facing === 'west' ? [l.size[1], l.size[0]] : l.size;
+    return [l.at[0] - a / 2, l.at[1] - b / 2, l.at[0] + a / 2, l.at[1] + b / 2];
+  };
+  const hit = (p, q) => p[0] < q[2] && q[0] < p[2] && p[1] < q[3] && q[1] < p[3];
+  const roads = streets.map((s) => {
+    const alongZ = s.from[0] === s.to[0];
+    const h = s.width / 2;
+    const xs = [s.from[0], s.to[0]].sort((a, b) => a - b);
+    const zs = [s.from[1], s.to[1]].sort((a, b) => a - b);
+    return alongZ ? [xs[0] - h, zs[0], xs[1] + h, zs[1]] : [xs[0], zs[0] - h, xs[1], zs[1] + h];
+  });
+  assert.equal(new Set(lots.map((l) => l.id)).size, lots.length);
+  lots.forEach((l, i) => {
+    const r = rect(l);
+    assert.match(l.id, /^[a-z0-9_]{1,28}$/);
+    assert.ok(['north', 'south', 'east', 'west'].includes(l.facing) && l.what && l.subject && l.size.length === 3, l.id);
+    for (const [x, z] of [[r[0], r[1]], [r[2], r[1]], [r[0], r[3]], [r[2], r[3]]])
+      assert.ok(valleyFloorDistance(x, z) <= 0, `${l.id} leaves the floor at ${x},${z}`);
+    roads.forEach((q, k) => assert.ok(!hit(r, q), `${l.id} is in ${streets[k].name}`));
+    for (const [name, lm] of Object.entries(w.landmarks)) {
+      const dx = Math.max(r[0] - lm.at[0], 0, lm.at[0] - r[2]);
+      const dz = Math.max(r[1] - lm.at[1], 0, lm.at[1] - r[3]);
+      assert.ok(Math.hypot(dx, dz) >= lm.radius, `${l.id} is in ${name}`);
+    }
+    for (const o of lots.slice(i + 1)) assert.ok(!hit(r, rect(o)), `${l.id} overlaps ${o.id}`);
+  });
+  for (const c of Object.values(palette)) assert.match(c, /^#[0-9a-f]{6}$/);
 });

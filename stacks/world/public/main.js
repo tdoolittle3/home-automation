@@ -19,6 +19,7 @@ import { buildMeshes, setSdfSteps } from './build.js';
 import { createControls } from './controls.js';
 import { createAmbience, landmarkMesh } from './ambience.js';
 import { sceneOf, groundHeight, valleySlopes } from './terrain.js';
+import { townGround } from './town.js';
 
 // Which world: /?world=<id>, or the default one without it. Every API route
 // exists under /api/worlds/<id>/ too (docs/world/worlds.md).
@@ -387,6 +388,20 @@ function setLandmarks(landmarks) {
   live.landmarksKey = key;
 }
 
+// Streets and lot pads of a town plan (docs/world/town.md): paint on the
+// ground, no colliders.
+let town = { key: null, group: null };
+function setTown(plan) {
+  const key = JSON.stringify([plan?.streets, plan?.lots]);
+  if (key === town.key) return;
+  if (town.group) {
+    town.group.traverse((o) => o.geometry?.dispose());
+    scene.remove(town.group);
+  }
+  town = { key, group: townGround(plan) };
+  if (town.group) scene.add(town.group);
+}
+
 let worldVersion = -1;
 let firstLoad = true;
 // name -> world version of its destroy write. The "destroy" event arrives
@@ -429,6 +444,7 @@ async function loadWorld() {
   const picked = sceneOf(doc.world);
   applyScene(picked.preset);
   setLandmarks(doc.world.landmarks || {});
+  setTown(doc.world.town);
   const next = new Map(assets.map((a) => [a.name, a]));
   const kept = [];
   for (const e of live.assets) {

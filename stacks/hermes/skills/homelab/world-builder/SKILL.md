@@ -1,7 +1,7 @@
 ---
 name: world-builder
 description: Make things in the household's low-poly 3D world (the walkable game world at 192.168.0.13:8770) — "put a little cottage by the pond", "make something calm", "add an energetic tangle", "remove that" — with the worldsmith tools (mcp__worldsmith__*). A named thing is drawn by YOU as flat side, front and top outlines that the tool carves into a low-poly object (mcp__worldsmith__draw_object); a feeling is YOUR OWN maths, a flowing sculpture of tubes from curve(i, s) and radius(i, s) (mcp__worldsmith__draw_curves) or one intricate solid from a distance field sdf(p) (mcp__worldsmith__build_sdf). Not for Home Assistant devices or the cameras.
-version: 8.1.0
+version: 8.2.0
 author: homelab
 license: MIT
 platforms: [linux]
@@ -18,6 +18,15 @@ Two kinds of request:
   a plant, furniture): draw it as an object, see "Object mode" right below.
 - A FEELING or an abstract piece ("something calm", "an energetic
   tangle"): vibe curves (the loop after Object mode), a fractal or an SDF.
+
+## Which world
+
+There are several worlds; every tool takes `world="<name>"`.
+- The user named one, or one was picked earlier in this chat: use it.
+- Otherwise, before you add, change, move or remove anything:
+  `mcp__worldsmith__list_worlds()`, show the names, ask which one. Told
+  not to ask, or just "the 3D world": leave `world` out (the main one).
+- Say in your answer which world you changed.
 
 ## Object mode: things with a name
 
@@ -66,6 +75,16 @@ and the same name. When it reads as something else, enlarge and sharpen
 what sets yours apart (its telling parts, their size and place).
 `near`, `offset`, `place`, moving: as in the loop below.
 
+### The town (Beagleton)
+
+A town with a plan, in its own world. For anything in it:
+1. `mcp__worldsmith__town_lots()`: style, colours, empty lots, sizes.
+2. Draw the building for ONE lot: the one asked for, else the first empty
+   one. `draw_object(lot="<id>", parts, intent, plan, place=true)`, no
+   `name` / `near` / `offset`; colours by their names from the list.
+3. It must fit the lot: when it says too big or too small, send the same
+   parts with the `scale` it gives.
+
 ## Vibe curves
 
 You write two functions and the tool extrudes low-poly (faceted) tubes:
@@ -76,7 +95,7 @@ told apart by their index `i`. Think fluid, wavy, alive.
 ## The loop
 
 1. If the user names a place, `mcp__worldsmith__describe_world` for its
-   landmark name (else `near` = "plaza").
+   landmark name (else leave `near` out).
 2. `mcp__worldsmith__inspire(tool)` gives a random handful of well-known
    geometric ideas (curves, spirals, surfaces, folds ...): pick 1 or 2,
    recall how they are built, and combine them with the meaning.

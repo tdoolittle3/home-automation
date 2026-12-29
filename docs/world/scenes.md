@@ -10,7 +10,7 @@ Part of [the world docs](../world.md).
 Add a top-level `scene` to the world document. Open clients switch live.
 
 ```json
-{ "name": "mountain_town", "scene": { "preset": "mountain_valley" }, "landmarks": {}, "assets": [] }
+{ "name": "Beagleton", "scene": { "preset": "mountain_valley" }, "landmarks": {}, "assets": [] }
 ```
 
 | Preset | What it is |
@@ -20,15 +20,13 @@ Add a top-level `scene` to the world document. Open clients switch live.
 
 An unknown preset loads the meadow and shows the problem in the HUD.
 
-[`examples/worlds/mountain_town.json`](../../stacks/world/examples/worlds/mountain_town.json) is an
-empty world to start the town from: a spawn that looks up the valley at the main peak, a town
-square and a pond.
+[Beagleton](town.md), the town the agent builds, stands in the valley.
 
 ## The mountain valley
 
 - **Build on the floor.** It is exactly flat at y = 0: a rounded rectangle, x from -45 to 45 and
   z from -75 to 75, with 30 m corners. Assets always stand on y = 0, so one placed on a slope is
-  buried in it. Nothing checks this yet.
+  buried in it. The [town plan](town.md) keeps its lots on the floor; nothing checks other builds.
 - **Slopes are solid.** You can walk up the gentle ones; above 50 degrees you slide.
 - **The pines and ski runs are scenery.** They have no colliders, can't be shot and are not assets.
 - **Cost:** about 10k terrain triangles, plus one instanced draw of pines (at most 1100, 600 on

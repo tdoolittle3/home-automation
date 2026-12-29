@@ -544,7 +544,7 @@ function worldsSheet() {
     h('div', { class: 'list' }, S.worlds.map((w) =>
       h('button', { class: 'pick', type: 'button', 'aria-current': String(w.id === S.id), onclick: () => (closeSheet(), w.id !== S.id && openWorld(w.id)) },
         h('span', {}, h('span', { class: 'name' }, w.name),
-          h('span', { class: `sub${w.loadError ? ' warn' : ''}` }, w.loadError ? 'Can’t be read' : [plural(w.assets, 'asset'), w.removed && `${w.removed} removed`, w.default && 'Hermes builds here'].filter(Boolean).join(' · ')))))),
+          h('span', { class: `sub${w.loadError ? ' warn' : ''}` }, w.loadError ? 'Can’t be read' : [plural(w.assets, 'asset'), w.removed && `${w.removed} removed`, w.default && 'main world'].filter(Boolean).join(' · ')))))),
     h('div', { class: 'actions' },
       h('button', { class: 'btn main wide', type: 'button', onclick: () => newWorldSheet(openWorld) }, 'New world'),
       h('button', { class: `btn${S.id === 'main' ? ' wide' : ''}`, type: 'button', onclick: renameWorld }, 'Rename this world'),
