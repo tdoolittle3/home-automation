@@ -18,6 +18,7 @@ import { resolveWorld, resolveSpec, resolvedKey, blobRefs, halfExtents, boxFallb
 import { buildMeshes, setSdfSteps } from './build.js';
 import { createControls } from './controls.js';
 import { createAmbience, landmarkMesh } from './ambience.js';
+import { sceneOf, groundHeight, valleySlopes } from './terrain.js';
 
 const STEP = 1 / 60;
 const WALK_SPEED = 4.5;
@@ -113,6 +114,22 @@ const world = new RAPIER.World({ x: 0, y: GRAVITY, z: 0 });
 world.timestep = STEP;
 world.createCollider(RAPIER.ColliderDesc.cuboid(200, 0.5, 200).setTranslation(0, -0.5, 0).setFriction(0.8));
 const eventQueue = new RAPIER.EventQueue(true); // projectile contacts
+
+// The world document's scene (docs/world/scenes.md): how it looks (ambience)
+// and, when it isn't flat, the slopes to stand on. The slab above stays: it
+// is the valley's floor too.
+let scenePreset = 'meadow';
+let slopes = null;
+function applyScene(preset) {
+  if (preset === scenePreset) return;
+  scenePreset = preset;
+  if (slopes) world.removeCollider(slopes, false);
+  slopes = null;
+  const grid = ambience.setScene(preset, camera);
+  if (!grid) return;
+  const s = valleySlopes(grid);
+  slopes = world.createCollider(RAPIER.ColliderDesc.trimesh(s.positions, s.indices).setFriction(0.8));
+}
 
 // Player: kinematic capsule driven by Rapier's character controller, which
 // handles sliding along walls, steps, slopes and pushing dynamic bodies.
@@ -339,7 +356,7 @@ const LANDMARK_Y = { pond: 0.03, plaza: 0.02, path: 0.015 };
 function buildLandmark(name, lm) {
   const y = LANDMARK_Y[lm.kind];
   if (y === undefined || !lm.radius) return null; // "marker" and friends: named point only
-  const mesh = landmarkMesh(lm.kind, lm.radius);
+  const mesh = landmarkMesh(lm.kind, lm.radius, scenePreset);
   mesh.position.set(lm.at[0], y, lm.at[1]);
   mesh.receiveShadow = true;
   mesh.name = `landmark:${name}`;
@@ -348,7 +365,7 @@ function buildLandmark(name, lm) {
 }
 
 function setLandmarks(landmarks) {
-  const key = JSON.stringify(landmarks);
+  const key = scenePreset + JSON.stringify(landmarks);
   if (key === live.landmarksKey) return;
   for (const m of live.landmarks) {
     m.traverse((o) => o.geometry?.dispose()); // disc + its glowing rim
@@ -401,6 +418,8 @@ async function loadWorld() {
   const specs = new Map((doc.world.assets || []).map((s) => [s && s.name, s]));
   const full = (a) => ({ name: a.name, role: a.role, ...resolveSpec(specs.get(a.name), doc.world.landmarks || {}, { blobs }) });
 
+  const picked = sceneOf(doc.world);
+  applyScene(picked.preset);
   setLandmarks(doc.world.landmarks || {});
   const next = new Map(assets.map((a) => [a.name, a]));
   const kept = [];
@@ -426,7 +445,7 @@ async function loadWorld() {
     firstLoad = false;
   }
 
-  const problems = [...(doc.loadError ? [doc.loadError] : []), ...errors];
+  const problems = [...(doc.loadError ? [doc.loadError] : []), ...(picked.error ? [picked.error] : []), ...errors];
   const el = $('errors');
   el.hidden = problems.length === 0;
   el.textContent = problems.length
@@ -1002,8 +1021,9 @@ function frame(ms) {
   camera.rotation.set(player.pitch, player.yaw, 0);
 
   // Shadow frustum follows the player so shadows work anywhere in the world.
-  sun.position.set(p.x + 30, 60, p.z + 20);
-  sun.target.position.set(p.x, 0, p.z);
+  const gy = groundHeight(scenePreset, p.x, p.z);
+  sun.position.set(p.x + 30, gy + 60, p.z + 20);
+  sun.target.position.set(p.x, gy, p.z);
   ambience.update(t, camera);
 
   renderer.render(scene, camera);
