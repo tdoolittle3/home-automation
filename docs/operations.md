@@ -71,7 +71,7 @@ du -sh /srv/storage/frigate                  # actual recording footprint
 | Vision crops and database | snibbly | **forever** (they feed the entity galleries) | no limit |
 | Copies of photos and vault backups | snibbly | **forever** (never pruned, on purpose) | `immich-backup.sh`, `vaultwarden-backup.sh` |
 | LLM model files | snibbly | until deleted by hand | no limit |
-| Langfuse traces | snibbly | **forever** | no limit |
+| Langfuse traces | snibbly | 30 days | `KEEP_DAYS` in `langfuse-trim.service` ([langfuse.md](langfuse.md#gotchas)) |
 | Langfuse container logs | snibbly | 150 MB per container | `snibbly/stacks/langfuse/docker-compose.yml` |
 | ClickHouse diagnostics | snibbly | 7 days for the few still kept | `snibbly/stacks/langfuse/clickhouse/quiet-logs.xml` |
 

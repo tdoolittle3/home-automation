@@ -1,0 +1,10 @@
+[Unit]
+Description=Delete old Langfuse traces
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# Days of traces to keep. Fewer than 7 is refused.
+Environment=KEEP_DAYS=30
+ExecStart=/usr/bin/python3 -I /usr/local/bin/langfuse-trim
