@@ -1,0 +1,134 @@
+/* World admin (docs/world/admin.md). Phone first: one column of controls, two
+   of cards, everything you tap at least 44 px. */
+:root {
+  --bg: #f4f6f4; --card: #ffffff; --thumb: #e9edf1; --ink: #18211d; --dim: #5a6862; --line: #d5dcd7;
+  --accent: #1f6f4a; --on-accent: #ffffff; --soft: #dcebe2; --bad: #a93226; --bad-soft: #f7e3e0;
+  --shadow: 0 8px 30px #0003;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #141a18; --card: #1e2623; --thumb: #cfd6da; --ink: #e8eeea; --dim: #9daca4; --line: #35413b;
+    --accent: #7fd0a5; --on-accent: #0d1f16; --soft: #26392f; --bad: #f0958a; --bad-soft: #40231f;
+    --shadow: 0 8px 30px #000a;
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; background: var(--bg); color: var(--ink);
+  font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  -webkit-tap-highlight-color: transparent;
+}
+button, input { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+header {
+  position: sticky; top: 0; z-index: 2; background: var(--bg); border-bottom: 1px solid var(--line);
+  padding: max(8px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) 10px max(16px, env(safe-area-inset-left));
+}
+.bar, .tools, .row { display: flex; gap: 8px; align-items: center; }
+.bar { justify-content: space-between; }
+.switch {
+  display: flex; align-items: center; gap: 4px; min-width: 0; min-height: 48px; padding: 0; border: 0;
+  background: none; font-size: 22px; font-weight: 700;
+}
+.switch span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.switch svg { flex: none; width: 22px; height: 22px; fill: none; stroke: var(--dim); stroke-width: 2.5; }
+
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 16px;
+  border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--ink);
+  font-weight: 600; text-decoration: none; white-space: nowrap;
+}
+.btn.main { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.btn.bad { color: var(--bad); }
+.btn.bad.main { background: var(--bad); border-color: var(--bad); color: var(--bg); }
+.btn:disabled { opacity: 0.5; cursor: default; }
+
+.tabs { display: flex; margin: 2px 0 10px; border-radius: 10px; background: var(--soft); padding: 3px; }
+.tabs button { flex: 1; min-height: 44px; border: 0; border-radius: 8px; background: none; font-weight: 600; color: var(--dim); }
+.tabs button[aria-selected="true"] { background: var(--card); color: var(--ink); }
+.tabs span { font-weight: 400; font-variant-numeric: tabular-nums; }
+input[type="search"], input[type="text"], input[type="password"] {
+  width: 100%; min-width: 0; min-height: 44px; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px;
+  background: var(--card); /* 16 px text: iOS zooms the page into anything smaller */
+}
+
+main { max-width: 1200px; margin: 0 auto; padding: 12px max(16px, env(safe-area-inset-right)) 120px max(16px, env(safe-area-inset-left)); }
+.grid { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); }
+.card { position: relative; display: flex; flex-direction: column; justify-content: flex-start; align-items: stretch; width: 100%; height: 100%; padding: 0; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--card); text-align: left; }
+.card[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+.thumb { position: relative; flex: none; display: grid; place-items: center; aspect-ratio: 1; background: var(--thumb); color: #7d8a92; }
+.thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
+.thumb svg { width: 34%; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linejoin: round; }
+.card .text { display: block; padding: 8px 10px 10px; }
+.name { display: block; font-weight: 600; line-height: 1.25; overflow-wrap: anywhere; }
+.sub { display: block; margin-top: 2px; font-size: 13px; color: var(--dim); }
+.sub.warn { color: var(--bad); }
+.tick {
+  position: absolute; top: 8px; right: 8px; width: 28px; height: 28px; border-radius: 50%;
+  border: 2px solid #fff; background: #0005; display: grid; place-items: center;
+}
+.tick svg { width: 18px; fill: none; stroke: transparent; stroke-width: 3; }
+[aria-pressed="true"] .tick { background: var(--accent); }
+[aria-pressed="true"] .tick svg { stroke: var(--on-accent); }
+.notice { margin: 0 0 12px; padding: 10px 12px; border-radius: 10px; background: var(--bad-soft); overflow-wrap: anywhere; }
+.empty { margin: 15vh auto; max-width: 30ch; text-align: center; color: var(--dim); }
+
+.bulk {
+  position: fixed; inset: auto 0 0; z-index: 3; background: var(--card); border-top: 1px solid var(--line);
+  padding: 10px max(16px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+}
+.bulk > span { display: block; margin-bottom: 8px; font-size: 14px; color: var(--dim); }
+.bulk .btn { flex: 1; padding: 0 8px; }
+
+.toast {
+  position: fixed; left: 50%; bottom: calc(20px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 4;
+  display: flex; align-items: center; gap: 12px; width: max-content; max-width: calc(100vw - 32px);
+  padding: 8px 16px; min-height: 48px; border-radius: 12px; background: var(--ink); color: var(--bg); box-shadow: var(--shadow);
+}
+.toast span { overflow-wrap: anywhere; min-width: 0; }
+.toast button { min-height: 44px; border: 0; background: none; color: inherit; font-weight: 700; text-decoration: underline; white-space: nowrap; }
+body.selecting .toast { bottom: calc(110px + env(safe-area-inset-bottom)); }
+
+/* A sheet from the bottom on phones, a centred dialog on wider screens. */
+dialog {
+  width: 100%; max-width: 560px; max-height: 88dvh; margin: auto auto 0; padding: 20px max(20px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
+  border: 0; border-radius: 18px 18px 0 0; background: var(--bg); color: var(--ink); box-shadow: var(--shadow); overflow-y: auto; overscroll-behavior: contain;
+}
+dialog::backdrop { background: #0007; }
+@media (min-width: 640px) {
+  dialog { margin: auto; border-radius: 18px; }
+  .bulk > * { max-width: 560px; margin-inline: auto; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  dialog[open] { animation: up 160ms ease-out; }
+  @keyframes up { from { transform: translateY(24px); opacity: 0; } }
+}
+dialog h2 { margin: 0; font-size: 20px; line-height: 1.25; overflow-wrap: anywhere; }
+dialog p { margin: 8px 0; color: var(--dim); overflow-wrap: anywhere; }
+dialog p.warn { color: var(--bad); }
+.top { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.x { flex: none; width: 44px; height: 44px; margin: -6px -10px -6px 0; border: 0; border-radius: 50%; background: none; font-size: 26px; line-height: 1; color: var(--dim); }
+.hero { border-radius: 12px; overflow: hidden; }
+.hero .thumb { aspect-ratio: 4 / 3; }
+.hero .thumb img { object-fit: contain; }
+dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 14px 0; }
+dt { color: var(--dim); }
+dd { margin: 0; overflow-wrap: anywhere; }
+.actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 16px; }
+.actions .wide { grid-column: 1 / -1; }
+label.field { display: block; margin: 14px 0; font-weight: 600; }
+label.field input { margin-top: 6px; font-weight: 400; }
+.list { display: grid; gap: 8px; margin: 12px 0; padding: 0; border: 0; min-width: 0; }
+.list legend { padding: 0; margin-bottom: 6px; font-weight: 600; }
+.pick {
+  display: flex; align-items: center; gap: 12px; width: 100%; min-height: 56px; padding: 8px 14px; text-align: left;
+  border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: inherit; cursor: pointer;
+}
+.pick > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.pick[aria-current="true"], .pick:has(input:checked) { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.pick input { width: 20px; height: 20px; margin: 0; flex: none; accent-color: var(--accent); }
+.plan { min-height: 3em; }

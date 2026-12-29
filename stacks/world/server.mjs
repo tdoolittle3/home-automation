@@ -6,6 +6,7 @@
 //   - owns the world documents: $WORLD_DIR/world.json (the world "main",
 //     seeded from world.seed.json on first start) and one more per folder in
 //     $WORLD_DIR/worlds/<id>/ (docs/world/worlds.md)
+//   - signs phones in to the admin pages, public/admin/ (docs/world/admin.md)
 //   - validates the world with the same spec.js the browser uses and reports
 //     per-asset errors (a bad asset is skipped, never fatal)
 //   - pushes "world changed" to every open client over Server-Sent Events, so
@@ -517,9 +518,51 @@ function tokenOk(header) {
   return crypto.timingSafeEqual(a, b);
 }
 
+// The admin pages (public/admin/, docs/world/admin.md) can't hold the token
+// safely in page script, so signing in trades it once for a cookie:
+// "<expiry>.<hmac of it, keyed with WORLD_TOKEN>", HttpOnly. Nothing is stored
+// on the server, and changing WORLD_TOKEN signs every device out.
+const SESSION_COOKIE = 'world_session';
+const SESSION_S = 180 * 86400;
+const sessionMac = (exp) => crypto.createHmac('sha256', TOKEN).update(`world-session:${exp}`).digest('hex');
+
+function sessionOk(req) {
+  const m = new RegExp(`(?:^|;\\s*)${SESSION_COOKIE}=(\\d{1,12})\\.([0-9a-f]{64})(?:;|$)`).exec(req.headers.cookie || '');
+  if (!TOKEN || !m || Number(m[1]) * 1000 < Date.now()) return false;
+  return crypto.timingSafeEqual(Buffer.from(m[2], 'hex'), Buffer.from(sessionMac(m[1]), 'hex'));
+}
+
+function sessionCookie(req, value, maxAge) {
+  // Behind `tailscale serve` the browser is on https although we see http.
+  const secure = req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '';
+  return `${SESSION_COOKIE}=${value}; Path=/; Max-Age=${maxAge}; HttpOnly; SameSite=Strict${secure}`;
+}
+
+// Wrong tokens across everyone: a minute's pause after 10. The token is meant
+// to be 32 random bytes, so this only matters if someone picked a short one.
+const badLogins = [];
+function login(req, token) {
+  if (!TOKEN) requireToken(req); // throws the "writes are disabled" 503
+  const now = Date.now();
+  while (badLogins.length && now - badLogins[0] > 60000) badLogins.shift();
+  if (badLogins.length >= 10) throw new HttpError(429, 'too many wrong tokens; wait a minute');
+  if (typeof token !== 'string' || !tokenOk(`Bearer ${token.trim()}`)) {
+    badLogins.push(now);
+    throw new HttpError(401, 'that is not the world token');
+  }
+  const exp = Math.floor(now / 1000) + SESSION_S;
+  return sessionCookie(req, `${exp}.${sessionMac(exp)}`, SESSION_S);
+}
+
+// A bearer token (programs) or a session cookie (the admin pages). The cookie
+// only counts together with the X-World-Admin header: other services on this
+// host are the same site to a browser, so SameSite alone would let one of
+// their pages post here. A page elsewhere can't add the header without a CORS
+// preflight, which this server never answers.
 function requireToken(req) {
   if (!TOKEN)
     throw new HttpError(503, 'writes are disabled: WORLD_TOKEN is not set on the server (put it in /opt/stacks/world/.env, then docker compose up -d — docs/world.md)');
+  if (!req.headers.authorization && req.headers['x-world-admin'] && sessionOk(req)) return;
   if (!tokenOk(req.headers.authorization))
     throw new HttpError(401, 'missing or wrong bearer token: send "Authorization: Bearer <WORLD_TOKEN>"');
 }
@@ -1269,21 +1312,49 @@ async function removeWorld(w) {
 
 // ---- previews -------------------------------------------------------------
 
-// Small in-memory cache: the same spec at the same size renders the same PNG.
-// Keyed by content, so an edited asset never serves a stale thumbnail.
-const previewCache = new Map();
-const PREVIEW_CACHE_MAX = 32;
+// In-memory cache: the same spec at the same size renders the same PNG. Keyed
+// by content, so an edited asset never serves a stale thumbnail. Big enough
+// for the admin gallery: a 384 px thumbnail is roughly 50 KB.
+const previewCache = new Map(); // key -> { png, info }
+const PREVIEW_CACHE_MAX = 24 * 1024 * 1024;
+let previewCacheBytes = 0;
+const rendering = new Map(); // key -> promise: two phones asking for one picture cost one render
+// Part of every preview ETag: a restart may be a deploy that draws differently.
+const BOOT = crypto.randomBytes(4).toString('hex');
 
-async function renderPreview(spec, size) {
+// What a thumbnail depends on: everything in the stored spec (blob refs are
+// content hashes) except where it stands.
+function previewKey(spec, size) {
+  const { placement: _p, destroyed: _d, ...rest } = spec;
+  return crypto.createHash('sha1').update(JSON.stringify([rest, size])).digest('hex');
+}
+
+// GET of a stored picture: 304 when the browser already has it. `load` gives
+// the spec with its data inline (the renderer page has no blob store).
+async function sendPreview(req, res, key, size, load) {
+  const headers = { 'Cache-Control': 'no-cache', ETag: `"${BOOT}-${key}"` };
+  if (PREVIEW_URL && req.headers['if-none-match'] === headers.ETag) {
+    res.writeHead(304, headers);
+    return res.end();
+  }
+  const { png, info } = await renderPreview(key, size, load);
+  return send(res, 200, png, 'image/png', { ...headers, 'X-Preview-Info': info });
+}
+
+async function renderPreview(key, size, load) {
   if (!PREVIEW_URL)
     throw new HttpError(503, 'previews are disabled: PREVIEW_URL is not set (the world-preview service — docs/world.md "Preview thumbnails")');
-  const key = crypto.createHash('sha1').update(JSON.stringify([spec, size])).digest('hex');
   const hit = previewCache.get(key);
   if (hit) {
     previewCache.delete(key); // re-insert = most recently used
     previewCache.set(key, hit);
     return hit;
   }
+  if (!rendering.has(key)) rendering.set(key, renderFresh(key, size, load()).finally(() => rendering.delete(key)));
+  return rendering.get(key);
+}
+
+async function renderFresh(key, size, spec) {
   let res;
   try {
     res = await fetch(`${PREVIEW_URL}/render`, {
@@ -1304,7 +1375,12 @@ async function renderPreview(spec, size) {
   // through so the caller learns the scale of what it is looking at.
   const out = { png: Buffer.from(await res.arrayBuffer()), info: res.headers.get('x-preview-info') || '{}' };
   previewCache.set(key, out);
-  if (previewCache.size > PREVIEW_CACHE_MAX) previewCache.delete(previewCache.keys().next().value);
+  previewCacheBytes += out.png.length;
+  for (const [k, e] of previewCache) {
+    if (previewCacheBytes <= PREVIEW_CACHE_MAX || k === key) break;
+    previewCache.delete(k);
+    previewCacheBytes -= e.png.length;
+  }
   return out;
 }
 
@@ -1366,6 +1442,17 @@ async function prepare(w, spec, pins) {
 // /api/worlds... manages worlds; /api/worlds/<id>/<route> is /api/<route> of
 // that world, for every route in api(); /api/<route> alone means "main".
 async function route(req, res, pathname, searchParams) {
+  if (pathname === '/api/session') {
+    // GET: is this browser signed in? POST {token}: sign in. DELETE: sign out.
+    allow(req, ['GET', 'POST', 'DELETE']);
+    if (req.method === 'POST') {
+      const { token } = await readJson(req);
+      return send(res, 200, { ok: true, signed_in: true }, undefined, { 'Set-Cookie': login(req, token) });
+    }
+    if (req.method === 'DELETE') return send(res, 200, { ok: true, signed_in: false }, undefined, { 'Set-Cookie': sessionCookie(req, '', 0) });
+    return send(res, 200, { signed_in: sessionOk(req), writes: !!TOKEN });
+  }
+
   if (pathname === '/api/worlds') {
     allow(req, ['GET', 'POST']);
     if (req.method !== 'POST') {
@@ -1521,8 +1608,9 @@ async function api(w, req, res, pathname, searchParams) {
   m = /^\/api\/graveyard\/([0-9a-f]{16})\/transfer$/.exec(pathname);
   if (m) {
     allow(req, ['POST']);
-    requireToken(req);
-    return send(res, 200, await transfer(w, { grave: m[1] }, await readJson(req)));
+    const body = await readJson(req);
+    if (body.dry_run !== true) requireToken(req); // a dry run only reads, like /api/validate
+    return send(res, 200, await transfer(w, { grave: m[1] }, body));
   }
 
   m = /^\/api\/assets\/([^/]+)\/(hit|restore|remove|transfer)$/.exec(pathname);
@@ -1531,9 +1619,10 @@ async function api(w, req, res, pathname, searchParams) {
     allow(req, ['POST']);
     if (!NAME.test(name)) throw new HttpError(400, 'asset name: lowercase letters/digits/_/- only, max 40 chars');
     if (m[2] === 'hit') return send(res, 200, await hit(w, name, req));
-    requireToken(req);
+    const body = m[2] === 'transfer' ? await readJson(req) : {};
+    if (body.dry_run !== true) requireToken(req); // a dry run only reads, like /api/validate
     if (m[2] === 'remove') return send(res, 200, await softRemove(w, name));
-    if (m[2] === 'transfer') return send(res, 200, await transfer(w, { name }, await readJson(req)));
+    if (m[2] === 'transfer') return send(res, 200, await transfer(w, { name }, body));
     return send(res, 200, await restore(w, name));
   }
 
@@ -1602,8 +1691,26 @@ async function api(w, req, res, pathname, searchParams) {
     const spec = await readJson(req);
     const { errors } = check(w, spec);
     if (errors.length) throw invalid(errors);
-    const { png, info } = await renderPreview(inline(w, spec), previewSize(searchParams));
+    const size = previewSize(searchParams);
+    const { png, info } = await renderPreview(previewKey(spec, size), size, () => inline(w, spec));
     return send(res, 200, png, 'image/png', { 'X-Preview-Info': info });
+  }
+
+  // A picture of an archived asset. Its landmark may be long gone, and a
+  // thumbnail doesn't show placement anyway.
+  m = /^\/api\/graveyard\/([0-9a-f]{16})\/preview$/.exec(pathname);
+  if (m) {
+    allow(req, ['GET']);
+    const entry = graveyardIndex(w).find((e) => e.id === m[1]);
+    if (!entry) throw new HttpError(404, `no graveyard entry "${m[1]}" in world "${w.id}"`);
+    const size = previewSize(searchParams);
+    return sendPreview(req, res, `${entry.id}-${size}`, size, () => {
+      const spec = { ...graveyardSpec(w, entry), placement: { at: [0, 0] } };
+      delete spec.destroyed;
+      const { errors } = check(w, spec);
+      if (errors.length) throw invalid(errors);
+      return spec;
+    });
   }
 
   m =/^\/api\/preview\/([^/]+)$/.exec(pathname);
@@ -1612,12 +1719,12 @@ async function api(w, req, res, pathname, searchParams) {
     const name = decodeURIComponent(m[1]);
     const i = w.state.world ? findAsset(w.state.world, name) : -1;
     if (i < 0) throw new HttpError(404, `no asset "${name}"`);
-    const spec = w.state.world.assets[i];
+    // Placement isn't shown, so a lost landmark doesn't cost the picture.
+    const spec = { ...w.state.world.assets[i], placement: { at: [0, 0] } };
     const { errors } = check(w, spec);
     if (errors.length) throw invalid(errors);
-    // The renderer page has no blob store: it gets the data inline.
-    const { png, info } = await renderPreview(inline(w, spec), previewSize(searchParams));
-    return send(res, 200, png, 'image/png', { 'X-Preview-Info': info });
+    const size = previewSize(searchParams);
+    return sendPreview(req, res, previewKey(spec, size), size, () => inline(w, spec));
   }
 
   throw new HttpError(404, `no such API route: ${req.method} ${pathname}`);
@@ -1642,6 +1749,10 @@ const server = http.createServer(async (req, res) => {
     }
     if (pathname.startsWith('/api/')) return await route(req, res, pathname, searchParams);
     if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, { error: 'method not allowed' }, undefined, { Allow: 'GET, HEAD' });
+    if (pathname === '/admin') {
+      res.writeHead(302, { Location: `/admin/${new URL(req.url, 'http://x').search}` });
+      return res.end();
+    }
     return serveStatic(req, res, pathname);
   } catch (e) {
     if (e instanceof HttpError) {
