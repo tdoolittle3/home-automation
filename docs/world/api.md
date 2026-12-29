@@ -6,6 +6,9 @@ Part of [the world docs](../world.md).
 
 ## Write API
 
+These routes act on the default world. The same routes under `/api/worlds/<id>/` act on another one
+([several worlds](worlds.md)).
+
 All JSON. Reads are open (LAN/tailnet). Writes need
 `Authorization: Bearer $WORLD_TOKEN`; with `WORLD_TOKEN` unset the server
 answers writes with 503 and says so. Every spec goes through the same
@@ -26,7 +29,11 @@ model to read and correct).
 | `DELETE /api/assets/:name` | token | 200 `{ok, name, version}`; 404 if missing. Removes for good (no graveyard) |
 | `POST /api/assets/:name/hit` | **none** | a player's shots: body `{"hits": n, "client": "<id>"}`. `{ok, applied, hp, max, destroyed}`. Never writes world.json until 0 HP. 429 rate-limited, 410 already destroyed, 403 shooting off ([Shooting](#shooting)) |
 | `POST /api/assets/:name/restore` | token | un-destroy: clears `destroyed`, or brings the newest copy back from the graveyard. `{ok, restored, from: "world"\|"graveyard"}`; a standing asset just gets its HP reset (`restored: false`, no write); 400 if the spec no longer validates (e.g. its landmark is gone: PUT a fixed spec instead) |
-| `GET /api/graveyard` | – | `{total, entries: [{name, destroyed, archived, reason}]}`, newest 100 first |
+| `POST /api/assets/:name/remove` | token | soft removal without shooting ([Removed assets](worlds.md#removed-assets)) |
+| `POST /api/assets/:name/transfer` | token | move, copy or rename, within a world or to another ([Moving](worlds.md#moving-copying-renaming)) |
+| `GET /api/removed` | – | everything removed and not brought back, from world.json and the graveyard |
+| `GET /api/graveyard` | – | `{total, entries: [{id, name, destroyed, archived, reason, restored_to?}]}`, newest 100 first |
+| `POST /api/graveyard/:id/transfer` | token | bring back one archived asset, here or in another world |
 | `GET /api/preview/:name?size=512` | – | PNG of a stored asset ([Preview thumbnails](#preview-thumbnails)) |
 | `POST /api/preview?size=512` | token | PNG of an **unsaved** spec — check it before placing it |
 
