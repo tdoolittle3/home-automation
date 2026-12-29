@@ -37,6 +37,7 @@ import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from zoneinfo import ZoneInfo
 
@@ -52,6 +53,8 @@ HASS_TOKEN = os.environ.get("HASS_TOKEN", "")
 # The 3D world's open read API (docs/world.md) -- ground truth for the
 # world-builder questions. Reads need no token; the eval never writes there.
 WORLD_URL = os.environ.get("WORLD_URL", "http://192.168.0.13:8770").rstrip("/")
+# Service status ground truth (docs/monitoring.md); an open read API.
+PROM_URL = os.environ.get("PROMETHEUS_URL", "http://192.168.0.13:9090").rstrip("/")
 REPORT_DIR = os.path.join(os.environ.get("REPORT_DIR", "/opt/data/reports"), "hermes-eval")
 PUBLIC = "https://ladybird.tail0e6756.ts.net:9123/hermes-eval"
 TZ = ZoneInfo(os.environ.get("EVAL_TZ", "America/Denver"))
@@ -190,6 +193,8 @@ def truth_for(spec, mcp):
             state = json.load(r)["state"]
         word = spec.get("words", {}).get(state, state)
         return {"facts": f"{spec['entity']} is '{state}' ({word}) right now.", "word": word}
+    if fn == "services_down":
+        return services_down()
     if fn == "world_landmarks":
         with urllib.request.urlopen(f"{WORLD_URL}/api/describe", timeout=20) as r:
             names = [lm["name"] for lm in json.load(r).get("landmarks", [])]
@@ -348,6 +353,18 @@ def check_critiqued(g, now=None, max_age_s=3 * 3600):
 
 
 ADSB_DIR = os.environ.get("RADIOLOG_ADSB_DIR", "/opt/data/workspace/radiolog/adsb")
+
+
+def services_down(opener=urllib.request.urlopen):
+    """What Uptime Kuma reports down, through Prometheus: the same source as
+    the agent's homelab-status skill. Groups only repeat their members."""
+    q = urllib.parse.urlencode({"query": 'monitor_status{monitor_type!="group"}'})
+    with opener(f"{PROM_URL}/api/v1/query?{q}", timeout=20) as r:
+        rows = json.load(r)["data"]["result"]
+    if not rows:
+        return {"facts": "No monitoring data: service state is unknown."}
+    down = sorted(x["metric"]["monitor_name"] for x in rows if float(x["value"][1]) == 0)
+    return {"facts": {"monitors": len(rows), "down": down}, "answer": "yes" if down else "no"}
 
 
 def adsb_recent(minutes, now=None, adsb_dir=None):
