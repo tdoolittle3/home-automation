@@ -98,6 +98,10 @@ root of a port, not under a sub-path.
   graveyard keeps data inline and restore re-creates the blob, world budget
   refusal. The two GC timing tests ("GC by size", "GC also runs
   periodically") are flaky on Windows only, on master too.
+- **Several worlds** (`test/worlds.test.mjs`): a data directory from before worlds existed is served
+  unchanged as `main`, worlds don't see each other's assets or events, folders copied in by hand, moves and
+  copies with mesh data and garbage collection running in both worlds, name clashes and missing landmarks,
+  restoring from `world.json` and from the graveyard.
 - **Spec v2 in the browser (manual, done for the spec-v2 PR):** the six
   examples POSTed to a local server and walked in headless Edge: zero
   console errors; maze walls block the player (inside and outside), the
