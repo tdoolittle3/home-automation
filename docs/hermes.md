@@ -32,7 +32,7 @@ litellm, so every step is captured in Langfuse.
 
 ## Trust model — read before adding tools
 
-Two profiles:
+Three profiles:
 
 - **Operator** (the default profile): whatever llama-swap has loaded, else the
   clean `qwen4-35b`. Gets real tools — HA control, scoped service-restart, preview
@@ -40,6 +40,10 @@ Two profiles:
 - **Lab** (`profiles/lab/` in this stack): DeepHat / heretic / abliterated
   models. **Chat-only** — no terminal backend, no plugins, no MCP servers, and
   the shell toolsets disabled inside the profile. See "The Lab profile" below.
+- **Dashboard** (`profiles/dashboard/`): the chat on the home dashboard. Web, memory,
+  Home Assistant minus the security switches, and a sandboxed terminal and code runner with no host
+  files. **Anyone on the LAN or tailnet can use it**, because the dashboard has no login. See "The
+  dashboard profile" below.
 
 Until 2026-12-22 abliterated models were kept away from tools on purpose. Since
 then, by the owner's decision, the Operator profile also follows a heretic /
@@ -469,6 +473,57 @@ The Lab model (`8b-abliterated`) lives in llama-swap's `ablit` group, so a Lab
 conversation evicts whatever the `big` group had loaded — Operator replies
 stall for one model-load (~tens of seconds) after Lab use, and vice versa. The
 two brains time-share the GPU; that's the accepted cost.
+
+## The dashboard profile: Hermes in the home dashboard
+
+The home dashboard's chat has a Hermes mode. The browser only talks to the dashboard; the dashboard's
+server calls the gateway's API server at `http://192.168.0.13:8642/p/dashboard` with that profile's
+own key. No Tailscale change is involved.
+
+By the owner's decision (2026-12-28) the LAN counts as trusted for now, so neither side has a login.
+That is why the profile is narrower than the Operator:
+
+| Tool | In the dashboard chat |
+|---|---|
+| Web search, memory | yes |
+| Home Assistant | sensors, lights and plugs. `HASS_ENTITY_DENYLIST` hides camera settings, sirens, alarm switches and automations |
+| Terminal, code | yes, in its own sandbox container: no host files, no `docker.sock`, 1 CPU, 1 GB. It does have network access, so it can reach other services on the LAN |
+| File tools | off. Their writes are refused outside `HERMES_WRITE_SAFE_ROOT`; the terminal handles files in the sandbox |
+| MCP servers, skills, browser, cron | off, to keep the context small |
+
+A plain question costs about 4,300 input tokens of the 64k window (measured 2026-12-28).
+
+Two traps when changing it:
+
+- **Keep the `api_server` list explicit.** With no `platform_toolsets.api_server` entry, API callers
+  get nearly every tool. That is true of every profile, including the Operator and Lab.
+- **Keep `terminal.backend: docker`.** Unset means `local`, which runs commands in the gateway
+  container next to `docker.sock` (root on ladybird). For the same reason, do not give Lab an
+  `API_SERVER_KEY` without both of these settings.
+
+Each profile checks its own `API_SERVER_KEY`: the dashboard's key is refused by the Operator and Lab.
+
+Bring-up (owner, on ladybird, in `/opt/stacks/hermes`; done 2026-12-28):
+
+```
+# 1. create the profile, install its config, soul and HA plugin
+docker exec -u 1000 hermes /opt/hermes/.venv/bin/hermes profile create dashboard
+cp profiles/dashboard/config.yaml.example data/profiles/dashboard/config.yaml
+cp profiles/dashboard/SOUL.md.example     data/profiles/dashboard/SOUL.md
+mkdir -p data/profiles/dashboard/plugins
+cp -r data/plugins/homeassistant data/profiles/dashboard/plugins/
+# 2. data/profiles/dashboard/.env (chmod 600): the "dashboard profile" block of .env.example.
+#    Secrets are not inherited from data/.env.
+# 3. data/.env: API_SERVER_HOST=0.0.0.0, and an API_SERVER_KEY for the Operator
+docker compose up -d --force-recreate gateway
+# 4. /opt/stacks/dash/.env, then recreate the dashboard:
+#      HERMES_BASE_URL=http://192.168.0.13:8642/p/dashboard
+#      HERMES_API_KEY=<the dashboard profile's API_SERVER_KEY>
+```
+
+The converge syncs the examples but never touches `data/profiles/`, so copy them again after changing
+them. The plugin is a copy too: refresh it when the Operator's is updated. For a few seconds after a
+restart the API answers chats with `runtime_draining`; try again.
 
 ## Scheduled jobs — the thinking engine
 

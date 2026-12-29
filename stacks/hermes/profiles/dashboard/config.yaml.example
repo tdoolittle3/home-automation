@@ -1,0 +1,38 @@
+# Hermes "dashboard" profile - the chat on the home dashboard, served at
+# /p/dashboard on the API listener. Anyone on the LAN can use it (the dashboard
+# has no login), so it is narrower than the Operator. Copy to
+# data/profiles/dashboard/config.yaml - docs/hermes.md "The dashboard profile".
+# Kept small on purpose: no MCP servers, no skills, no browser, no cron.
+model:
+  default: openai/current
+  context_length: 65536
+
+agent:
+  reasoning_effort: low
+  # Runs last and wins over everything else, so a later `hermes tools` edit or a
+  # new upstream default cannot quietly widen this profile.
+  disabled_toolsets: [file, browser, cronjob, delegation, skills, connections, image_gen, computer_use]
+
+# An explicit list: with none, the API server platform gets nearly every tool.
+# no_mcp = no MCP servers even if one is configured later. `file` is left out:
+# its writes are refused outside HERMES_WRITE_SAFE_ROOT, the terminal handles files
+# in the sandbox, and it costs ~1,500 tokens on every message.
+platform_toolsets:
+  api_server: [web, memory, homeassistant, terminal, code_execution, no_mcp]
+
+plugins:
+  enabled: [homeassistant]
+
+# REQUIRED. Unset means `local`: commands would run in the gateway container,
+# which holds docker.sock (root on ladybird). No docker_volumes, so the sandbox
+# sees no host files at all.
+terminal:
+  backend: docker
+  docker_image: hermes-sandbox-world:latest
+  docker_volumes: []
+  container_cpu: 1
+  container_memory: 1024
+
+compression:
+  enabled: true
+  threshold: 0.85
