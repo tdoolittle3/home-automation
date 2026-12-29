@@ -31,6 +31,33 @@
   register: snibbly_stacks_up
   changed_when: snibbly_stacks_up.stderr is search('(Started|Created|Recreated)')
 
+# Nightly deletion of old traces (docs/langfuse.md). How many days are kept is
+# KEEP_DAYS in the service unit.
+- name: langfuse trim script
+  ansible.builtin.copy:
+    src: "{{ repo_root }}/snibbly/langfuse-trim/langfuse_trim.py"
+    dest: /usr/local/bin/langfuse-trim
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: langfuse trim units
+  ansible.builtin.copy:
+    src: "{{ repo_root }}/snibbly/etc/systemd/system/{{ item }}"
+    dest: "/etc/systemd/system/{{ item }}"
+    mode: "0644"
+  loop:
+    - langfuse-trim.service
+    - langfuse-trim.timer
+
+- name: langfuse trim timer enabled and running
+  ansible.builtin.systemd:
+    name: langfuse-trim.timer
+    enabled: true
+    state: started
+    daemon_reload: true
+  ignore_errors: "{{ ansible_check_mode }}"
+
 # Monitoring exporters (docs/monitoring.md) — scraped by Prometheus on
 # ladybird. They bind snibbly's LAN IP; ufw admits only ladybird. `ufw allow`
 # is idempotent ("Skipping adding existing rule").
