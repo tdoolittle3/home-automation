@@ -126,6 +126,8 @@ services:
       WORLDSMITH_ALLOWED_HOSTS: ${WORLDSMITH_ALLOWED_HOSTS:-192.168.0.13:8772}
       WORLDSMITH_MAX_CREATES_PER_HOUR: ${WORLDSMITH_MAX_CREATES_PER_HOUR:-30}
       WORLDSMITH_EVAL_TTL_S: ${WORLDSMITH_EVAL_TTL_S:-3600}
+      # World id whose plan draw_object(lot=...) builds on (docs/world/town.md).
+      WORLDSMITH_TOWN: ${WORLDSMITH_TOWN:-beagleton}
       # Preview critique by the vision model on snibbly's LiteLLM door. The
       # key is the LiteLLM key (same value as OPENAI_API_KEY in Hermes's
       # data/.env); empty = no critique, everything else still works.

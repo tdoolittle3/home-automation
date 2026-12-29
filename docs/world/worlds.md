@@ -71,6 +71,19 @@ curl -s -XPOST -H "$T" $B/api/assets/oak_1/transfer -d '{"to":"mountain-town","m
 curl -s $B/api/worlds/mountain-town/describe | jq '.assets[].name'
 ```
 
+## Hermes and the worlds
+
+Every worldsmith tool takes `world`: an id, a name, or a part of the name only one world has ("old" for
+"Old world (Dec 16)"). `list_worlds` shows them.
+
+- You say it: "put a wagon in Beagleton", "remove the blue knot from the old world".
+- You don't: Hermes lists the worlds and asks, then stays with your answer for that chat.
+- Told not to ask (as the nightly eval does), it uses `main`.
+
+An unclear name changes nothing: the tool answers with the list. When an asset isn't in the world Hermes
+looked in, the answer says which world has it. Moving an asset *between* worlds is done in the admin pages.
+The [gallery](worldsmith.md) goes by asset name, so two worlds with the same name share one card.
+
 ## On disk
 
 ```

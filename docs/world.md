@@ -32,6 +32,7 @@ flowchart LR
 |---|---|
 | [Write API, shooting, previews](world/api.md) | Change the world from a program; shooting, restore and clean-up; thumbnails |
 | [Scenes](world/scenes.md) | What surrounds the assets: the twilight meadow or the mountain valley |
+| [Beagleton](world/town.md) | The mountain town Hermes grows on its own: its spirit, its limits |
 | [Several worlds](world/worlds.md) | More than one world, removed assets, moving assets between worlds |
 | [Admin pages](world/admin.md) | Manage worlds and assets from a phone |
 | [Asset spec](world/spec.md) | The JSON format of an asset, its limits, blob storage |
