@@ -1117,7 +1117,7 @@ def test_tool_surface_is_formula_only():
     tools = {t.name: t for t in asyncio.run(ws.server.list_tools())}
     assert sorted(tools) == ["build_sdf", "describe_world", "draw_curves", "draw_object", "get_asset", "grow_fractal",
                              "inspire", "list_assets", "list_worlds", "move_asset", "remove_asset", "restore_asset", "spread_assets",
-                             "town_plan"]
+                             "town_journal", "town_plan"]
     # Hermes reads it with every turn's tool list; object mode (2026-12-22) 1450 -> 1600, several worlds + the town 1600 -> 1850
     assert len(ws.server.instructions) < 1850
     for must in ("skill_view", "`if` blocks", "ONE `return`", "MEANING", "execute_code", "move_asset",
@@ -1887,6 +1887,72 @@ def test_the_real_plan_is_readable_and_names_no_building(town):
         assert word not in text.lower(), f"the agent decides what to build, the plan must not suggest a {word}"
 
 
+# ---------------------------------------------------------------- the journal
+
+def _note(asset="bakery", **kw):
+    return ws.town_journal(**{"asset": asset, "title": "Bread at last", "story": "Ada came over the pass with a sack of flour. She stayed.",
+                              "summary": "A baker named Ada has settled.", "people": [{"name": "Ada", "who": "the baker"}],
+                              "threads": ["Where does the flour come from?"], **kw})
+
+
+def _journal_file(name="journal.json"):
+    return os.path.join(ws.PREVIEW_DIR, "beagleton", name)
+
+
+def test_the_journal_carries_the_story_into_the_next_plan(town):
+    assert "nothing has happened yet" in ws.town_plan()
+    text = _lot()
+    assert 'write it down: town_journal(asset="bakery"' in text
+    assert "WRITTEN" in _note() and "entry 1" in _note(), "said again the same day: still one entry"
+    plan = ws.town_plan()
+    for must in ("THE STORY SO FAR: A baker named Ada has settled.", "PEOPLE: Ada, the baker", "STILL OPEN: Where does", "Bread at last (bakery)"):
+        assert must in plan, plan
+    j = json.load(open(_journal_file(), encoding="utf-8"))
+    assert os.path.exists(_journal_file(j["entries"][0]["image"])), "it keeps its own copy of the picture"
+
+
+def test_only_what_stands_in_the_town_gets_an_entry(town):
+    assert 'nothing called "bakery" stands' in _note() and not os.path.exists(_journal_file())
+    assert "FAILED" in _note("lamp_post"), "another world's asset"
+
+
+def test_people_are_kept_and_updated_threads_are_replaced(town):
+    _lot()
+    _note()
+    _lot("main_end", "chapel")
+    _note("chapel", title="A bell", people=json.dumps([{"name": "Ada", "who": "baker and bell-ringer"}, {"name": "Tom", "who": "a miner"}]),
+          threads=[], summary="Ada rings the bell now.")
+    j = json.load(open(_journal_file(), encoding="utf-8"))
+    assert [e["asset"] for e in j["entries"]] == ["bakery", "chapel"] and j["threads"] == []
+    assert {p["name"]: p["who"] for p in j["people"]} == {"Ada": "baker and bell-ringer", "Tom": "a miner"}
+
+
+@pytest.mark.parametrize("kw", [{"story": " "}, {"summary": ""}, {"people": ["Ada"]}, {"threads": "[oops"}, {"people": "{}"}])
+def test_a_bad_entry_changes_nothing(town, kw):
+    _lot()
+    _note()
+    before = open(_journal_file(), encoding="utf-8").read()
+    if kw == {"people": "{}"}:
+        kw = {"people": '{"name": "x"}'}
+    assert _note(**kw).startswith("FAILED") and open(_journal_file(), encoding="utf-8").read() == before
+
+
+def test_a_broken_journal_is_never_overwritten(town):
+    _lot()
+    _note()
+    open(_journal_file(), "w").write("{half")
+    assert _note().startswith("FAILED") and open(_journal_file()).read() == "{half"
+    assert "can't be read" in ws.town_plan()
+
+
+def test_the_journal_page_escapes_and_clips(town):
+    _lot()
+    _note(title="<script>x</script>", story="Snow fell. " * 200)
+    page = open(_journal_file("index.html"), encoding="utf-8").read()
+    assert "<script>" not in page and "&lt;script&gt;" in page and "width=device-width" in page
+    assert len(json.load(open(_journal_file(), encoding="utf-8"))["entries"][0]["story"]) <= 900
+
+
 # ---------------------------------------------------------------- several worlds
 
 @pytest.fixture
@@ -1901,7 +1967,7 @@ def test_every_world_tool_takes_a_world(worlds):
     tools = {t.name: t for t in asyncio.run(ws.server.list_tools())}
     for name, t in tools.items():
         props = (getattr(t, "input_schema", None) or t.inputSchema)["properties"]
-        assert ("world" in props) == (name not in ("inspire", "list_worlds", "town_plan")), name
+        assert ("world" in props) == (name not in ("inspire", "list_worlds", "town_plan", "town_journal")), name
         if "world" in props:
             assert "list_worlds" in props["world"]["description"]
 
