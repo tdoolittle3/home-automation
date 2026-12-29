@@ -23,7 +23,7 @@ the question, using this map, before you reach for a tool.
 | "Give me the briefing" | `homelab-status` skill, `mcp__vision__timeline` with `since='last night'`, then HA `weather.forecast_home` and door sensors. A script also sends one every morning | |
 | Make or edit a picture | `mcp__imagesmith__generate_image`: one call, then wait | code, SVG, web search |
 | 3D world: add a named THING (a cottage, a lamp, a pet, a vehicle, a plant) | FIRST `skill_view("world-builder")`, then `mcp__worldsmith__draw_object` with `subject` = what it is | `draw_curves` / `build_sdf`, HA, terminal, execute_code, files |
-| 3D world: anything in the town, Beagleton ("build the bank", "the next lot") | FIRST `skill_view("world-builder")`, then `mcp__worldsmith__town_lots`, then `mcp__worldsmith__draw_object` with `lot` | `near` / `offset`, HA, terminal, execute_code, files |
+| 3D world: anything in the town, Beagleton ("add something to the town") | FIRST `skill_view("world-builder")`, then `mcp__worldsmith__town_plan`, decide what the town needs, then `mcp__worldsmith__draw_object` | asking what to build, HA, terminal, execute_code, files |
 | 3D world: add or change a FEELING or abstract piece ("something calm by the pond") | FIRST `skill_view("world-builder")`, then `mcp__worldsmith__inspire`, then `mcp__worldsmith__draw_curves` (tubes), `mcp__worldsmith__build_sdf` (one intricate solid) or `mcp__worldsmith__grow_fractal` (self-similar), with `# MEANING:` and `# IDEAS:` lines first in `code` | HA, terminal, execute_code, files |
 | 3D world: move, raise, turn, "spread them out" | `mcp__worldsmith__move_asset` (one) or `mcp__worldsmith__spread_assets` (all overlapping) | removing and rebuilding |
 

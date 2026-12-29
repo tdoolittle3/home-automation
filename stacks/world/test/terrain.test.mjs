@@ -59,7 +59,8 @@ test('the example town resolves cleanly', () => {
 
 test('town plan: lots are on the flat floor and clear of streets, landmarks and each other', () => {
   const w = beagleton();
-  const { lots, streets, palette } = w.town;
+  const { lots, streets, palette, floor } = w.town;
+  assert.deepEqual(floor, VALLEY.floor, 'the same floor as the scene');
   // [x0, z0, x1, z1]; frontage runs along x for north / south, along z for east / west
   const rect = (l) => {
     const [a, b] = l.facing === 'east' || l.facing === 'west' ? [l.size[1], l.size[0]] : l.size;
@@ -77,7 +78,8 @@ test('town plan: lots are on the flat floor and clear of streets, landmarks and 
   lots.forEach((l, i) => {
     const r = rect(l);
     assert.match(l.id, /^[a-z0-9_]{1,28}$/);
-    assert.ok(['north', 'south', 'east', 'west'].includes(l.facing) && l.what && l.subject && l.size.length === 3, l.id);
+    assert.ok(['north', 'south', 'east', 'west'].includes(l.facing) && l.where && l.size.length === 3, l.id);
+    assert.deepEqual(Object.keys(l), ['id', 'where', 'at', 'size', 'facing'], 'a lot says where, never what');
     for (const [x, z] of [[r[0], r[1]], [r[2], r[1]], [r[0], r[3]], [r[2], r[3]]])
       assert.ok(valleyFloorDistance(x, z) <= 0, `${l.id} leaves the floor at ${x},${z}`);
     roads.forEach((q, k) => assert.ok(!hit(r, q), `${l.id} is in ${streets[k].name}`));

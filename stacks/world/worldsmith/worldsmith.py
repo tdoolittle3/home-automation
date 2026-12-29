@@ -159,9 +159,8 @@ DENY_HOSTS = [h.strip() for h in env("WORLDSMITH_DENY_HOSTS", "worldgen-runner")
 MAX_CREATES_PER_HOUR = int(env("WORLDSMITH_MAX_CREATES_PER_HOUR", "30"))
 # Nightly-eval junk: assets named eval_* that worldsmith built are hard-deleted
 # this long after it first saw them (docs/hermes.md "Nightly eval").
-# The town (docs/world/town.md): the world whose document holds a plan of
-# lots. draw_object(lot=...) builds there; everything else goes to the
-# default world. Empty = no town.
+# The town (docs/world/town.md): the world whose document has a "town" part.
+# draw_object(lot=...) builds there. Empty = no town.
 TOWN = env("WORLDSMITH_TOWN", "").strip()
 
 EVAL_PREFIX = "eval_"
@@ -228,8 +227,7 @@ server = MCPServer("worldsmith", instructions=(
     "mcp__worldsmith__<tool> (tool_search finds them). describe_world gives landmark names for near=; a "
     "free spot is picked for each build. To move or spread pieces use move_asset / spread_assets, never "
     "remove + rebuild; remove_asset / restore_asset undo. There are several worlds: every tool takes world=; "
-    "if the user didn't say which, list_worlds and ask. Buildings for the town: town_lots, then "
-    "draw_object(lot=...). Never use execute_code, a terminal or files "
+    "if the user didn't say which, list_worlds and ask. The town: town_plan first. Never use execute_code, a terminal or files "
     "for the world."))
 
 
@@ -313,9 +311,8 @@ def _elsewhere(name):
 
 
 def _any_world(fn):
-    """Gives a tool a `world` argument and runs it on that world. Without one:
-    the default world, except that the town's own builds ("<town>_<lot>") are
-    looked up in the town."""
+    """Gives a tool a `world` argument and runs it on that world (without one:
+    the default world)."""
     sig = inspect.signature(fn)
     by_name = next(iter(sig.parameters), "") == "name" and "place" not in sig.parameters
 
@@ -324,12 +321,10 @@ def _any_world(fn):
         wid, err = _pick_world(world)
         if err:
             return err if sig.return_annotation is dict else f"FAILED: {err['error']}\nnext: {err.get('next', 'try again')}"
-        name = str(kw.get("name") or (args[0] if args else "")) if by_name else ""
-        if TOWN and not wid and not _slug(world) and name.startswith(f"{TOWN}_"):
-            wid = TOWN
         with _in_world(wid):
             out = fn(*args, **kw)
         if by_name and isinstance(out, dict) and not out.get("ok") and str(out.get("error", "")).startswith("no asset"):
+            name = str(kw.get("name") or (args[0] if args else ""))
             if (there := _elsewhere(name)):
                 out["next"] = f'"{name}" is in another world: call again with world="{there[0]}"'
         return out
@@ -967,7 +962,7 @@ def list_worlds() -> dict:
         {"id": w["id"], "name": w.get("name"), "assets": w.get("assets"), "removed": w.get("removed"),
          "landmarks": w.get("landmarks"), "link": WORLD_PUBLIC_URL + ("" if w.get("default") else f"/?world={w['id']}"),
          **({"main": True} if w.get("default") else {}),
-         **({"town": "has a plan: town_lots, then draw_object(lot=...)"} if w["id"] == TOWN else {})}
+         **({"town": "yours to grow: call town_plan first"} if w["id"] == TOWN else {})}
         for w in worlds]}
 
 
@@ -1189,7 +1184,7 @@ def render_preview(spec: dict[str, Any] | str | None = None, name: str = "",
         ranked, rerr = reads_as(png, info, subject)
         if ranked:
             out["reads_as"] = ranked
-            w = reads_as_warning(ranked, subject, BUILDING_LABELS if _target.get() == TOWN != "" else ())
+            w = reads_as_warning(ranked, subject, BUILDING_LABELS if _in_town() else ())
             if w:
                 out["reads_as_warning"] = w
         else:
@@ -1412,11 +1407,12 @@ def _in_disc(r, c, rad):
     return dx * dx + dz * dz < rad * rad
 
 
-def free_spot(hw, hd, centre, rects, discs, start_r=0.0, gap=PLACE_GAP, yr=()):
+def free_spot(hw, hd, centre, rects, discs, start_r=0.0, gap=PLACE_GAP, yr=(), ok=None):
     """The footprint centre [x, z] closest to `centre` (from start_r outward,
     +X first) where a footprint of half sizes hw x hd keeps `gap` metres from
     every rect, stays out of every landmark disc and inside the world. yr =
-    its [y0, y1], when known. None when the world is full."""
+    its [y0, y1], when known; ok(rect) = one more condition. None when the
+    world is full."""
     r = max(0.0, start_r)
     while r <= 2 * WORLD_HALF:
         n = 1 if r == 0 else max(8, int(2 * math.pi * r / RING_STEP))
@@ -1426,6 +1422,8 @@ def free_spot(hw, hd, centre, rects, discs, start_r=0.0, gap=PLACE_GAP, yr=()):
             if max(abs(x) + hw, abs(z) + hd) > WORLD_HALF:
                 continue
             rect = [x - hw, z - hd, x + hw, z + hd, *yr]
+            if ok and not ok(rect):
+                continue
             if any(_touch(rect, o, gap) for o in rects) or any(_in_disc(rect, c, rad) for c, rad in discs):
                 continue
             return [round(x, 1), round(z, 1)]
@@ -1453,16 +1451,19 @@ def _auto_placement(name, summary, near):
     lm = {"at": [0, 0]} if near == "" and lms is not None else (lms or {}).get(near)
     if not lm or not summary:
         return None
-    if TOWN and _target.get() == TOWN:  # keep the empty lots free
-        for lot in (_town_plan()[0] or {}).get("lots") or []:
-            (x, z), (w, d) = lot["at"], lot["size"][:2]
-            if lot.get("facing") in ("east", "west"):
-                w, d = d, w
-            rects[f"lot {lot['id']}"] = [x - w / 2, z - d / 2, x + w / 2, z + d / 2]
+    ok = None
+    if _in_town():  # keep the plots free, the streets too for anything big, and stay on the floor
+        town = _town_doc()[0] or {}
+        rects.update({f"lot {x['id']}": _lot_rect(x) for x in town.get("lots") or []})
+        if max(_rect(summary)[2] - _rect(summary)[0], _rect(summary)[3] - _rect(summary)[1]) > 4:
+            for i, st in enumerate(town.get("streets") or []):
+                (x0, z0), (x1, z1), h = st["from"], st["to"], st["width"] / 2
+                rects[f"street {i}"] = [min(x0, x1) - h, min(z0, z1) - h, max(x0, x1) + h, max(z0, z1) + h]
+        ok = lambda r: not _off_floor(r, town.get("floor"))  # noqa: E731
     fp, origin = _rect(summary), summary.get("at") or [0, 0, 0]
     hw, hd = (fp[2] - fp[0]) / 2, (fp[3] - fp[1]) / 2
     spot = free_spot(hw, hd, lm["at"], list(rects.values()), discs,
-                     start_r=(lm.get("radius") or 0) + PLACE_GAP + hw, yr=fp[4:])
+                     start_r=(lm.get("radius") or 0) + PLACE_GAP + hw, yr=fp[4:], ok=ok)
     if not spot:
         return None
     c = _centre(fp)  # the footprint centre is not always the asset origin
@@ -1470,6 +1471,18 @@ def _auto_placement(name, summary, near):
     if not near:
         return {"at": [round(ox, 1), round(oz, 1)]}
     return {"near": near, "offset": [round(ox - lm["at"][0], 1), 0, round(oz - lm["at"][1], 1)]}
+
+
+def _town_floor_problem(spec):
+    """An error when a spec would stand on the mountainside of the town, else None."""
+    if not _in_town():
+        return None
+    status, j, _ = _world("POST", "/api/validate", spec)
+    summ = (j or {}).get("summary") if status == 200 else None
+    if summ and _off_floor(_rect(summ), (_town_doc()[0] or {}).get("floor")):
+        return _err("that spot is on the mountainside: assets stand at ground level 0, so it would be buried",
+                    next="stay on the valley floor: a free plot (town_plan), or leave near / offset out for a free spot")
+    return None
 
 
 def _move(name, to=None, height=None, rotate_y=None):
@@ -1495,6 +1508,8 @@ def _move(name, to=None, height=None, rotate_y=None):
     if turn:
         p["rotate_y"] = turn
     spec["placement"] = p
+    if (off := _town_floor_problem(spec)):
+        return off
     status, j2, _ = _world("PUT", f"/api/assets/{name}", spec, auth=True)
     if status != 200:
         return {**_api_error(status, j2), "next": "nothing was moved; give another place"}
@@ -2040,6 +2055,8 @@ def _build(name, code, intent="", brief="", place=False, force=False, views=None
     if src:
         out["generator"] = f"{PREVIEW_PUBLIC_URL}/{src}"
     held = place_gate(run, rounds) if (place and place_gate and not force) else None
+    if fit is None and _in_town() and (limit := (_town_doc()[0] or {}).get("max_size")):
+        fit = _town_fit(limit, None, "one thing in the town")
     if fit and (misfit := fit(pre.get("size_m"))):
         out["fit_warning"] = misfit
         if place:
@@ -2059,7 +2076,9 @@ def _build(name, code, intent="", brief="", place=False, force=False, views=None
                     spec["placement"] = cur["placement"]
                 elif (spot := _auto_placement(n, v.get("summary"), auto_near)):
                     spec["placement"] = spot
-            if v.get("name_taken"):
+            if (off := _town_floor_problem(spec)):
+                p = off
+            elif v.get("name_taken"):
                 p = update_asset(n, spec)
                 if not p.get("ok") and "not built by you" in str(p.get("error")):
                     p["error"] = f'an asset named "{n}" already exists and is not yours: pick another name'
@@ -2397,7 +2416,7 @@ def _build_sdf(name, formula, bounds, intent, brief="", near="", offset=None, re
                     stage="check")
     again = f'call build_sdf again with the WHOLE formula and the same name "{n}"'
     mood, fp, mline, mreal = _meaning_args(intent)
-    script, err = sdf_script(n, formula, bounds, near or "plaza", offset, render, color, mood, fp)
+    script, err = sdf_script(n, formula, bounds, near or _home_landmark() or "plaza", offset, render, color, mood, fp)
     if err:
         return {"ok": False, "stage": "check", "error": err, "next": f"fix that and {again}",
                 "recap": LANGUAGE_RECAP}
@@ -2598,7 +2617,7 @@ def _draw_curves(name, code, strands, intent="", density=None, near="", offset=N
     if not n:
         return _err('name must be the asset name, e.g. "slow_bloom" (lowercase a-z 0-9 _ -, max 40)', stage="check")
     mood, fp, mline, mreal = _meaning_args(intent)
-    script, err = vibe_script(n, code, strands, density, near or "plaza", offset, mood, fp, size)
+    script, err = vibe_script(n, code, strands, density, near or _home_landmark() or "plaza", offset, mood, fp, size)
     again = f'call draw_curves again with the WHOLE code and the same name "{n}"'
     if err:
         return {"ok": False, "stage": "check", "error": err, "next": f"fix that and {again}",
@@ -2655,8 +2674,8 @@ READS_AS_LABELS = (
     "motorcycle", "cat", "dog", "horse", "cow", "pig", "sheep", "rabbit", "bird", "duck", "fish", "dinosaur",
     "dragon", "box", "barrel")
 READS_AS_TOP = 4
-# On a town lot these are close enough: a saloon that reads as "house" is a
-# building like it should be. The town has no better words to compare with.
+# In the town these are close enough: a bakery that reads as "house" is a
+# building like it should be, and there are no better words to compare with.
 BUILDING_LABELS = ("house", "cottage", "barn", "shed")
 
 
@@ -2754,8 +2773,8 @@ DRAW_OBJECT_DOC = (
     "0.1..20 enlarges it (real size = 1). subject = what it is in 1-3 words (\"tractor\"): the preview is "
     "checked for what it READS AS. Floating parts, or a preview that reads as something else, are WARNINGS "
     f"that hold placing until fixed (round {MAX_VIBE_ROUNDS} places it as it is). near / offset / place / "
-    "force as in draw_curves. lot = build on that lot of the town (town_lots lists them) instead of name / "
-    "near / offset: it gets the lot's place and the town's colours. Returns an image line (MEDIA:...).")
+    "force as in draw_curves. lot = a free plot of the town (town_plan lists them) instead of near / offset. "
+    "Returns an image line (MEDIA:...).")
 
 OBJECT_RECAP = (
     'Object mode recap (skill_view("world-builder") has the full card): every part needs views or ranges '
@@ -2825,99 +2844,134 @@ def object_script(name, parts, palette=None, plan="", scale=1.0, near="plaza", o
 
 
 # ---------------------------------------------------------------- the town
-# docs/world/town.md. The plan lives in the town's world document ("town":
-# style, palette, streets, lots). The agent picks a lot and designs what
-# stands on it; worldsmith does the rest of the arithmetic: place, facing,
-# whether it fits.
+# docs/world/town.md. The town's world document says what kind of place it is
+# ("town": spirit, palette, streets, floor, max_size, lots) and never what to
+# build: that is the agent's. A lot is an offer, a spot whose place, facing
+# and size are already worked out, because local models are weak at layout.
 
 FACING = {"south": 0, "east": 90, "north": 180, "west": 270}  # rotate_y that turns +Z (an asset's front) there
 
 
-def _town_plan():
-    """(plan, {lot id: "built" / "removed"}, None) or (None, None, error)."""
+def _in_town():
+    return bool(TOWN) and _target.get() == TOWN
+
+
+def _town_doc():
+    """(the "town" part of the town's world document + its name, None) or (None, error)."""
     if not TOWN:
-        return None, None, _err("there is no town here: call draw_object without lot")
+        return None, _err("there is no town here: leave lot out")
     with _in_world(TOWN):
         status, j, _ = _world("GET", "/api/world")
     if status != 200:
-        return None, None, _api_error(status, j)
+        return None, _api_error(status, j)
     doc = (j or {}).get("world") or {}
-    plan = doc.get("town")
-    if not isinstance(plan, dict) or not plan.get("lots"):
-        return None, None, _err(f'the world "{TOWN}" has no town plan (docs/world/town.md)')
-    state = {}
-    for a in doc.get("assets") or []:
-        if str(a.get("name", "")).startswith(f"{TOWN}_"):
-            state[a["name"][len(TOWN) + 1:]] = "removed" if a.get("destroyed") else "built"
-    return {**plan, "name": doc.get("name") or TOWN}, state, None
+    if not isinstance(doc.get("town"), dict):
+        return None, _err(f'the world "{TOWN}" has no town plan (docs/world/town.md)')
+    return {**doc["town"], "name": doc.get("name") or TOWN}, None
 
 
-def _lot_size(lot):
-    w, d, h = lot["size"]
-    return f"{w:g} m wide (along the street) x {d:g} m deep x {h:g} m high"
+def _lot_rect(lot):
+    (x, z), (w, d) = lot["at"], lot["size"][:2]
+    if lot.get("facing") in ("east", "west"):  # the frontage runs along z
+        w, d = d, w
+    return [x - w / 2, z - d / 2, x + w / 2, z + d / 2]
+
+
+def _on_lots(town):
+    """{lot id: names standing on it}, and the names that stand on none."""
+    with _in_world(TOWN):
+        _, rects, _ = _layout()
+    rects = rects or {}
+    taken = {x["id"]: [n for n, r in rects.items() if _touch(r[:4], _lot_rect(x), -0.5)] for x in town.get("lots") or []}
+    used = {n for ns in taken.values() for n in ns}
+    return taken, [n for n in rects if n not in used]
+
+
+def _off_floor(rect, floor):
+    """Does a footprint leave the flat valley floor (a rounded rectangle)?"""
+    if not floor:
+        return False
+    c = floor.get("corner", 0)
+    def out(x, z):
+        qx, qz = abs(x) - (floor["x"] - c), abs(z) - (floor["z"] - c)
+        return math.hypot(max(qx, 0), max(qz, 0)) + min(max(qx, qz), 0) - c > 0.01
+    return any(out(x, z) for x in (rect[0], rect[2]) for z in (rect[1], rect[3]))
+
+
+def _size_words(size):
+    return f"{size[0]:g} m wide x {size[1]:g} m deep x {size[2]:g} m high"
 
 
 @server.tool()
-def town_lots() -> str:
-    """The town's plan: its style, its colours, which lots are still empty (in
-    building order) and which are built. Call it before building anything in
-    the town, then draw_object(lot="<id>", ...)."""
-    plan, state, err = _town_plan()
+def town_plan() -> str:
+    """The town: its spirit, its colours, what stands there already and which
+    plots are free. Call it before building anything in the town. What to
+    build is your decision."""
+    town, err = _town_doc()
     if err:
         return f"FAILED: {err['error']}"
-    empty = [x for x in plan["lots"] if state.get(x["id"]) != "built"]
-    built = [x["id"] for x in plan["lots"] if state.get(x["id"]) == "built"]
-    lines = [f"{plan['name']}: {plan.get('style', '')}",
-             "colours (use these names, 3 to 5 of them): " + ", ".join(f"{k} {v}" for k, v in (plan.get("palette") or {}).items()),
-             "", f"EMPTY lots, first one first ({len(empty)}):"]
-    lines += [f"- {x['id']}: {x['what']}; at most {_lot_size(x)}" for x in empty] or ["- none"]
-    lines += ["", "BUILT: " + (", ".join(built) or "nothing yet"),
-              "", 'next: draw_object(lot="<id>", parts=..., intent=..., plan=..., place=true). The building faces the street '
-              "by itself (its front is +x, as always). Building on a BUILT lot replaces what stands there: only when asked."]
+    taken, loose = _on_lots(town)
+    lines = [town.get("spirit") or town["name"],
+             "", "colours (use these names, 3 to 5 of them): " + ", ".join(f"{k} {v}" for k, v in (town.get("palette") or {}).items()),
+             "", "STANDING: " + (", ".join([f"{n} (plot {i})" for i, ns in taken.items() for n in ns] + loose) or "nothing yet"),
+             "", "FREE PLOTS (an offer: place and facing are worked out for you):"]
+    lines += [f"- {x['id']}: {x['where']}; at most {_size_words(x['size'])}" for x in town.get("lots") or [] if not taken[x["id"]]] or ["- none"]
+    lines += ["", 'next: decide what the town needs, then draw_object(name="<yours>", lot="<plot>", parts=..., intent=..., subject=..., '
+              'place=true): on a plot its front (+x) turns to the street by itself. Anything else (a wagon, a fence, a tree) goes '
+              f'anywhere on the valley floor: world="{TOWN}" with near / offset, or neither for a free spot.']
     return "\n".join(lines)
 
 
-def _lot_fit(lot, scale):
-    """fit() for _build: the preview's [w, h, d] against the lot."""
+def _town_fit(limit, scale, where):
+    """fit() for _build: the preview's [w, h, d] against [width, depth, height]."""
     def fit(size):
         if not (isinstance(size, list) and len(size) == 3 and all(isinstance(v, (int, float)) and v > 0 for v in size)):
             return None
         w, h, d = size
-        ratio = min(lot["size"][0] / w, lot["size"][1] / d, lot["size"][2] / h)
-        is_ = f"it is {w:.1f} m wide x {d:.1f} m deep x {h:.1f} m high and the lot takes at most {_lot_size(lot)}"
-        if ratio < 0.98:
-            return f"too big: {is_}. Keep the parts and pass scale={math.floor(scale * ratio * 100) / 100:g}"
-        if ratio > 2:
-            return f"too small: {is_}. Keep the parts and pass scale={math.floor(scale * ratio * 90) / 100:g}"
-        return None
+        ratio = min(limit[0] / w, limit[1] / d, limit[2] / h)
+        if ratio >= 0.98:
+            return None
+        return (f"too big: it is {_size_words([round(w, 1), round(d, 1), round(h, 1)])} and {where} takes at most "
+                f"{_size_words(limit)}. Keep the parts and pass "
+                + (f"scale={math.floor(scale * ratio * 100) / 100:g}" if scale else f"a size {ratio:.2f} times this one"))
     return fit
 
 
-def _draw_on_lot(lot_id, parts, intent="", palette=None, plan="", scale=1.0, place=False, force=False, subject=""):
-    town, state, err = _town_plan()
+def _scale_of(v):
+    try:
+        return float(v or 1.0)
+    except (TypeError, ValueError):
+        return 1.0  # object_script reports the bad value
+
+
+def _draw_in_town(name, parts, lot_id="", intent="", palette=None, plan="", scale=1.0, near="", offset=None, place=False,
+                  force=False, subject=""):
+    """draw_object in the town: the town's colours, a size limit, and with a
+    lot also the place and the facing."""
+    town, err = _town_doc()
     if err:
         return {**err, "stage": "check"}
-    lots = {x["id"]: x for x in town["lots"]}
-    lot = lots.get(str(lot_id).strip().removeprefix(f"{TOWN}_"))
-    if not lot:
-        return _err(f'no lot "{lot_id}" in {town["name"]}', stage="check",
-                    next="pick one: " + ", ".join(k for k in lots if state.get(k) != "built"))
     palette, perr = _json_arg(palette if palette not in (None, "") else {}, "palette")
     if perr or not isinstance(palette, dict):
         return _err(perr or 'palette must be {"name": "#rrggbb", ...}', stage="check")
-    try:
-        k = float(scale or 1.0)
-    except (TypeError, ValueError):
-        k = 1.0  # object_script reports the bad value
-    with _in_world(TOWN):
-        d = _draw_object(f"{TOWN}_{lot['id']}", parts, intent or lot["what"], {**palette, **(town.get("palette") or {})},
-                         plan, scale, "", None, place, force, subject=subject or lot.get("subject") or lot["what"],
-                         placement={"at": lot["at"], "rotate_y": FACING.get(lot.get("facing"), 0)}, fit=_lot_fit(lot, k))
-    if d.get("next"):
-        d["next"] = d["next"].replace(f'the same name "{TOWN}_{lot["id"]}"', f'lot="{lot["id"]}"')
-    if d.get("placed"):
-        d["next"] = (f"show the image line, say the {lot['id'].replace('_', ' ')} now stands in {town['name']}: "
-                     f"{WORLD_PUBLIC_URL}/?world={TOWN}")
+    kw = {"near": near, "offset": offset}
+    limit, where = town.get("max_size"), "one thing in the town"
+    if lot_id:
+        lots = {x["id"]: x for x in town.get("lots") or []}
+        lot, (taken, _) = lots.get(lot_id), _on_lots(town)
+        free = "free plots: " + (", ".join(k for k in lots if not taken[k]) or "none; build beside the plots")
+        if not lot:
+            return _err(f'no plot "{lot_id}" in {town["name"]}', stage="check", next=free)
+        others = [n for n in taken[lot_id] if n != _file_name(name)]
+        if others:
+            return _err(f'plot "{lot_id}" is taken by {", ".join(others)}', stage="check",
+                        next=f"{free}. To change what stands there, build it again under its own name")
+        kw = {"placement": {"at": lot["at"], "rotate_y": FACING.get(lot.get("facing"), 0)}}
+        limit, where = lot["size"], f'plot "{lot_id}"'
+    d = _draw_object(name, parts, intent, {**palette, **(town.get("palette") or {})}, plan, scale, place=place, force=force,
+                     subject=subject, fit=_town_fit(limit, _scale_of(scale), where) if limit else None, **kw)
+    if lot_id and d.get("next") and not d.get("placed"):
+        d["next"] = d["next"].replace("the same name ", f'the same lot="{lot_id}" and name ')
     return d
 
 
@@ -2927,7 +2981,7 @@ def _draw_object(name, parts, intent="", palette=None, plan="", scale=1.0, near=
     if not n:
         return _err('name must be the asset name, e.g. "red_cottage" (lowercase a-z 0-9 _ -, max 40)', stage="check")
     again = f'call draw_object again with the WHOLE parts list and the same name "{n}"'
-    script, err = object_script(n, parts, palette, plan, scale, near or "plaza", offset)
+    script, err = object_script(n, parts, palette, plan, scale, near or _home_landmark() or "plaza", offset)
     if err:
         return {"ok": False, "stage": "check", "error": err, "next": f"fix that and {again}", "recap": OBJECT_RECAP}
     subject = _norm_label(subject)
@@ -2948,13 +3002,15 @@ def _draw_object(name, parts, intent="", palette=None, plan="", scale=1.0, near=
 
 @server.tool(description=DRAW_OBJECT_DOC)
 @_any_world
-def draw_object(name: str = "", parts: list | str = "", intent: str = "", subject: str = "",
-                palette: dict | str | None = None, plan: str = "", scale: float = 1.0, near: str = "",
-                offset: list | str | None = None, place: bool = False, force: bool = False, lot: str = "") -> str:
-    if str(lot or "").strip():
-        if _target.get() not in ("", TOWN):
-            return f'FAILED: lots are only in "{TOWN}"; in this world leave lot out and give a name'
-        return formula_text(_draw_on_lot(lot, parts, intent, palette, plan, scale, place, force, subject))
+def draw_object(name: str, parts: list | str, intent: str, subject: str = "", palette: dict | str | None = None,
+                plan: str = "", scale: float = 1.0, near: str = "", offset: list | str | None = None,
+                place: bool = False, force: bool = False, lot: str = "") -> str:
+    lot = str(lot or "").strip()
+    if lot and _target.get() not in ("", TOWN):
+        return f'FAILED: plots are only in "{TOWN}"; in this world leave lot out'
+    if lot or _in_town():
+        with _in_world(TOWN):
+            return formula_text(_draw_in_town(name, parts, lot, intent, palette, plan, scale, near, offset, place, force, subject))
     return formula_text(_draw_object(name, parts, intent, palette, plan, scale, near, offset, place, force,
                                      subject=subject))
 
@@ -3057,7 +3113,7 @@ def _grow_fractal(name, code, copies, depth, intent="", levels="all", density=No
     if not n:
         return _err('name must be the asset name, e.g. "frost_rule" (lowercase a-z 0-9 _ -, max 40)', stage="check")
     mood, fp, mline, mreal = _meaning_args(intent)
-    script, err = fractal_script(n, code, copies, depth, levels, density, near or "plaza", offset, mood, fp,
+    script, err = fractal_script(n, code, copies, depth, levels, density, near or _home_landmark() or "plaza", offset, mood, fp,
                                  size)
     again = f'call grow_fractal again with the WHOLE code and the same name "{n}"'
     if err:

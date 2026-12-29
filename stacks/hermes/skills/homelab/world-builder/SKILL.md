@@ -77,13 +77,14 @@ what sets yours apart (its telling parts, their size and place).
 
 ### The town (Beagleton)
 
-A town with a plan, in its own world. For anything in it:
-1. `mcp__worldsmith__town_lots()`: style, colours, empty lots, sizes.
-2. Draw the building for ONE lot: the one asked for, else the first empty
-   one. `draw_object(lot="<id>", parts, intent, plan, place=true)`, no
-   `name` / `near` / `offset`; colours by their names from the list.
-3. It must fit the lot: when it says too big or too small, send the same
-   parts with the `scale` it gives.
+A small town in its own world that YOU grow. Nobody lists what to build.
+1. `mcp__worldsmith__town_plan()`: the spirit of the place, its colours,
+   what stands there, free plots. Then decide what the town needs next.
+2. Something for a plot: `draw_object(name, parts, intent, subject,
+   lot="<plot>", place=true)`; it is placed and turned for you. Anything
+   else: `world="Beagleton"`, anywhere on the valley floor.
+3. Colours by their names from the plan. When it says too big, send the
+   same parts with the `scale` it gives.
 
 ## Vibe curves
 

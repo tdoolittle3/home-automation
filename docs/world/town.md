@@ -1,55 +1,62 @@
 # World: Beagleton, the town
 
-A small Western mountain town that Hermes builds, one building at a time, in its own world:
+A small Western mountain town that Hermes grows on its own, in its own world:
 `http://192.168.0.13:8770/?world=beagleton`.
 
 Part of [the world docs](../world.md).
 
-**Only the local model makes the assets.** The plan says what goes where and how big it may be. It
-holds no shapes, and nobody adds hand-made or cloud-made buildings, not even as filler. Streets, lot
-pads and the [valley](scenes.md) are ground, drawn by the client.
+**Hermes decides everything that stands here.** It knows the spirit of the town, not a list of buildings.
+Only the local model makes assets: nobody adds hand-made or cloud-made ones, not even as filler or as
+examples. Streets, plot marks and the [valley](scenes.md) are ground, drawn by the client.
 
-## Ask for a building
+## How it builds
 
-In Telegram: "build the bank in Beagleton", or "build the next lot in the town". Hermes then
-
-1. calls `town_lots`: style, colours, empty lots in building order, how big each may be;
-2. calls `draw_object(lot="bank", ...)`. The tool places it on the lot, turns its front to the street,
-   gives it the town's colours and checks that it fits.
+Say "add something to the town". Hermes calls `town_plan`, decides what the town needs, and draws it with
+`draw_object`.
 
 ```mermaid
 flowchart LR
-  plan["Plan in the town's<br/>world document"] --> lots["town_lots"]
-  lots --> hermes["Hermes draws<br/>one building"]
-  hermes --> draw["draw_object, lot"]
-  draw -->|"wrong size: pass this scale"| hermes
-  draw -->|fits| world["Beagleton"]
+  doc["Spirit, colours, limits<br/>in the world document"] --> plan["town_plan"]
+  world["What stands there"] --> plan
+  plan --> hermes["Hermes decides<br/>and draws"]
+  hermes --> check["draw_object: size,<br/>place, looks"]
+  check -->|"too big: pass this scale"| hermes
+  check -->|fits| world
 ```
 
-Without `lot`, a build goes to the [world the user picks](worlds.md#hermes-and-the-worlds). A loose thing in
-Beagleton (a wagon, a tree) keeps off the lots.
+- **Plots are an offer.** With `lot="main_w3"` a build gets that plot's place and faces the street. Local
+  models are weak at layout, so this part is worked out for them. A plot says where it is, never what for.
+- **Anything else goes anywhere on the valley floor:** `world="Beagleton"` with `near` / `offset`, or
+  neither for a free spot. Free spots keep off the plots, and off the streets for anything over 4 m.
+- **A plot is taken** while something stands on it. Building again under the same name replaces it.
 
-- **Names.** A building is called `beagleton_<lot>`. `get_asset`, `remove_asset` and `restore_asset` find
-  such names in the town by themselves. A removed or shot building frees its lot.
-- **Size.** A building over the lot's size, or under half of it, is never placed. The answer names the
-  `scale` that fits.
-- **Looks.** The [reads-as check](objects.md#object-mode-reads-as-check) runs, but on a lot "house",
-  "cottage", "barn" and "shed" are accepted for any building.
+## Limits
 
-## The plan
+| Limit | What happens |
+|---|---|
+| Size: the plot's, or `max_size` elsewhere | never placed; the answer names the `scale` that fits |
+| Valley floor only | a spot on the mountainside is refused, for builds and moves |
+| The town's colours | they win over the agent's own colours of the same name |
+| [Reads-as check](objects.md#object-mode-reads-as-check) | runs, but "house", "cottage", "barn" and "shed" are fine for any building |
+
+The [world budgets](spec.md#budgets) and worldsmith's hourly limit apply too.
+
+## The town in the world document
 
 [`examples/worlds/beagleton.json`](../../stacks/world/examples/worlds/beagleton.json) is the starting
 document. The live one is `data/worlds/beagleton/world.json`; edit its `town` there and open clients
-follow. A lot can be changed until something stands on it; after that, rebuild the building.
+follow.
 
 | `town` field | What |
 |---|---|
-| `style` | one sentence the agent reads before every building |
-| `palette` | colour names for every building; they win over the agent's own |
+| `spirit` | what kind of place it is; the agent reads it before every build |
+| `palette` | colour names for the whole town |
+| `floor` | the buildable ground, the same as the [scene's](scenes.md#the-mountain-valley) |
+| `max_size` | `[width, depth, height]` of anything that isn't on a plot |
 | `streets` | `{name, from: [x, z], to: [x, z], width}` |
-| `lots` | `{id, what, subject, at: [x, z], size: [frontage, depth, height], facing}`, in building order. `facing` is `north` (-z, the big peak), `south`, `east` or `west`. `subject` is what the reads-as check looks for |
+| `lots` | the plots: `{id, where, at: [x, z], size: [frontage, depth, height], facing}`. `facing` is `north` (-z, the big peak), `south`, `east` or `west` |
 
-`npm test` checks that the example's lots stay on the flat floor and clear of the streets, the landmarks
-and each other.
+`npm test` checks that the plots stay on the floor and clear of the streets, the landmarks and each other.
+The worldsmith tests check that the plan never suggests a building.
 
-`WORLDSMITH_TOWN` (default `beagleton`) names the town's world for worldsmith; empty turns lots off.
+`WORLDSMITH_TOWN` (default `beagleton`) names the town's world for worldsmith; empty turns plots off.
