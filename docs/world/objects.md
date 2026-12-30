@@ -52,6 +52,8 @@ sharing a word with the subject ("farm tractor" drops "tractor").
 - If another label wins, a WARNING (`it reads as "dinosaur" (0.82), not
   "dragon" (0.12) ...`) holds placing like a floating part; round 4 places
   anyway. No subject, or vision-mcp unreachable: a note, never a failure.
+- Something over 4 m isn't compared with things that never get that big (a table, a cat): the pictures
+  carry no scale, and a general store with a flat porch roof read as "table".
 - `WORLDSMITH_READS_AS_URL` (default: the meaning-numbers host with
   `/reads_as`; empty = off), `WORLDSMITH_READS_AS_TIMEOUT_S` (45).
 

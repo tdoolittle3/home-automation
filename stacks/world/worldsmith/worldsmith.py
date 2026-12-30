@@ -2674,6 +2674,13 @@ READS_AS_LABELS = (
     "car", "truck", "bus", "tractor", "train", "boat", "ship", "airplane", "helicopter", "rocket", "bicycle",
     "motorcycle", "cat", "dog", "horse", "cow", "pig", "sheep", "rabbit", "bird", "duck", "fish", "dinosaur",
     "dragon", "box", "barrel")
+# Never taller, wider or longer than SMALL_M in real life. The pictures carry
+# no scale, so a 9 m general store with a flat porch roof on posts read as
+# "table" (2026-12-29): anything bigger isn't compared with these.
+READS_AS_SMALL = frozenset({
+    "bench", "chair", "table", "bed", "lamp", "mailbox", "flower", "mushroom", "bicycle", "motorcycle", "cat", "dog",
+    "pig", "sheep", "rabbit", "bird", "duck", "fish", "box", "barrel", "person"})
+SMALL_M = 4.0
 READS_AS_TOP = 4
 # In the town these are close enough: a bakery that reads as "house" is a
 # building like it should be, and there are no better words to compare with.
@@ -2684,14 +2691,16 @@ def _norm_label(text):
     return " ".join(re.sub(r"[^a-z0-9 ]+", " ", str(text or "").lower()).split())[:60]
 
 
-def reads_as_labels(subject):
+def reads_as_labels(subject, size=None):
     """The subject first, then the stock labels minus any that overlap it in
-    words ("farm tractor" drops "tractor": they would split one meaning)."""
+    words ("farm tractor" drops "tractor": they would split one meaning) and,
+    given its [w, h, d] in metres, any that are never that big."""
     sub = _norm_label(subject)
     words = set(sub.split())
+    big = isinstance(size, list) and max(size, default=0) > SMALL_M
     out = [sub]
     for lab in READS_AS_LABELS:
-        if lab == sub or words & set(lab.split()):
+        if lab == sub or words & set(lab.split()) or (big and lab in READS_AS_SMALL):
             continue
         out.append(lab)
     return out
@@ -2715,7 +2724,7 @@ def reads_as(png, info, subject):
     views = (info or {}).get("views") or ["three_quarter"]
     tile = int((info or {}).get("tile") or PREVIEW_SIZE)
     body = {"image": base64.b64encode(png).decode(), "tiles": len(views), "tile": tile, "gap": 4 if len(views) > 1 else 0,
-            "trim": _sheet_trim(tile), "labels": reads_as_labels(sub)}
+            "trim": _sheet_trim(tile), "labels": reads_as_labels(sub, (info or {}).get("size"))}
     try:
         with _client(READS_AS_URL, READS_AS_TIMEOUT_S) as c:
             r = c.post(READS_AS_URL, json=body)
@@ -2979,8 +2988,10 @@ def town_journal(asset: str, title: str, story: str, summary: str, people: list 
                  threads: list | str | None = None) -> str:
     """Write down what you just added to the town, once it is placed: this is
     the town's memory, and town_plan shows it before the next build. asset =
-    its name. title = a few words. story = 2 to 4 sentences: what happened and
-    why this stands here now. summary = the whole story of the town so far,
+    its name. title = a few words. story = 2 to 4 sentences, told like a
+    storyteller to someone who will never see the plan: what happened, to whom,
+    and why this stands here now. No coordinates, sizes, plot names, part lists
+    or tool words, here or in the summary and threads. summary = the whole story of the town so far,
     rewritten in up to 8 sentences. people = [{"name", "who"}], only new or
     changed ones. threads = up to 6 things still open, the full list: drop
     what is settled."""
@@ -3155,6 +3166,7 @@ def _draw_object(name, parts, intent="", palette=None, plan="", scale=1.0, near=
 def draw_object(name: str, parts: list | str, intent: str, subject: str = "", palette: dict | str | None = None,
                 plan: str = "", scale: float = 1.0, near: str = "", offset: list | str | None = None,
                 place: bool = False, force: bool = False, lot: str = "") -> str:
+    name = re.sub(r"[^a-z0-9_-]+", "_", str(name or "").strip().lower()).strip("_-")[:40]  # "General Store" is fine too
     lot = str(lot or "").strip()
     if lot and _target.get() not in ("", TOWN):
         return f'FAILED: plots are only in "{TOWN}"; in this world leave lot out'

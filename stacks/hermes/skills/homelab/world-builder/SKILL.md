@@ -88,7 +88,8 @@ A small town in its own world that YOU grow. Nobody lists what to build.
    same parts with the `scale` it gives.
 4. Once it is PLACED: `mcp__worldsmith__town_journal(asset, title, story,
    summary, people, threads)`. That is the town's memory: keep names and
-   facts consistent with it. Never use your own memory for the town.
+   facts consistent with it, and write like a storyteller (people, weather,
+   reasons), never coordinates, plot names or part lists. Never use your own memory for the town.
 
 ## Vibe curves
 

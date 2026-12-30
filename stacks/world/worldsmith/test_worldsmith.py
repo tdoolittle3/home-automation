@@ -1887,6 +1887,19 @@ def test_the_real_plan_is_readable_and_names_no_building(town):
         assert word not in text.lower(), f"the agent decides what to build, the plan must not suggest a {word}"
 
 
+def test_big_things_are_not_compared_with_small_ones(town):
+    assert "table" in ws.reads_as_labels("tractor", [2, 1.5, 3]) and "table" in ws.reads_as_labels("tractor")
+    big = ws.reads_as_labels("general store", [9.6, 7.3, 9.2])
+    assert "table" not in big and "house" in big and ws.READS_AS_SMALL <= set(ws.READS_AS_LABELS)
+    assert ws.reads_as_labels("table", [9, 3, 9])[0] == "table", "the subject itself always counts"
+    _lot(subject="bakery")
+    assert "table" not in town.reads[-1]["labels"], "the size of the preview is used"
+
+
+def test_a_written_name_becomes_an_asset_name(town):
+    assert "PLACED" in _lot(name="Ada's Bakery") and "ada_s_bakery" in town.worlds["beagleton"]["assets"]
+
+
 # ---------------------------------------------------------------- the journal
 
 def _note(asset="bakery", **kw):
