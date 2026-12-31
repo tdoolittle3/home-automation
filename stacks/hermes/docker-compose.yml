@@ -45,6 +45,10 @@ services:
       # Frigate. Read-only: Hermes diagnoses, the guard (not the agent) restarts.
       # See skills/homelab/frigate-incidents.
       - /var/lib/frigate-incidents:/opt/data/workspace/frigate-incidents:ro
+      # netwatch's digest, for the network_story.py cron job (docs/netwatch.md).
+      # Outside the workspace on purpose: it holds domain names chosen by
+      # strangers, which only that job's tool-less model call should read.
+      - /opt/stacks/netwatch/data:/opt/netwatch:ro
       # Generated reports/dashboards land here (agent's file tool writes to
       # /opt/data/reports); the `reports` nginx service below serves this same
       # dir. Kept OUT of ./data so the web server never exposes .env/config.yaml.

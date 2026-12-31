@@ -244,6 +244,7 @@ stacks/          -> deploys to /opt/stacks on the server
   monitor/       Prometheus + Loki + Grafana + exporters (history and logs; docs/monitoring.md)
   net/           Uptime Kuma, the storage/UPS/Frigate guards, the IPTV playlist builder
                  (kuma-monitors.yml defines the monitor set)
+  netwatch/      daily network digest from DNS, LAN and SSH (docs/netwatch.md)
   ntfy/          LAN alert bus for the TVs (docs/tv-fleet.md)
   plant/         the semantic plant, deployed from its own repo (docs/plant.md)
   radiolog/      JSONL logs of mesh, ISM and aircraft traffic (docs/radiolog.md)

@@ -158,6 +158,17 @@
     mode: "0755"
   ignore_errors: "{{ ansible_check_mode }}"
 
+# netwatch: data/ holds the DNS history, the digest and the hand-written
+# names.json. Hermes reads it as uid 1000 (= the admin user). docs/netwatch.md
+- name: netwatch data dir
+  ansible.builtin.file:
+    path: "{{ stacks_root }}/netwatch/data"
+    state: directory
+    owner: "{{ admin_user }}"
+    group: "{{ admin_user }}"
+    mode: "0750"
+  ignore_errors: "{{ ansible_check_mode }}"
+
 # world: data/world.json is the live world document — runtime state that
 # converge never touches (the server seeds it from world.seed.json on first
 # start). The container runs as the node image's uid 1000; owning the dir as

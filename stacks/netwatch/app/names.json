@@ -1,0 +1,8 @@
+{
+  "192.168.0.1": "the router",
+  "192.168.0.13": "ladybird",
+  "192.168.0.14": "the Pi-hole Raspberry Pi",
+  "192.168.0.16": "the Meshtastic node",
+  "192.168.0.19": "snibbly",
+  "192.168.0.26": "the SimpliCam (cut off from the internet on purpose)"
+}

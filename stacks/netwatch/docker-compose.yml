@@ -1,0 +1,45 @@
+# netwatch -- what the house network did in the last 24 hours (docs/netwatch.md).
+#
+# Reads AdGuard's query log, checks who is on the LAN, reads SSH logins from
+# Loki, and keeps data/digest.json up to date. The Hermes job network_story.py
+# turns that file into the morning message.
+#
+# Read-only towards everything it watches. No ports, no secrets. Stock python
+# image with the script mounted, so there is nothing to build; it restarts
+# itself when a deploy changes the script.
+services:
+  netwatch:
+    container_name: netwatch
+    image: python:3.13.18-alpine@sha256:2dafa4c95926379dcc636436837cce19e084c7c42cf65f141e011529febca06e
+    restart: unless-stopped
+    # The host's own ARP table and default route are the data.
+    network_mode: host
+    # Root with one capability: the query log is root-only (0600) and ./data
+    # belongs to the admin user so names.json can be edited over ssh.
+    cap_drop: [ALL]
+    cap_add: [DAC_OVERRIDE]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    command: ["python", "-u", "/app/netwatch.py"]
+    environment:
+      LAN: 192.168.0.0/24
+      SERVERS: 192.168.0.13,192.168.0.19
+      LOKI_URL: http://127.0.0.1:3100
+    volumes:
+      - ./app:/app:ro
+      - ./data:/data
+      # The directory, not the file: AdGuard rotates the log by renaming it.
+      - /opt/stacks/dns/work/data:/adguard:ro
+      - /etc/localtime:/etc/localtime:ro
+    healthcheck:
+      # The digest is rewritten every 30 minutes.
+      test: ["CMD-SHELL", "test -n \"$$(find /data/digest.json -mmin -70)\""]
+      interval: 5m
+      timeout: 10s
+      retries: 2
+      start_period: 10m
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 512M
