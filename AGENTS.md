@@ -61,6 +61,7 @@ Read the one you need, not all of them.
 | The Hermes agent, its tools and eval | [hermes.md](docs/hermes.md) |
 | The 3D world | [world.md](docs/world.md), a hub for the pages in `docs/world/` |
 | Alerts, metrics, logs | [uptime-kuma.md](docs/uptime-kuma.md), [monitoring.md](docs/monitoring.md) |
+| The network watcher and its daily story | [netwatch.md](docs/netwatch.md) |
 | TVs and banners | [tv-fleet.md](docs/tv-fleet.md) |
 | Secrets | [vaultwarden.md](docs/vaultwarden.md) |
 | Known unfinished work | [known-gaps.md](docs/known-gaps.md) |

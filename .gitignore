@@ -18,6 +18,8 @@
 # ---- Runtime state pulled from the server by mistake ----
 # radiolog's JSONL logs live on the server only
 stacks/radiolog/data/
+# netwatch's DNS history and device names: private, server only
+stacks/netwatch/data/
 # world's live world.json (seeded from world.seed.json, then edited on the box)
 stacks/world/data/
 stacks/plant/data/

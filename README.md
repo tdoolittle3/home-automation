@@ -33,6 +33,7 @@ plan for what runs. Coding agents: start at [AGENTS.md](AGENTS.md).
 | ✈️ **Tracks the planes** | An RTL-SDR radio decodes ADS-B and draws a live aircraft map; a second dongle decodes 433/315 MHz sensors ([sdr.md](docs/sdr.md)). |
 | 📟 **Meshes off-grid** | A Heltec LoRa node bridges a private Meshtastic channel onto MQTT and the dashboard ([meshtastic.md](docs/meshtastic.md)). |
 | 📼 **Keeps the tapes** | Every mesh chat message, ISM sensor decode and aircraft sighting is logged to daily JSONL files the Hermes agent can query ([radiolog.md](docs/radiolog.md)). |
+| 🕵️ **Tells the network's day** | netwatch compares each day's DNS lookups, devices and SSH logins with the previous weeks, and Hermes sends the story each morning ([netwatch.md](docs/netwatch.md)). |
 | 🩺 **Watches itself** | Uptime Kuma, a UPS that shuts ladybird down cleanly, and small guards that shout if the disk fills or the power fails. |
 
 ## Where to click
@@ -153,6 +154,7 @@ Hardware inventory and what is still unconfirmed: [system atlas](docs/diagrams/R
 | upgrade a service, patch the OS | [upgrades.md](docs/upgrades.md) — Renovate PRs, per-service runbooks, the monthly patch window |
 | add or reconfigure a camera | [cameras.md](docs/cameras.md) |
 | touch DNS | [dns.md](docs/dns.md) |
+| know what the network was up to | [netwatch.md](docs/netwatch.md) — the daily story, what it can and can't see |
 | touch the radio | [sdr.md](docs/sdr.md) |
 | change what is monitored | [uptime-kuma.md](docs/uptime-kuma.md) |
 | look at history and graphs | [monitoring.md](docs/monitoring.md) — Prometheus + Grafana |

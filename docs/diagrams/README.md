@@ -20,7 +20,7 @@ Each name is a folder in [`stacks/`](../../stacks/); what each one is:
 flowchart TB
   s1["<b>House</b><br/>frigate<br/>home<br/>dash<br/>ntfy"] --> os
   s2["<b>Media, files</b><br/>media<br/>immich<br/>vaultwarden"] --> os
-  s3["<b>Network,<br/>monitoring</b><br/>dns<br/>net<br/>monitor"] --> os
+  s3["<b>Network,<br/>monitoring</b><br/>dns<br/>net<br/>monitor<br/>netwatch"] --> os
   s4["<b>Radio</b><br/>sdr<br/>mesh<br/>radiolog"] --> os
   s5["<b>AI, automation</b><br/>hermes, imagesmith<br/>stt, tts, n8n<br/>devbox, world, plant"] --> os
   os["<b>Debian 13</b>: Docker, chrony, Tailscale,<br/>Samba, NUT, guard timers"]

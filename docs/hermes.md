@@ -566,6 +566,11 @@ docker exec -u 1000 hermes hermes cron create "45 6 * * *" --script morning_brie
   --no-agent --name morning-briefing --deliver telegram --timezone America/Denver
 ```
 
+## Network story
+
+[`scripts/network_story.py`](../stacks/hermes/scripts/network_story.py) sends the last 24 hours on the house
+network as one message, longer when something looks odd. Setup and limits: [netwatch.md](netwatch.md).
+
 ## Nightly eval — is the agent getting better or worse?
 
 Every change to tools, skills, SOUL.md or the model can quietly break an answer

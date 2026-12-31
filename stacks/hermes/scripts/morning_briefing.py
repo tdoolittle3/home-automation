@@ -119,12 +119,12 @@ def cameras(timeline, ask):
     return f"Last night: {text}\n{FEED}"
 
 
-def ask_model(prompt):
-    body = {"model": MODEL, "temperature": 0, "max_tokens": 3000,
+def ask_model(prompt, max_tokens=3000, timeout=420):
+    body = {"model": MODEL, "temperature": 0, "max_tokens": max_tokens,
             "messages": [{"role": "user", "content": prompt}]}
     req = urllib.request.Request(LLM_URL, json.dumps(body).encode(), {
         "Content-Type": "application/json", "Authorization": f"Bearer {os.environ.get('OPENAI_API_KEY', '')}"})
-    with urllib.request.urlopen(req, timeout=420) as r:  # may include a model load
+    with urllib.request.urlopen(req, timeout=timeout) as r:  # may include a model load
         return json.load(r)["choices"][0]["message"]["content"]
 
 
